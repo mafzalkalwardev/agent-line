@@ -42,6 +42,7 @@ export function planOutbound(input: {
   confirmInternational: boolean;
   channels: HuntChannel[];
   mode: TrunkMode;
+  ownSlot?: number;
 }): OutboundFailure | OutboundSuccess {
   const parsed = parseNumber(input.rawNumber);
   if (parsed.kind === "invalid") {
@@ -54,7 +55,15 @@ export function planOutbound(input: {
       message: "This is an international 00 number. Confirm before dialing.",
     };
   }
-  const sim = huntSim(input.channels);
-  if (!sim) return { ok: false, reason: "lines_full", message: "All lines are full." };
+  let sim: HuntChannel | null;
+  if (input.ownSlot) {
+    const mine = input.channels.find((channel) => channel.slot === input.ownSlot) ?? null;
+    if (!mine?.e164) return { ok: false, reason: "invalid", message: "Your SIM has no number yet." };
+    if (mine.busy) return { ok: false, reason: "lines_full", message: "Your line is busy." };
+    sim = mine;
+  } else {
+    sim = huntSim(input.channels);
+    if (!sim) return { ok: false, reason: "lines_full", message: "All lines are full." };
+  }
   return { ok: true, sim, parsed, dial: buildDial(input.mode, sim, parsed.gateway) };
 }

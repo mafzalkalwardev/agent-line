@@ -1,5 +1,5 @@
 import { clearCookie, sessionCookie, tokenFromRequest } from "./auth";
-import { HttpError, getRuntime, type PublicUser } from "./runtime";
+import { HttpError, getRuntime } from "./runtime";
 import type { UserRow } from "./schema";
 
 export async function dispatch(request: Request, slug: string[]): Promise<Response> {
@@ -18,7 +18,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
     const user = runtime.userFromToken(tokenFromRequest(request));
     if (!user) throw new HttpError(401, "unauthorized", "Sign in again.");
 
-    if (path === "me" && method === "GET") return json({ user: publicView(user) });
+    if (path === "me" && method === "GET") return json({ user: runtime.present(user) });
     if (path === "me/sip" && method === "GET") {
       if (user.role !== "agent") throw new HttpError(403, "forbidden", "Only an agent registers a phone.");
       return json({
@@ -59,7 +59,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
         runtime.listCustomers("").find((item) => item.id === Number(customerMatch[1]))?.mobile ?? "",
       );
       if (!customer) throw new HttpError(404, "not_found", "That customer does not exist.");
-      return json({ customer, calls: runtime.listCalls(customer.id) });
+      return json({ customer, calls: runtime.listCalls(user, customer.id) });
     }
     if (customerMatch && method === "PATCH") {
       const body = await readJson(request);
@@ -75,7 +75,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
     }
     if (path === "calls" && method === "GET") {
       const customerId = new URL(request.url).searchParams.get("customerId");
-      return json({ calls: runtime.listCalls(customerId ? Number(customerId) : undefined) });
+      return json({ calls: runtime.listCalls(user, customerId ? Number(customerId) : undefined) });
     }
     if (path === "calls" && method === "POST") {
       const body = await readJson(request);
@@ -106,7 +106,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
           .from((await import("./schema")).users)
           .all()
           .filter((row) => row.role === "agent")
-          .map(publicView),
+          .map((row) => runtime.present(row)),
       });
     }
     if (path === "admin/agents" && method === "POST") {
@@ -118,12 +118,33 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
             username: str(body, "username"),
             displayName: str(body, "displayName") || str(body, "username"),
             password: str(body, "password"),
+            simSlot: typeof body.simSlot === "number" ? body.simSlot : null,
           }),
         },
         201,
       );
     }
+    if (path === "admin/lines" && method === "GET") {
+      requireAdmin(user);
+      return json(runtime.listLines());
+    }
+    if (path === "admin/stats" && method === "GET") {
+      requireAdmin(user);
+      return json(runtime.callStats());
+    }
+    const passwordMatch = path.match(/^admin\/agents\/(\d+)\/password$/);
+    if (passwordMatch && method === "POST") {
+      requireAdmin(user);
+      return json(runtime.resetAgentPassword(Number(passwordMatch[1])));
+    }
     const agentMatch = path.match(/^admin\/agents\/(\d+)$/);
+    if (agentMatch && method === "PATCH") {
+      requireAdmin(user);
+      const body = await readJson(request);
+      const simSlot = body.simSlot === null ? null : typeof body.simSlot === "number" ? body.simSlot : NaN;
+      if (simSlot !== null && !Number.isInteger(simSlot)) throw new HttpError(400, "invalid", "Choose a SIM or clear the number.");
+      return json({ agent: runtime.assignSim(Number(agentMatch[1]), simSlot) });
+    }
     if (agentMatch && method === "DELETE") {
       requireAdmin(user);
       runtime.deleteAgent(Number(agentMatch[1]));
@@ -210,10 +231,6 @@ function events(runtime: ReturnType<typeof getRuntime>, _user: UserRow): Respons
 
 function requireAdmin(user: UserRow): void {
   if (user.role !== "admin") throw new HttpError(403, "forbidden", "An admin has to do that.");
-}
-
-function publicView(user: UserRow): PublicUser {
-  return { id: user.id, username: user.username, displayName: user.displayName, role: user.role };
 }
 
 function json(body: unknown, status = 200, extra?: HeadersInit): Response {

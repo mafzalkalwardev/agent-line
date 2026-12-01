@@ -62,6 +62,7 @@ export default function CustomersPage() {
               <th>Mobile</th>
               <th>City</th>
               <th>Order</th>
+              <th></th>
             </tr>
           </thead>
           <tbody>
@@ -73,6 +74,9 @@ export default function CustomersPage() {
                 <td>{customer.mobile}</td>
                 <td>{customer.city}</td>
                 <td>{customer.orderRef}</td>
+                <td>
+                  <Link href={`/?customer=${customer.id}`}>Call</Link>
+                </td>
               </tr>
             ))}
           </tbody>

@@ -75,6 +75,31 @@ describe("planOutbound", () => {
     expect(confirmed.dial.target).toBe("PJSIP/1*00441234567890@gateway");
   });
 
+  it("uses the agent's own SIM and waits when that line is busy", () => {
+    const own = planOutbound({
+      rawNumber: "+923009998877",
+      confirmInternational: false,
+      channels: channels().map((channel) => (channel.slot === 1 ? { ...channel, busy: true } : channel)),
+      mode: "gateway",
+      ownSlot: 2,
+    });
+    expect(own.ok).toBe(true);
+    if (!own.ok) return;
+    expect(own.sim.slot).toBe(2);
+    expect(own.dial.callerId).toBe("03002222222");
+
+    const busy = planOutbound({
+      rawNumber: "+923009998877",
+      confirmInternational: false,
+      channels: channels().map((channel) => (channel.slot === 2 ? { ...channel, busy: true } : channel)),
+      mode: "gateway",
+      ownSlot: 2,
+    });
+    expect(busy.ok).toBe(false);
+    if (busy.ok) return;
+    expect(busy.message).toBe("Your line is busy.");
+  });
+
   it("waits when all lines are full", () => {
     const plan = planOutbound({
       rawNumber: "+923009998877",

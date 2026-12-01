@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, type Channel } from "@/components/api";
+import { AdminPortal } from "@/components/admin-portal";
+import { api, type AgentUser, type Channel } from "@/components/api";
 import { useAgent } from "@/components/providers";
 
 interface GatewayForm {
@@ -19,16 +20,15 @@ export default function AdminPage() {
   const [password, setPassword] = useState("");
   const [caller, setCaller] = useState("03001234567");
   const [slot, setSlot] = useState(1);
-  const [agentForm, setAgentForm] = useState({ username: "", displayName: "", password: "" });
-  const [agents, setAgents] = useState<{ id: number; username: string; displayName: string }[]>([]);
+  const [agentForm, setAgentForm] = useState({ username: "", displayName: "", password: "", simSlot: "" });
+  const [agents, setAgents] = useState<AgentUser[]>([]);
   const [message, setMessage] = useState("");
+  const [revision, setRevision] = useState(0);
 
   function load() {
     void api<{ channels: Channel[] }>("/api/admin/sims").then((result) => setChannels(result.channels));
     void api<GatewayForm>("/api/admin/gateway").then(setGateway);
-    void api<{ agents: { id: number; username: string; displayName: string }[] }>("/api/admin/agents").then((result) =>
-      setAgents(result.agents),
-    );
+    void api<{ agents: AgentUser[] }>("/api/admin/agents").then((result) => setAgents(result.agents));
   }
 
   useEffect(() => {
@@ -38,9 +38,115 @@ export default function AdminPage() {
   if (me.role !== "admin") return <main className="desk">An admin has to open this page.</main>;
 
   return (
-    <main className="desk" style={{ gridTemplateColumns: "1fr" }}>
+    <main className="desk admin-desk">
       <section className="panel stack">
-        <h1 className="display">Lines and trunk</h1>
+        <h1 className="display">People</h1>
+        <p>Create a username and password, then give that person any SIM. They sign in and call from that number.</p>
+        <div className="row">
+          <input
+            placeholder="Name"
+            aria-label="Name"
+            value={agentForm.displayName}
+            onChange={(event) => setAgentForm({ ...agentForm, displayName: event.target.value })}
+          />
+          <input
+            placeholder="Username"
+            aria-label="Username"
+            value={agentForm.username}
+            onChange={(event) => setAgentForm({ ...agentForm, username: event.target.value })}
+          />
+          <input
+            placeholder="Password, 8 or more characters"
+            aria-label="Password"
+            type="password"
+            value={agentForm.password}
+            onChange={(event) => setAgentForm({ ...agentForm, password: event.target.value })}
+          />
+          <select aria-label="SIM number" value={agentForm.simSlot} onChange={(event) => setAgentForm({ ...agentForm, simSlot: event.target.value })}>
+            <option value="">Choose a number</option>
+            {channels.map((channel) => {
+              const holder = agents.find((agent) => agent.simSlot === channel.slot);
+              return (
+                <option key={channel.slot} value={channel.slot}>
+                  {channel.e164 || `Line ${channel.slot}`}
+                  {holder ? ` · ${holder.displayName}` : ""}
+                </option>
+              );
+            })}
+          </select>
+          <button
+            className="primary"
+            type="button"
+            onClick={() => {
+              void api<{ agent: AgentUser }>("/api/admin/agents", {
+                method: "POST",
+                body: JSON.stringify({
+                  username: agentForm.username,
+                  displayName: agentForm.displayName,
+                  password: agentForm.password,
+                  simSlot: agentForm.simSlot ? Number(agentForm.simSlot) : null,
+                }),
+              })
+                .then((result) => {
+                  setAgentForm({ username: "", displayName: "", password: "", simSlot: "" });
+                  setMessage(
+                    `${result.agent.displayName} can sign in as ${result.agent.username}${result.agent.simNumber ? ` on ${result.agent.simNumber}` : ""}.`,
+                  );
+                  load();
+                  setRevision((value) => value + 1);
+                })
+                .catch((error: Error) => setMessage(error.message));
+            }}
+          >
+            Create user
+          </button>
+        </div>
+        {agents.map((agent) => (
+          <div className="row" key={agent.id}>
+            <span>
+              {agent.displayName} ({agent.username})
+            </span>
+            <select
+              aria-label={`Number for ${agent.username}`}
+              value={agent.simSlot ?? ""}
+              onChange={(event) => {
+                const simSlot = event.target.value ? Number(event.target.value) : null;
+                void api(`/api/admin/agents/${agent.id}`, { method: "PATCH", body: JSON.stringify({ simSlot }) })
+                  .then(() => {
+                    setMessage(`Updated the number for ${agent.displayName}.`);
+                    load();
+                    setRevision((value) => value + 1);
+                  })
+                  .catch((error: Error) => setMessage(error.message));
+              }}
+            >
+              <option value="">No number</option>
+              {channels.map((channel) => (
+                <option key={channel.slot} value={channel.slot}>
+                  {channel.e164 || `Line ${channel.slot}`}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => {
+                void api<{ username: string; password: string }>(`/api/admin/agents/${agent.id}/password`, { method: "POST" })
+                  .then((result) => setMessage(`New password for ${result.username}: ${result.password}`))
+                  .catch((error: Error) => setMessage(error.message));
+              }}
+            >
+              New password
+            </button>
+            <button type="button" onClick={() => void api(`/api/admin/agents/${agent.id}`, { method: "DELETE" }).then(() => load())}>
+              Remove
+            </button>
+          </div>
+        ))}
+        {message ? <p className="error">{message}</p> : null}
+      </section>
+      <AdminPortal revision={revision} />
+      <section className="panel stack">
+        <h2 className="display">Lines and trunk</h2>
         <p>The gateway host and SIP password stay in the environment. This page never shows the password again.</p>
         {channels.map((channel) => (
           <div className="row" key={channel.slot}>
@@ -85,7 +191,10 @@ export default function AdminPage() {
                 })),
               }),
             })
-              .then(() => setMessage("SIM numbers saved."))
+              .then(() => {
+                setMessage("SIM numbers saved. Each line keeps its own user.");
+                setRevision((value) => value + 1);
+              })
               .catch((error: Error) => setMessage(error.message));
           }}
         >
@@ -151,38 +260,6 @@ export default function AdminPage() {
         </div>
       </section>
 
-      <section className="panel stack">
-        <h2 className="display">Agents</h2>
-        <div className="row">
-          <input placeholder="username" value={agentForm.username} onChange={(event) => setAgentForm({ ...agentForm, username: event.target.value })} />
-          <input placeholder="Display name" value={agentForm.displayName} onChange={(event) => setAgentForm({ ...agentForm, displayName: event.target.value })} />
-          <input placeholder="Password" type="password" value={agentForm.password} onChange={(event) => setAgentForm({ ...agentForm, password: event.target.value })} />
-          <button
-            type="button"
-            onClick={() => {
-              void api("/api/admin/agents", { method: "POST", body: JSON.stringify(agentForm) })
-                .then(() => {
-                  setAgentForm({ username: "", displayName: "", password: "" });
-                  load();
-                })
-                .catch((error: Error) => setMessage(error.message));
-            }}
-          >
-            Add agent
-          </button>
-        </div>
-        {agents.map((agent) => (
-          <div className="row" key={agent.id}>
-            <span>
-              {agent.displayName} ({agent.username})
-            </span>
-            <button type="button" onClick={() => void api(`/api/admin/agents/${agent.id}`, { method: "DELETE" }).then(load)}>
-              Remove
-            </button>
-          </div>
-        ))}
-        {message ? <p className="error">{message}</p> : null}
-      </section>
     </main>
   );
 }

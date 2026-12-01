@@ -80,10 +80,44 @@ match=${gateway.host}
 `;
 }
 
-export function writeAsteriskGenerated(root: string, agents: AgentEndpoint[], gateway: GatewayEndpoint): void {
+export interface SimRoute {
+  slot: number;
+  sipUsername: string;
+  dids: string[];
+}
+
+export function renderSimRoutes(routes: SimRoute[]): string {
+  const owners = routes
+    .filter((route) => /^[a-z0-9]+$/.test(route.sipUsername))
+    .map((route) => {
+      const exten = String(route.slot).padStart(2, "0");
+      return `exten => ${exten},1,Dial(PJSIP/${route.sipUsername},25)
+ same => n,Queue(brand,r,,,300)
+ same => n,Hangup()`;
+    });
+  const dids = routes.flatMap((route) =>
+    route.dids
+      .filter((did) => /^\d{6,15}$/.test(did))
+      .map((did) => `exten => ${did},1,Goto(sim-owner,${String(route.slot).padStart(2, "0")},1)`),
+  );
+  return `[sim-owner]
+${owners.join("\n") || "exten => s,1,Queue(brand,r,,,300)"}
+
+[gateway-did]
+${dids.join("\n") || "exten => s,1,Queue(brand,r,,,300)"}
+`;
+}
+
+export function writeAsteriskGenerated(
+  root: string,
+  agents: AgentEndpoint[],
+  gateway: GatewayEndpoint,
+  routes: SimRoute[] = [],
+): void {
   const dir = path.join(root, "asterisk", "generated");
   fs.mkdirSync(dir, { recursive: true });
   const agentBody = agents.map((agent) => renderAgent(agent)).join("\n") || "; no agents\n";
   fs.writeFileSync(path.join(dir, "pjsip_agents.conf"), agentBody);
   fs.writeFileSync(path.join(dir, "pjsip_gateway.conf"), renderGateway(gateway));
+  fs.writeFileSync(path.join(dir, "sim_routes.conf"), renderSimRoutes(routes));
 }

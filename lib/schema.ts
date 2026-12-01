@@ -8,6 +8,7 @@ export const users = sqliteTable("users", {
   role: text("role").notNull(),
   sipUsername: text("sip_username").notNull().unique(),
   sipPassword: text("sip_password").notNull(),
+  simSlot: integer("sim_slot"),
 });
 
 export const sims = sqliteTable("sims", {
@@ -59,7 +60,8 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL,
   sip_username TEXT NOT NULL UNIQUE,
-  sip_password TEXT NOT NULL
+  sip_password TEXT NOT NULL,
+  sim_slot INTEGER
 );
 CREATE TABLE IF NOT EXISTS sims (
   slot INTEGER PRIMARY KEY,

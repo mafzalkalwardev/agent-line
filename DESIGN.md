@@ -2,23 +2,23 @@
 
 ## Visual concept
 
-Agent Line looks like a night-shift telephone exchange for an order desk. Ten line lamps stand in a vertical rack, one lamp for each physical SIM, and the open call is a paper docket slid under a marigold lamp. The center of the screen is the call ticket, the right edge is the customer order slip, and the left edge is the rack. A stranger can tell this is a switchboard without reading the title: numbered lines, one lit call, and a customer slip clipped beside it.
+Agent Line looks like the console on an office PBX. The page is a cool gray field. Cards are white. Ten SIM rows sit in a left rail, each with a small status dot, the slot, and the real number. The open call is the center card. The customer record is the right card. Status is a mark on the row, not a filled poster.
 
 ## Type
 
-- Display: Fraunces. It has the weight of a rubber stamp on a delivery docket, so it carries the wordmark, the call state, and the SIM numbers.
-- Body: IBM Plex Sans. Agents read this board for a full shift, and Plex stays clear at small sizes in notes, names, and controls.
-- Both faces come from Google Fonts through `next/font`. Fallback stack: `"IBM Plex Sans", "Segoe UI", sans-serif` for body and `"Fraunces", "Palatino Linotype", serif` for display.
+- IBM Plex Sans for the wordmark, headings, numbers, and body. Weight 600 carries headings. Weight 400 carries the shift.
+- It comes from Google Fonts through `next/font`. Fallback stack: `"IBM Plex Sans", "Segoe UI", sans-serif`.
 
 ## Color
 
 Tokens live in CSS variables.
 
-- Dominant indigo `#1B2A4A` (`--ink`). The rack frame, headings, filled busy lamps, and primary buttons. Indigo dye is the night-desk color.
-- Accent marigold `#E3A008` (`--lamp`). The ringing lamp, the primary-SIM mark, and the answer control. It is the only color that means "this line needs a person."
-- Neutral paper `#F3EEE4` (`--paper`). The page and the docket surface. Text on paper is indigo. Text on indigo is paper.
+- Navy `#1B2A4A` (`--ink`). Text, the active nav item, primary buttons, and the busy mark.
+- Muted slate `#5C6B82` (`--muted`). Secondary labels and table headers.
+- Amber `#C4840A` (`--lamp`). Only the ringing mark. It is not a fill for buttons or cards.
+- App background `#F3F5F8` (`--paper`). Cards are white. Hairline borders are `#D9E0EA` (`--line`).
 
-Idle lamps are paper with an indigo outline. A busy lamp fills with indigo. A ringing lamp takes the marigold stroke. No third brand color.
+An idle row is white with a gray dot. A busy row keeps white text and takes a navy left edge. A ringing row keeps white text and takes an amber left edge.
 
 ## Layout
 
@@ -28,10 +28,10 @@ Collapse order: at 768 the docket moves under the ticket and the rack becomes on
 
 ## Motion
 
-- Rack lamp, Framer Motion color layout, about 400ms. Reason: the agent has to see which SIM just seized without reading a status word. `prefers-reduced-motion`: the fill changes instantly.
-- Ringing ticket, a 1.2s opacity pulse between 1 and 0.72. Reason: a ringing call must read differently from a connected call across a desk. `prefers-reduced-motion`: the pulse is off and the word "Ringing" stays.
+- SIM row, Framer Motion on the left edge, about 250ms. Reason: the agent has to see which SIM just seized without reading a status word. `prefers-reduced-motion`: the edge changes instantly.
+- Ringing ticket, a fixed amber left edge. Reason: a ringing call must read differently from a connected call across a desk. There is no opacity pulse.
 - Customer docket enter, Framer Motion slide from the right, about 240ms. Reason: the record arrives after the call is identified, and the motion matches that arrival. `prefers-reduced-motion`: the docket appears in place.
-- Login rack, one GSAP timeline, lamps lighting from slot 1 to slot 10. Reason: the first screen teaches the ten-line metaphor before an agent signs in. It is not scroll-linked because this page does not scroll. `prefers-reduced-motion`: all ten lamps render in their final state.
+- Login, one GSAP timeline on ten small dots. Reason: the first screen shows ten lines before an agent signs in. It is not scroll-linked because this page does not scroll. `prefers-reduced-motion`: the dots render in their final state.
 
 ## Responsive
 
@@ -44,4 +44,4 @@ Widths to build and check: 320, 768, 1024, 1440.
 
 ## Logo
 
-The mark uses indigo and marigold: a vertical lamp in a small rack, with the wordmark in Fraunces. Created in the media phase. It is not a sparkle, a robot, or a gradient orb.
+The mark uses navy and amber: a short row of line dots, with the wordmark in IBM Plex Sans. Created in the media phase. It is not a sparkle, a robot, or a gradient orb.

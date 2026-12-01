@@ -13,6 +13,11 @@ export function openDatabase(file: string): AppDb {
   sqlite.pragma("journal_mode = WAL");
   const db = drizzle(sqlite, { schema });
   sqlite.exec(SCHEMA_SQL);
+  const columns = sqlite.prepare("PRAGMA table_info(users)").all() as { name: string }[];
+  if (!columns.some((column) => column.name === "sim_slot")) {
+    sqlite.exec("ALTER TABLE users ADD COLUMN sim_slot INTEGER");
+  }
+  sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_sim_slot ON users(sim_slot) WHERE sim_slot IS NOT NULL");
   return db;
 }
 

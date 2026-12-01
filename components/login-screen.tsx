@@ -15,18 +15,16 @@ export function LoginScreen({ onSuccess }: { onSuccess: (user: AgentUser) => voi
     const lamps = gsap.utils.toArray<HTMLElement>(".login-lamp");
     if (reduce) {
       lamps.forEach((lamp, index) => {
-        lamp.style.background = index === 0 ? "#e3a008" : "#1b2a4a";
-        lamp.style.color = index === 0 ? "#1b2a4a" : "#f3eee4";
+        lamp.style.background = index === 0 ? "#c4840a" : "#1b2a4a";
       });
       return;
     }
     const tween = gsap.timeline().to(lamps, {
       backgroundColor: "#1b2a4a",
-      color: "#f3eee4",
-      stagger: 0.12,
-      duration: 0.28,
+      stagger: 0.06,
+      duration: 0.18,
     });
-    tween.to(lamps[0], { backgroundColor: "#e3a008", color: "#1b2a4a", duration: 0.2 }, ">-0.05");
+    tween.to(lamps[0], { backgroundColor: "#c4840a", duration: 0.16 }, ">-0.04");
     return () => {
       tween.kill();
     };
@@ -36,10 +34,7 @@ export function LoginScreen({ onSuccess }: { onSuccess: (user: AgentUser) => voi
     <main className="login">
       <div className="login-rack" aria-hidden="true">
         {Array.from({ length: 10 }, (_, index) => (
-          <div key={index} className="lamp login-lamp">
-            <strong className="display">{index + 1}</strong>
-            <small>SIM</small>
-          </div>
+          <div key={index} className="login-lamp" />
         ))}
       </div>
       <div className="login-column">
@@ -58,7 +53,7 @@ export function LoginScreen({ onSuccess }: { onSuccess: (user: AgentUser) => voi
       >
         <h1 className="display wordmark">
           Agent Line
-          <span>Sign in to the queue</span>
+          <span>Sign in</span>
         </h1>
         <label className="stack">
           Username

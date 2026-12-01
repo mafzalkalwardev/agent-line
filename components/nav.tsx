@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { api, type AgentUser } from "./api";
 
 const links = [
-  { href: "/", label: "Desk" },
+  { href: "/", label: "Calls" },
   { href: "/customers", label: "Customers" },
   { href: "/history", label: "History" },
 ];
@@ -28,7 +28,7 @@ export function Nav({ user, onSignOut }: { user: AgentUser; onSignOut: () => voi
         ))}
         {user.role === "admin" ? (
           <Link href="/admin" aria-current={pathname === "/admin" ? "page" : undefined}>
-            Admin
+            Reports
           </Link>
         ) : null}
         <button

@@ -1,17 +1,38 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
 import { parseNumber } from "@/lib/numbers";
+import { formatTalk, talkSeconds } from "@/lib/stats";
 import { ApiError, api, type CallRecord, type Channel, type Customer } from "./api";
+import { Dialpad } from "./dialpad";
 import { useAgent } from "./providers";
 import { usePhone } from "./use-phone";
+
+function outcomeLabel(value: string | null): string {
+  if (value === "answered") return "Answered";
+  if (value === "no_answer") return "No answer";
+  if (value === "callback") return "Call back";
+  if (value === "order_confirmed") return "Order confirmed";
+  return "Still open";
+}
+
+function phoneLabel(status: string, detail: string, role: string): string {
+  if (role !== "agent") return "You are signed in as admin. A line user takes the calls.";
+  if (status === "registered") return "Your phone is connected.";
+  if (status === "starting") return "Connecting your phone…";
+  if (detail.toLowerCase().includes("certificate")) {
+    return "Your phone needs a one-time permission. Open the phone check, accept it, then refresh.";
+  }
+  return "Your phone is offline. Refresh the page.";
+}
 
 const dispositions = [
   ["answered", "Answered"],
   ["no_answer", "No answer"],
-  ["callback", "Callback"],
+  ["callback", "Call back"],
   ["order_confirmed", "Order confirmed"],
 ] as const;
 
@@ -23,14 +44,13 @@ export function Desk() {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [history, setHistory] = useState<CallRecord[]>([]);
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<Customer[]>([]);
   const [note, setNote] = useState("");
   const [disposition, setDisposition] = useState("");
   const [linesFull, setLinesFull] = useState(false);
   const [needsConfirm, setNeedsConfirm] = useState(false);
   const [message, setMessage] = useState("");
   const [draft, setDraft] = useState({ name: "", city: "", orderRef: "", notes: "" });
+  const [digits, setDigits] = useState("");
 
   useEffect(() => {
     void api<{ channels: Channel[] }>("/api/channels").then((result) => setChannels(result.channels));
@@ -42,8 +62,9 @@ export function Desk() {
     return () => source.close();
   }, []);
 
+  const own = me.simSlot ? channels.find((channel) => channel.slot === me.simSlot) : undefined;
   const mine = channels.find((channel) => channel.state === "busy" && channel.agentUsername === me.username);
-  const ringing = channels.find((channel) => channel.state === "ringing");
+  const ringing = own?.state === "ringing" ? own : channels.find((channel) => channel.state === "ringing");
   const focus = mine ?? (me.role === "agent" ? ringing : undefined) ?? null;
 
   useEffect(() => {
@@ -65,6 +86,11 @@ export function Desk() {
   }, [params]);
 
   useEffect(() => {
+    if (me.role !== "agent" || customer) return;
+    void api<{ calls: CallRecord[] }>("/api/calls").then((result) => setHistory(result.calls)).catch(() => undefined);
+  }, [me.role, customer]);
+
+  useEffect(() => {
     if (!customer) return;
     api<{ calls: CallRecord[] }>(`/api/calls?customerId=${customer.id}`)
       .then((result) => setHistory(result.calls))
@@ -72,26 +98,30 @@ export function Desk() {
   }, [customer]);
 
   useEffect(() => {
-    if (linesFull && channels.some((channel) => channel.state === "idle")) setLinesFull(false);
-  }, [channels, linesFull]);
+    const free = own ? own.state === "idle" : channels.some((channel) => channel.state === "idle");
+    if (linesFull && free) setLinesFull(false);
+  }, [channels, linesFull, own]);
 
   async function dial(confirmInternational = false) {
-    if (!customer) return;
+    const number = digits.trim();
+    if (number.length < 3) return;
     setMessage("");
     setNeedsConfirm(false);
     try {
       const placed = await api<{ sim: { e164: string } }>("/api/calls", {
         method: "POST",
-        body: JSON.stringify({ customerId: customer.id, confirmInternational }),
+        body: JSON.stringify({ number, confirmInternational }),
       });
+      const found = await api<{ customer: Customer | null }>(`/api/customers/lookup?number=${encodeURIComponent(number)}`);
+      setCustomer(found.customer);
       phone.expectCaller(parseNumber(placed.sim.e164).gateway);
       setLinesFull(false);
-      const rows = await api<{ calls: CallRecord[] }>(`/api/calls?customerId=${customer.id}`);
+      const rows = await api<{ calls: CallRecord[] }>("/api/calls");
       setHistory(rows.calls);
     } catch (error) {
       if (error instanceof ApiError && error.code === "lines_full") {
         setLinesFull(true);
-        setMessage("All lines are full.");
+        setMessage(error.message);
         return;
       }
       if (error instanceof ApiError && error.code === "confirm_international") {
@@ -100,7 +130,7 @@ export function Desk() {
         return;
       }
       setMessage(error instanceof Error ? error.message : "The call did not start.");
-      const rows = await api<{ calls: CallRecord[] }>(`/api/calls?customerId=${customer.id}`);
+      const rows = await api<{ calls: CallRecord[] }>("/api/calls");
       setHistory(rows.calls);
     }
   }
@@ -114,94 +144,104 @@ export function Desk() {
     if (end) await phone.hangUp();
   }
 
+  if (me.role === "admin") {
+    return (
+      <main className="desk admin-desk">
+        <section className="panel stack">
+          <h1 className="display">Reports</h1>
+          <p>Add a person, assign any SIM, and read every agent’s calls.</p>
+          <Link href="/admin">Open reports</Link>
+        </section>
+      </main>
+    );
+  }
+
+  if (!me.simNumber) {
+    return (
+      <main className="desk admin-desk">
+        <section className="panel stack">
+          <h1 className="display">No number yet</h1>
+          <p>Ask an admin to assign a SIM to {me.displayName}. You can sign in, but you cannot call until then.</p>
+        </section>
+      </main>
+    );
+  }
+
   return (
     <main className="desk">
       <audio ref={phone.audioRef} autoPlay />
-      <section className="rack" aria-label="SIM channels">
-        {channels.map((channel) => (
-          <motion.article
-            key={channel.slot}
-            className={`lamp ${channel.state}`}
-            animate={{ backgroundColor: channel.state === "busy" ? "#1b2a4a" : channel.state === "ringing" ? "#e3a008" : "#f3eee4" }}
-            transition={{ duration: reduce ? 0 : 0.4 }}
-          >
-            <strong className="display">
-              {channel.slot} {channel.isPrimary ? <span className="primary-mark">Primary</span> : null}
-            </strong>
-            <small>{channel.e164 || "No number"}</small>
-            <small>{channel.state === "busy" ? channel.agentName || "Busy" : channel.state}</small>
-          </motion.article>
-        ))}
+      <section className="panel stack">
+        <p className="hint">Your number</p>
+        <h2 className="display">{me.simNumber}</h2>
+        <p>{own?.state === "busy" ? "On a call" : own?.state === "ringing" ? "Ringing" : "Free"}</p>
       </section>
 
       <section className={`ticket stack ${focus?.state === "ringing" ? "ticket-ringing" : ""}`}>
-        <p className="status-pill">
-          Phone {phone.status}. {phone.detail}
-        </p>
-        <h2 className="display">{focus ? (focus.state === "ringing" ? "Ringing" : "On a call") : "Ready"}</h2>
+        <p className="status-pill">{phoneLabel(phone.status, phone.detail, me.role)}</p>
+        <h2 className="display">
+          {focus
+            ? focus.state === "ringing"
+              ? `${customer?.name || focus.remoteNumber || "Someone"} is calling`
+              : `On a call with ${customer?.name || focus.remoteNumber || "a customer"}`
+            : "Ready to call"}
+        </h2>
         {focus ? (
           <>
-            <p>
-              SIM {focus.e164 || `slot ${focus.slot}`} · {focus.remoteNumber} · {focus.direction}
+            <p className="hint">
+              {focus.direction === "inbound" ? "Incoming" : "Outgoing"} on {focus.e164 || `line ${focus.slot}`}
+              {focus.remoteNumber ? ` · ${focus.remoteNumber}` : ""}
             </p>
             <div className="row">
-              {focus.state === "ringing" && phone.invitation ? (
-                <button className="answer" type="button" onClick={() => void phone.answer()}>
-                  Answer
+              {focus.state === "ringing" ? (
+                phone.invitation ? (
+                  <button className="answer" type="button" onClick={() => void phone.answer()}>
+                    Answer
+                  </button>
+                ) : (
+                  <p className="hint">The ring is still connecting. Answer shows here in a moment.</p>
+                )
+              ) : (
+                <button type="button" onClick={() => phone.toggleMute()} disabled={!phone.session}>
+                  {phone.muted ? "Unmute" : "Mute"}
                 </button>
-              ) : null}
-              <button type="button" onClick={() => phone.toggleMute()} disabled={!phone.session}>
-                {phone.muted ? "Unmute" : "Mute"}
-              </button>
+              )}
               <button className="danger" type="button" onClick={() => void finish(true)}>
-                Hang up
+                {focus.state === "ringing" ? "Decline" : "Hang up"}
               </button>
             </div>
-            <div className="row">
-              {dispositions.map(([value, label]) => (
-                <button key={value} type="button" className={disposition === value ? "primary" : ""} onClick={() => setDisposition(value)}>
-                  {label}
+            {focus.state === "ringing" ? null : (
+              <>
+                <p className="hint">How did this call go?</p>
+                <div className="row">
+                  {dispositions.map(([value, label]) => (
+                    <button key={value} type="button" className={disposition === value ? "primary" : ""} onClick={() => setDisposition(value)}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <label className="stack">
+                  Note
+                  <textarea value={note} placeholder="What should the next person know?" onChange={(event) => setNote(event.target.value)} />
+                </label>
+                <button type="button" onClick={() => void finish(false)}>
+                  Save note
                 </button>
-              ))}
-            </div>
-            <label className="stack">
-              Note
-              <textarea value={note} onChange={(event) => setNote(event.target.value)} />
-            </label>
-            <button type="button" onClick={() => void finish(false)}>
-              Save note
-            </button>
+              </>
+            )}
           </>
         ) : (
           <>
-            <label className="stack">
-              Find a customer
-              <input
-                value={query}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setQuery(value);
-                  if (!value.trim()) {
-                    setResults([]);
-                    return;
-                  }
-                  void api<{ customers: Customer[] }>(`/api/customers?q=${encodeURIComponent(value)}`).then((result) =>
-                    setResults(result.customers),
-                  );
-                }}
-              />
-            </label>
-            {results.map((item) => (
-              <button key={item.id} type="button" onClick={() => setCustomer(item)}>
-                {item.name} · {item.mobile}
-              </button>
-            ))}
-            <button className="answer" type="button" disabled={!customer || linesFull} onClick={() => void dial(false)}>
-              {linesFull ? "Lines are full" : "Call"}
-            </button>
+            <p className="hint">Type a number, then press Call. You call from {me.simNumber}.</p>
+            <Dialpad
+              value={digits}
+              onChange={setDigits}
+              onCall={() => void dial(false)}
+              disabled={linesFull}
+              callLabel={linesFull ? "Your line is busy" : "Call"}
+            />
             {needsConfirm ? (
               <button className="primary" type="button" onClick={() => void dial(true)}>
-                Confirm international call
+                Yes, call this international number
               </button>
             ) : null}
           </>
@@ -216,9 +256,9 @@ export function Desk() {
         transition={{ duration: reduce ? 0 : 0.24 }}
         key={customer?.id ?? focus?.remoteNumber ?? "empty"}
       >
-        <h2 className="display">{customer ? customer.name : "Customer"}</h2>
         {customer ? (
           <>
+            <h2 className="display">{customer.name}</h2>
             <p>{customer.mobile}</p>
             <p>{customer.city || "No city"} · {customer.orderRef || "No order"}</p>
             <p>{customer.notes}</p>
@@ -226,7 +266,7 @@ export function Desk() {
             {history.length === 0 ? <p>No calls yet.</p> : null}
             {history.slice(0, 6).map((call) => (
               <p key={call.id}>
-                {call.direction} · {call.simNumber || "SIM"} · {call.disposition || "open"}
+                {call.direction === "inbound" ? "Incoming" : "Outgoing"} · {formatTalk(talkSeconds(call.startedAt, call.endedAt, new Date()))} · {outcomeLabel(call.disposition)}
               </p>
             ))}
           </>
@@ -249,7 +289,16 @@ export function Desk() {
             <button className="primary" type="submit">Save customer</button>
           </form>
         ) : (
-          <p>A known mobile opens their order slip here.</p>
+          <>
+            <h2 className="display">Your calls</h2>
+            {history.length === 0 ? <p className="hint">No calls yet.</p> : null}
+            {history.slice(0, 8).map((call) => (
+              <p key={call.id}>
+                {call.direction === "inbound" ? "Incoming" : "Outgoing"} · {call.customer?.name || call.remoteNumber} ·{" "}
+                {formatTalk(talkSeconds(call.startedAt, call.endedAt, new Date()))}
+              </p>
+            ))}
+          </>
         )}
       </motion.aside>
     </main>

@@ -3,6 +3,8 @@ export interface AgentUser {
   username: string;
   displayName: string;
   role: string;
+  simSlot?: number | null;
+  simNumber?: string;
 }
 
 export interface Channel {

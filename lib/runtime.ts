@@ -9,8 +9,10 @@ import { initialBoard, reduceBoard, toHuntChannels, type BoardChannel } from "./
 import { findCustomerByCaller } from "./customers";
 import { getDb, type AppDb } from "./db";
 import { gatewayConfig, loadLocalEnv } from "./env";
+import { issuePassword } from "./line-users";
 import { parseNumber } from "./numbers";
 import { planOutbound, simulateExtension, type TrunkMode } from "./outbound";
+import { summarizeCalls } from "./stats";
 import { calls, customers, settings, sims, users, type UserRow } from "./schema";
 
 export class HttpError extends Error {
@@ -30,16 +32,20 @@ export interface PublicUser {
   username: string;
   displayName: string;
   role: string;
+  simSlot: number | null;
+  simNumber: string;
 }
 
 type Listener = (payload: unknown) => void;
 
 export class Runtime {
+  readonly version = 3;
   readonly db: AppDb;
   board: BoardChannel[];
   listeners = new Set<Listener>();
   ami: AmiClient | null = null;
   amiState: "down" | "up" = "down";
+  issuedPasswords = new Map<number, string>();
 
   constructor(db?: AppDb) {
     loadLocalEnv();
@@ -119,7 +125,7 @@ export class Runtime {
     if (!user || !verifyPassword(password, user.passwordHash)) {
       throw new HttpError(401, "unauthorized", "That username or password is wrong.");
     }
-    return { user: publicUser(user), token: signSession(user.id, secret) };
+    return { user: this.present(user), token: signSession(user.id, secret) };
   }
 
   listCustomers(query: string) {
@@ -190,16 +196,18 @@ export class Runtime {
     return publicCustomer(this.db.select().from(customers).where(eq(customers.id, id)).get()!);
   }
 
-  listCalls(customerId?: number) {
+  listCalls(actor: UserRow, customerId?: number) {
     const rows = this.db.select().from(calls).all().sort((a, b) => b.id - a.id);
     return rows
+      .filter((row) => (actor.role === "admin" ? true : row.agentId === actor.id))
       .filter((row) => (customerId ? row.customerId === customerId : true))
       .slice(0, 200)
       .map((row) => this.hydrateCall(row));
   }
 
   async placeCall(user: UserRow, input: { number?: string; customerId?: number; confirmInternational?: boolean }) {
-    if (user.role !== "agent" && user.role !== "admin") throw new HttpError(403, "forbidden", "Only an agent can place a call.");
+    if (user.role !== "agent") throw new HttpError(403, "forbidden", "Sign in as an agent to place a call.");
+    if (!user.simSlot) throw new HttpError(400, "invalid", "An admin has not assigned a number to you.");
     const customer = input.customerId
       ? this.db.select().from(customers).where(eq(customers.id, input.customerId)).get()
       : undefined;
@@ -209,6 +217,7 @@ export class Runtime {
       confirmInternational: Boolean(input.confirmInternational),
       channels: toHuntChannels(this.board),
       mode: this.trunkMode(),
+      ownSlot: user.simSlot ?? undefined,
     });
     if (!plan.ok) {
       const status = plan.reason === "lines_full" ? 409 : plan.reason === "confirm_international" ? 428 : 400;
@@ -360,6 +369,7 @@ export class Runtime {
         .run();
     }
     this.board = reduceBoard(this.board, { type: "sims", sims: this.db.select().from(sims).all() });
+    this.syncAsteriskFiles();
     this.publish();
     return this.board;
   }
@@ -400,21 +410,44 @@ export class Runtime {
     };
   }
 
-  createAgent(input: { username: string; displayName: string; password: string }) {
+  createAgent(input: { username: string; displayName: string; password: string; simSlot?: number | null }) {
     if (!/^[a-z][a-z0-9]{1,30}$/.test(input.username)) {
       throw new HttpError(400, "invalid", "Username must start with a letter and use lowercase letters or digits.");
     }
     if (input.password.length < 8) throw new HttpError(400, "invalid", "Use a password of at least 8 characters.");
-    const row = this.insertUser({ ...input, role: "agent" });
+    const row = this.insertUser({ ...input, role: "agent", simSlot: null });
+    if (input.simSlot) return this.assignSim(row.id, input.simSlot);
     this.syncAsteriskFiles();
     void this.queueAdd(row);
     void this.reloadPjsip();
-    return publicUser(row);
+    return this.present(row);
+  }
+
+  assignSim(id: number, simSlot: number | null) {
+    const user = this.db.select().from(users).where(eq(users.id, id)).get();
+    if (!user || user.role !== "agent") throw new HttpError(404, "not_found", "That person does not exist.");
+    if (simSlot !== null && (!Number.isInteger(simSlot) || simSlot < 1 || simSlot > 10)) {
+      throw new HttpError(400, "invalid", "Choose a SIM from 1 to 10.");
+    }
+    if (simSlot !== null) {
+      const sim = this.db.select().from(sims).where(eq(sims.slot, simSlot)).get();
+      if (!sim?.e164) throw new HttpError(400, "invalid", "That SIM has no number yet.");
+      for (const holder of this.db.select().from(users).all()) {
+        if (holder.simSlot === simSlot && holder.id !== id) {
+          this.db.update(users).set({ simSlot: null }).where(eq(users.id, holder.id)).run();
+        }
+      }
+    }
+    this.db.update(users).set({ simSlot }).where(eq(users.id, id)).run();
+    this.syncAsteriskFiles();
+    void this.queueAdd(user);
+    void this.reloadPjsip();
+    return this.present(this.db.select().from(users).where(eq(users.id, id)).get()!);
   }
 
   deleteAgent(id: number) {
     const user = this.db.select().from(users).where(eq(users.id, id)).get();
-    if (!user || user.role !== "agent") throw new HttpError(404, "not_found", "That agent does not exist.");
+    if (!user || user.role !== "agent") throw new HttpError(404, "not_found", "That person does not exist.");
     this.db.delete(users).where(eq(users.id, id)).run();
     this.syncAsteriskFiles();
     void this.reloadPjsip();
@@ -442,7 +475,71 @@ export class Runtime {
     };
   }
 
-  private insertUser(input: { username: string; displayName: string; password: string; role: string }): UserRow {
+  present(user: UserRow): PublicUser {
+    const sim = user.simSlot ? this.db.select().from(sims).where(eq(sims.slot, user.simSlot)).get() : undefined;
+    return {
+      id: user.id,
+      username: user.username,
+      displayName: user.displayName,
+      role: user.role,
+      simSlot: user.simSlot,
+      simNumber: sim?.e164 ?? "",
+    };
+  }
+
+  listLines() {
+    const simRows = this.db.select().from(sims).all();
+    const agents = this.db.select().from(users).all().filter((user) => user.role === "agent");
+    return {
+      lines: simRows.map((sim) => {
+        const user = agents.find((agent) => agent.simSlot === sim.slot);
+        return {
+          slot: sim.slot,
+          e164: sim.e164,
+          isPrimary: sim.isPrimary,
+          user: user ? this.present(user) : null,
+          password: user ? this.issuedPasswords.get(user.id) ?? null : null,
+        };
+      }),
+      agents: agents.filter((agent) => !agent.simSlot).map((agent) => this.present(agent)),
+    };
+  }
+
+  callStats(now = new Date()) {
+    const simRows = this.db.select().from(sims).all();
+    const agentRows = this.db.select().from(users).all();
+    const rows = this.db.select().from(calls).all();
+    return summarizeCalls(
+      rows.map((row) => ({
+        startedAt: row.startedAt,
+        endedAt: row.endedAt,
+        direction: row.direction,
+        simSlot: row.simSlot,
+        simNumber: row.simNumber,
+        agentName: agentRows.find((agent) => agent.id === row.agentId)?.displayName ?? "",
+      })),
+      simRows.map((sim) => ({ slot: sim.slot, e164: sim.e164 })),
+      now,
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    );
+  }
+
+  resetAgentPassword(id: number) {
+    const user = this.db.select().from(users).where(eq(users.id, id)).get();
+    if (!user || user.role !== "agent") throw new HttpError(404, "not_found", "That agent does not exist.");
+    const password = issuePassword();
+    this.db.update(users).set({ passwordHash: hashPassword(password) }).where(eq(users.id, id)).run();
+    this.issuedPasswords.set(id, password);
+    return { username: user.username, password, simSlot: user.simSlot };
+  }
+
+  private insertUser(input: {
+    username: string;
+    displayName: string;
+    password: string;
+    role: string;
+    simSlot?: number | null;
+  }): UserRow {
     return this.db
       .insert(users)
       .values({
@@ -452,6 +549,7 @@ export class Runtime {
         role: input.role,
         sipUsername: input.username,
         sipPassword: sipPassword(),
+        simSlot: input.simSlot ?? null,
       })
       .returning()
       .get()!;
@@ -495,7 +593,7 @@ export class Runtime {
       endedAt: call.endedAt,
       disposition: call.disposition,
       note: call.note,
-      agent: agent ? publicUser(agent) : null,
+      agent: agent ? this.present(agent) : null,
       customer: customer ? publicCustomer(customer) : null,
     };
   }
@@ -518,13 +616,18 @@ export class Runtime {
   }
 
   private syncAsteriskFiles(): void {
-    const agents = this.db
-      .select()
-      .from(users)
-      .all()
+    const people = this.db.select().from(users).all();
+    const simRows = this.db.select().from(sims).all();
+    const agents = people
       .filter((user) => user.role === "agent")
       .map((user) => ({ sipUsername: user.sipUsername, sipPassword: user.sipPassword }));
-    writeAsteriskGenerated(process.cwd(), agents, gatewayConfig());
+    const routes = simRows.flatMap((sim) => {
+      const owner = people.find((user) => user.role === "agent" && user.simSlot === sim.slot);
+      if (!owner || !sim.e164) return [];
+      return [{ slot: sim.slot, sipUsername: owner.sipUsername, dids: dialedNumbers(sim.e164) }];
+    });
+    writeAsteriskGenerated(process.cwd(), agents, gatewayConfig(), routes);
+    void asteriskCli("dialplan reload");
   }
 
   private connectAmi(): void {
@@ -629,8 +732,10 @@ export class Runtime {
   }
 }
 
-function publicUser(user: UserRow): PublicUser {
-  return { id: user.id, username: user.username, displayName: user.displayName, role: user.role };
+function dialedNumbers(e164: string): string[] {
+  const parsed = parseNumber(e164);
+  if (parsed.kind !== "pakistani") return [];
+  return [...new Set([parsed.gateway, parsed.stored.replace(/\D/g, "")].filter((value) => /^\d{6,15}$/.test(value)))];
 }
 
 function publicCustomer(row: { id: number; name: string; mobile: string; city: string; orderRef: string; notes: string }) {
@@ -652,6 +757,12 @@ export async function asteriskCli(command: string): Promise<void> {
 const globalRuntime = globalThis as unknown as { agentLine?: Runtime };
 
 export function getRuntime(): Runtime {
-  if (!globalRuntime.agentLine) globalRuntime.agentLine = new Runtime();
-  return globalRuntime.agentLine;
+  const current = globalRuntime.agentLine;
+  if (!current || current.version !== 3) {
+    current?.ami?.stop();
+    const next = new Runtime();
+    globalRuntime.agentLine = next;
+    return next;
+  }
+  return current;
 }
