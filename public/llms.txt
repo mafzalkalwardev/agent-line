@@ -1,0 +1,5 @@
+Agent Line is a local calling desk for a Pakistani ecommerce brand. Seven to ten agents share one queue and answer from the browser. Voice uses a 10-SIM GSM gateway on the office LAN, and every call shows the real SIM that carried it.
+
+Muhammad Afzal Kalwar (mafzalkalwardev) built it. The source is https://github.com/mafzalkalwardev/agent-line. There is no public host. Run it on the office machine that can reach the gateway.
+
+Important URLs on that machine are /, /customers, /history, /admin, /sitemap.xml, and /robots.txt.

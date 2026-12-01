@@ -108,6 +108,12 @@ input, select, textarea { width: 100%; }
 
 .login-rack, .rack { display: grid; gap: 8px; }
 
+.login-column { display: grid; gap: 16px; align-content: center; }
+.login-wait { grid-template-columns: minmax(0, 40rem); }
+.answers { max-width: 40rem; }
+.answers h2 { font-size: 1rem; margin: 16px 0 4px; }
+.answers p { margin: 0; }
+
 .lamp {
   min-height: 44px;
   padding: 8px;

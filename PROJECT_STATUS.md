@@ -12,7 +12,7 @@ live:
 - [x] 5 frontend done
 - [x] 6 review done
 - [x] 7 media done
-- [ ] 8 readme
+- [x] 8 readme done
 - [ ] 9 ship
 - [ ] 10 closeout
 
