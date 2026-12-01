@@ -10,8 +10,8 @@ live:
 - [x] 3 issues done
 - [x] 4 backend done
 - [x] 5 frontend done
-- [ ] 6 review
-- [ ] 7 media
+- [x] 6 review done
+- [x] 7 media done
 - [ ] 8 readme
 - [ ] 9 ship
 - [ ] 10 closeout
@@ -22,3 +22,4 @@ live:
 - One-line idea: a local multi-agent calling desk for a Pakistani ecommerce brand, with Asterisk and a 10-SIM GSM gateway.
 - Build order after the docs: Asterisk queue and simulate trunk, then customers and click-to-call, then admin SIM settings, then the real gateway trunk.
 - Issues: #1 register agents, #2 simulated inbound, #3 screen pop, #4 click-to-call and hunt, #5 gateway trunk. #2 is blocked by #1, then each later issue is blocked by the one before it.
+- Follow-up #6 is the live two-browser trial. Docker Desktop is not installed on this PC.

@@ -25,6 +25,8 @@
 
 The admin page can place one simulated inbound call on a chosen SIM. Both free agents ring. The first answer shows the customer docket. The other agent sees that channel busy. Hang up returns the lamp to idle.
 
+The first boot stores ten sample numbers, `+923000000001` through `+923000000010`, with slot 1 primary. Replace them with the real SIM numbers before the gateway goes live. Docker Desktop has to be installed and running before a browser can register. Without it the desk still saves customers and selects a SIM, and the call ends as not reachable.
+
 ## Test
 
 `npm test` runs number formatting, primary-SIM hunt, and customer lookup.

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Agent Line">
+  <rect width="128" height="128" fill="#1B2A4A"/>
+  <rect x="44" y="14" width="40" height="100" fill="#F3EEE4"/>
+  <rect x="52" y="22" width="24" height="14" fill="none" stroke="#1B2A4A" stroke-width="2"/>
+  <rect x="52" y="40" width="24" height="14" fill="none" stroke="#1B2A4A" stroke-width="2"/>
+  <rect x="52" y="58" width="24" height="14" fill="#E3A008" stroke="#1B2A4A" stroke-width="2"/>
+  <rect x="52" y="76" width="24" height="14" fill="none" stroke="#1B2A4A" stroke-width="2"/>
+  <rect x="52" y="94" width="24" height="14" fill="none" stroke="#1B2A4A" stroke-width="2"/>
+</svg>
