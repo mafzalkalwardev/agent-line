@@ -1,13 +1,13 @@
 # Project status
 
 type: web
-repo:
+repo: https://github.com/mafzalkalwardev/agent-line
 live:
 
 - [x] 0 intake done
 - [x] 1 docs done
-- [ ] 2 github
-- [ ] 3 issues
+- [x] 2 github done
+- [x] 3 issues done
 - [ ] 4 backend
 - [ ] 5 frontend
 - [ ] 6 review
@@ -21,3 +21,4 @@ live:
 - Folder and repo name: `agent-line`, chosen by Tony.
 - One-line idea: a local multi-agent calling desk for a Pakistani ecommerce brand, with Asterisk and a 10-SIM GSM gateway.
 - Build order after the docs: Asterisk queue and simulate trunk, then customers and click-to-call, then admin SIM settings, then the real gateway trunk.
+- Issues: #1 register agents, #2 simulated inbound, #3 screen pop, #4 click-to-call and hunt, #5 gateway trunk. #2 is blocked by #1, then each later issue is blocked by the one before it.
