@@ -12,9 +12,14 @@
 
 ## Stack
 
-- Next.js, SQLite, Asterisk in Docker, SIP.js — required by the product. Confirmed against the free-stack default in phase 4.
+- Next.js App Router, React, GSAP, and Framer Motion — the free-stack default for a web app, and the PRD already names Next.js.
+- SQLite through Drizzle and `better-sqlite3` — the PRD stores customers, calls, agents, and SIM rows.
+- Vitest — the free-stack test runner. `npm test` is `vitest run`.
+- Asterisk in Docker and SIP.js — named by the PRD. The portal does not implement SIP.
+- Local scrypt sessions instead of better-auth — the PRD needs admin-created agent roles and a retrievable SIP password, not public sign-up or GitHub OAuth.
 
 ## Paid later
 
 - A cloud PBX or hosted SIP trunk — the office gateway is on the LAN, and a hosted trunk would drop the ten physical SIMs.
 - A hardware desk phone per agent — the browser is the endpoint the agents already share.
+- Hosted Postgres, Sentry, a custom domain, a VPS, paid auth, and paid analytics — one office machine, local accounts, and no public site.

@@ -1,0 +1,8 @@
+:root {
+  --ink: #1b2a4a;
+  --lamp: #e3a008;
+  --paper: #f3eee4;
+  color: var(--ink);
+  background: var(--paper);
+  font-family: "Segoe UI", sans-serif;
+}

@@ -1,0 +1,96 @@
+import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
+export const users = sqliteTable("users", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  username: text("username").notNull().unique(),
+  displayName: text("display_name").notNull(),
+  passwordHash: text("password_hash").notNull(),
+  role: text("role").notNull(),
+  sipUsername: text("sip_username").notNull().unique(),
+  sipPassword: text("sip_password").notNull(),
+});
+
+export const sims = sqliteTable("sims", {
+  slot: integer("slot").primaryKey(),
+  e164: text("e164").notNull().default(""),
+  dialPrefix: text("dial_prefix").notNull().default(""),
+  isPrimary: integer("is_primary", { mode: "boolean" }).notNull().default(false),
+});
+
+export const customers = sqliteTable("customers", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  mobile: text("mobile").notNull().unique(),
+  city: text("city").notNull().default(""),
+  orderRef: text("order_ref").notNull().default(""),
+  notes: text("notes").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+});
+
+export const calls = sqliteTable("calls", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  agentId: integer("agent_id"),
+  customerId: integer("customer_id"),
+  direction: text("direction").notNull(),
+  simSlot: integer("sim_slot"),
+  simNumber: text("sim_number").notNull().default(""),
+  remoteNumber: text("remote_number").notNull().default(""),
+  startedAt: text("started_at").notNull(),
+  endedAt: text("ended_at"),
+  disposition: text("disposition"),
+  note: text("note").notNull().default(""),
+});
+
+export const settings = sqliteTable("settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+});
+
+export type UserRow = typeof users.$inferSelect;
+export type SimRow = typeof sims.$inferSelect;
+export type CustomerRow = typeof customers.$inferSelect;
+export type CallRow = typeof calls.$inferSelect;
+
+export const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL UNIQUE,
+  display_name TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL,
+  sip_username TEXT NOT NULL UNIQUE,
+  sip_password TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sims (
+  slot INTEGER PRIMARY KEY,
+  e164 TEXT NOT NULL DEFAULT '',
+  dial_prefix TEXT NOT NULL DEFAULT '',
+  is_primary INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS customers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  mobile TEXT NOT NULL UNIQUE,
+  city TEXT NOT NULL DEFAULT '',
+  order_ref TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS calls (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id INTEGER,
+  customer_id INTEGER,
+  direction TEXT NOT NULL,
+  sim_slot INTEGER,
+  sim_number TEXT NOT NULL DEFAULT '',
+  remote_number TEXT NOT NULL DEFAULT '',
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  disposition TEXT,
+  note TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+`;

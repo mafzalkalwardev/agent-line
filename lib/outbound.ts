@@ -1,0 +1,60 @@
+import { parseNumber, type ParsedNumber } from "./numbers";
+import { huntSim, type HuntChannel } from "./sim-hunt";
+
+export type TrunkMode = "simulate" | "gateway";
+
+export interface DialPlan {
+  target: string;
+  callerId: string;
+}
+
+export function nationalCallerId(e164: string): string {
+  const parsed = parseNumber(e164);
+  if (parsed.kind !== "pakistani") return "";
+  return parsed.gateway;
+}
+
+export function buildDial(mode: TrunkMode, sim: HuntChannel, gatewayNumber: string): DialPlan {
+  const callerId = nationalCallerId(sim.e164);
+  if (mode === "simulate") return { target: "Local/s@simulate-trunk", callerId };
+  return { target: `PJSIP/${sim.dialPrefix}${gatewayNumber}@gateway`, callerId };
+}
+
+export function simulateExtension(slot: number, callerGateway: string): string {
+  return `${String(slot).padStart(2, "0")}-${callerGateway.replace(/\D/g, "")}`;
+}
+
+export type OutboundFailure = {
+  ok: false;
+  reason: "invalid" | "confirm_international" | "lines_full";
+  message: string;
+};
+
+export type OutboundSuccess = {
+  ok: true;
+  sim: HuntChannel;
+  parsed: ParsedNumber;
+  dial: DialPlan;
+};
+
+export function planOutbound(input: {
+  rawNumber: string;
+  confirmInternational: boolean;
+  channels: HuntChannel[];
+  mode: TrunkMode;
+}): OutboundFailure | OutboundSuccess {
+  const parsed = parseNumber(input.rawNumber);
+  if (parsed.kind === "invalid") {
+    return { ok: false, reason: "invalid", message: "That number cannot be dialed." };
+  }
+  if (parsed.needsConfirm && !input.confirmInternational) {
+    return {
+      ok: false,
+      reason: "confirm_international",
+      message: "This is an international 00 number. Confirm before dialing.",
+    };
+  }
+  const sim = huntSim(input.channels);
+  if (!sim) return { ok: false, reason: "lines_full", message: "All lines are full." };
+  return { ok: true, sim, parsed, dial: buildDial(input.mode, sim, parsed.gateway) };
+}
