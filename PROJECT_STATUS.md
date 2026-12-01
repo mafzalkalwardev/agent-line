@@ -13,8 +13,8 @@ live:
 - [x] 6 review done
 - [x] 7 media done
 - [x] 8 readme done
-- [ ] 9 ship
-- [ ] 10 closeout
+- [x] 9 ship done
+- [x] 10 closeout done
 
 ## Notes
 
@@ -23,3 +23,6 @@ live:
 - Build order after the docs: Asterisk queue and simulate trunk, then customers and click-to-call, then admin SIM settings, then the real gateway trunk.
 - Issues: #1 register agents, #2 simulated inbound, #3 screen pop, #4 click-to-call and hunt, #5 gateway trunk. #2 is blocked by #1, then each later issue is blocked by the one before it.
 - Follow-up #6 is the live two-browser trial. Docker Desktop is not installed on this PC.
+- Release v0.1.0 is on GitHub. There is no public homepage. The desk runs on the office machine.
+- Issues #1 through #5 are closed. #6 stays open.
+- Graphify was skipped. `gsd-tools.cjs graphify build` exits because `gsd-core` has no `package.json`, and `graphify` is not on PATH.

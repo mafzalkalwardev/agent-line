@@ -20,6 +20,7 @@
 
 ## Paid later
 
+- 2026-12-01 — No public homepage — the PBX stays on the office LAN. Unpaid next step: install Docker Desktop, then `docker compose up -d --build` and `npm start` on that PC.
 - A cloud PBX or hosted SIP trunk — the office gateway is on the LAN, and a hosted trunk would drop the ten physical SIMs.
 - A hardware desk phone per agent — the browser is the endpoint the agents already share.
 - Hosted Postgres, Sentry, a custom domain, a VPS, paid auth, and paid analytics — one office machine, local accounts, and no public site.
