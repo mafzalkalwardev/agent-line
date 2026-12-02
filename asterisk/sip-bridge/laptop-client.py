@@ -19,7 +19,7 @@ HEAD = struct.Struct("!BHHH")
 PBX_IPS = (b"89.168.127.135", b"10.0.0.22", b"127.0.0.1")
 PHONE = "192.168.1.9"
 UPDATE_URL = "https://agentline.89.168.127.135.nip.io/phone/sip-bridge.py"
-BRIDGE_BUILD = "2026-12-02-hold4"
+BRIDGE_BUILD = "2026-12-02-hold5"
 
 
 def lan_ip():
@@ -78,15 +78,15 @@ class Client:
         self.phone_ip = PHONE
         self.tcp = None
         self.lock = threading.Lock()
+        self.stop_event = threading.Event()
+        self.threads = []
         self.sent_rtp = 0
         self.recv_rtp = 0
         self.sip = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sip.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.sip.bind(("0.0.0.0", 5060))
         self.rtp = {}
         for port in range(10000, 10101):
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 sock.bind(("0.0.0.0", port))
             except OSError:
@@ -98,13 +98,22 @@ class Client:
         print(f"listening on {lan}:5060 and {len(self.rtp)} RTP ports", flush=True)
 
     def send_frame(self, kind, phone_port, asterisk_port, payload):
+        if self.stop_event.is_set():
+            return
         packet = HEAD.pack(kind, phone_port & 0xFFFF, asterisk_port & 0xFFFF, len(payload)) + payload
         with self.lock:
+            if self.stop_event.is_set():
+                return
             self.tcp.sendall(packet)
 
     def sip_loop(self):
-        while True:
-            data, addr = self.sip.recvfrom(65535)
+        while not self.stop_event.is_set():
+            try:
+                data, addr = self.sip.recvfrom(65535)
+            except OSError:
+                if self.stop_event.is_set():
+                    return
+                raise
             if addr[0].startswith("192.168.1."):
                 self.phone_ip = addr[0]
             if not data:
@@ -112,16 +121,20 @@ class Client:
             self.send_frame(1, addr[1], 5060, data)
 
     def rtp_loop(self, port, sock):
-        while True:
-            data, addr = sock.recvfrom(65535)
+        while not self.stop_event.is_set():
+            try:
+                data, addr = sock.recvfrom(65535)
+            except OSError:
+                if self.stop_event.is_set():
+                    return
+                raise
             if addr[0].startswith("192.168.1."):
                 self.phone_ip = addr[0]
             self.recv_rtp += 1
             self.send_frame(2, addr[1], port, data)
 
     def stats_loop(self):
-        while True:
-            time.sleep(5)
+        while not self.stop_event.wait(5):
             msg = f"stats sent={self.sent_rtp} recv={self.recv_rtp} phone={self.phone_ip}"
             try:
                 self.send_frame(3, 0, 0, msg.encode())
@@ -132,12 +145,16 @@ class Client:
     def reader(self):
         buf = b""
         last_audio_fix = 0.0
-        while True:
+        while not self.stop_event.is_set():
             try:
                 chunk = self.tcp.recv(65535)
             except TimeoutError:
                 # A short connect timeout must never tear the tunnel down.
                 continue
+            except OSError:
+                if self.stop_event.is_set():
+                    return
+                raise
             if not chunk:
                 raise SystemExit("bridge connection closed")
             buf += chunk
@@ -192,11 +209,39 @@ class Client:
 
     def run(self, tcp):
         self.tcp = tcp
-        threading.Thread(target=self.sip_loop, daemon=True).start()
-        for port, sock in self.rtp.items():
-            threading.Thread(target=self.rtp_loop, args=(port, sock), daemon=True).start()
-        threading.Thread(target=self.stats_loop, daemon=True).start()
-        self.reader()
+        try:
+            workers = [(self.sip_loop, ())]
+            workers.extend((self.rtp_loop, (port, sock)) for port, sock in self.rtp.items())
+            workers.append((self.stats_loop, ()))
+            for target, args in workers:
+                thread = threading.Thread(target=target, args=args, daemon=True)
+                self.threads.append(thread)
+                thread.start()
+            self.reader()
+        finally:
+            self.stop()
+
+    def stop(self):
+        """Close this session's sockets so reconnects cannot leave stale readers."""
+        self.stop_event.set()
+        for sock in [self.sip, self.raw, *self.rtp.values()]:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        if self.tcp is not None:
+            try:
+                self.tcp.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                self.tcp.close()
+            except OSError:
+                pass
+        deadline = time.monotonic() + 1.0
+        for thread in self.threads:
+            if thread is not threading.current_thread():
+                thread.join(timeout=max(0, deadline - time.monotonic()))
 
 
 def fix_key(path):
@@ -331,26 +376,6 @@ def adb_quote(password, lan):
     broadcast(["--es", "op", "status"])
 
 
-def adb_fix_audio():
-    adb = shutil.which("adb")
-    if not adb:
-        print("adb not found; skip fix-audio", flush=True)
-        return
-    receiver = "io.github.sparkcyf.voicesipagent/io.github.sparkcyf.voicesipagent.app.AdbControlReceiver"
-
-    def broadcast(args):
-        result = subprocess.run(
-            [adb, "shell", "am", "broadcast", "-n", receiver, *args],
-            capture_output=True,
-            text=True,
-        )
-        print((result.stdout or result.stderr).strip(), flush=True)
-
-    broadcast(["--es", "op", "provision", "--ei", "audio_method", "2"])
-    broadcast(["--es", "op", "earpiece-mute", "--ez", "on", "false"])
-    broadcast(["--es", "op", "status"])
-
-
 def open_windows_firewall():
     """Let the phone's SIP and RTP reach this laptop.
 
@@ -437,6 +462,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--key", required=True)
     parser.add_argument("--no-update", action="store_true")
+    parser.add_argument("--no-firewall", action="store_true")
     args = parser.parse_args()
     if not args.no_update:
         maybe_self_update()
@@ -449,10 +475,13 @@ def main():
     print(f"laptop address {lan}", flush=True)
     print(f"bridge build {BRIDGE_BUILD}", flush=True)
     fix_key(args.key)
-    open_windows_firewall()
+    if not args.no_firewall:
+        open_windows_firewall()
     provisioned = False
     while True:
         proc = None
+        sock = None
+        client = None
         try:
             proc, sock = start_ssh(args.key)
             print("connected to the desk", flush=True)
@@ -466,6 +495,13 @@ def main():
         except Exception as exc:
             print("bridge error", exc, flush=True)
         finally:
+            if client is not None:
+                client.stop()
+            elif sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
             if proc is not None:
                 try:
                     proc.terminate()
