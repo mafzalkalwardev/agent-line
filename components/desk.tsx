@@ -1,22 +1,21 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
-import { parseNumber } from "@/lib/numbers";
 import { formatTalk, talkSeconds } from "@/lib/stats";
+import { initialDeskFlow, reduceDeskFlow, selectActiveCall, selectCallStage } from "@/lib/desk-flow";
 import { ApiError, api, type CallRecord, type Channel, type Customer } from "./api";
 import { Dialpad } from "./dialpad";
 import { useAgent } from "./providers";
 import { useCallAudio } from "./use-call-audio";
-import { usePhone } from "./use-phone";
+
+type StreamState = "connecting" | "live" | "reconnecting";
 
 function clock(seconds: number): string {
   const safe = Math.max(0, seconds);
-  const minutes = Math.floor(safe / 60);
-  const remain = safe % 60;
-  return `${String(minutes).padStart(2, "0")}:${String(remain).padStart(2, "0")}`;
+  return `${String(Math.floor(safe / 60)).padStart(2, "0")}:${String(safe % 60).padStart(2, "0")}`;
 }
 
 function outcomeLabel(value: string | null): string {
@@ -24,17 +23,7 @@ function outcomeLabel(value: string | null): string {
   if (value === "no_answer") return "No answer";
   if (value === "callback") return "Call back";
   if (value === "order_confirmed") return "Order confirmed";
-  return "Still open";
-}
-
-function phoneLabel(status: string, detail: string, role: string): string {
-  if (role !== "agent") return "You are signed in as admin. A line user takes the calls.";
-  if (status === "registered") return "Ready to call.";
-  if (status === "starting") return "You can call now.";
-  if (detail.toLowerCase().includes("certificate")) {
-    return "You can call now. The listening phone needs a one-time permission.";
-  }
-  return "You can call now. The SIM dials even while the listening phone is offline.";
+  return "Open";
 }
 
 const dispositions = [
@@ -44,96 +33,174 @@ const dispositions = [
   ["order_confirmed", "Order confirmed"],
 ] as const;
 
+const emptyDraft = { name: "", city: "", orderRef: "", notes: "" };
+
 export function Desk() {
   const me = useAgent();
-  const phone = usePhone(me.role === "agent");
-  const browserAudio = useCallAudio();
-  const { listen: listenCall, stop: stopCallAudio, prime: primeCallAudio } = browserAudio;
   const reduce = useReducedMotion() === true;
   const params = useSearchParams();
-  const [channels, setChannels] = useState<Channel[]>([]);
+  const routeCustomerId = params.get("customer");
+  const [flow, dispatch] = useReducer(reduceDeskFlow, initialDeskFlow);
   const [customer, setCustomer] = useState<Customer | null>(null);
-  const [history, setHistory] = useState<CallRecord[]>([]);
+  const [customerHistory, setCustomerHistory] = useState<CallRecord[]>([]);
+  const [customerLoading, setCustomerLoading] = useState(false);
+  const [customerError, setCustomerError] = useState("");
   const [note, setNote] = useState("");
   const [disposition, setDisposition] = useState("");
-  const [linesFull, setLinesFull] = useState(false);
-  const [needsConfirm, setNeedsConfirm] = useState(false);
   const [message, setMessage] = useState("");
-  const [draft, setDraft] = useState({ name: "", city: "", orderRef: "", notes: "" });
+  const [draft, setDraft] = useState(emptyDraft);
   const [digits, setDigits] = useState("");
-  const [live, setLive] = useState<CallRecord | null>(null);
+  const [needsConfirm, setNeedsConfirm] = useState(false);
   const [now, setNow] = useState(() => new Date());
-  const [ending, setEnding] = useState(false);
-  const [holdDialpad, setHoldDialpad] = useState(false);
-  const [pickedUp, setPickedUp] = useState(false);
-  const [closedId, setClosedId] = useState<number | null>(null);
+  const [stream, setStream] = useState<StreamState>("connecting");
+  const [pbx, setPbx] = useState<"connecting" | "up" | "down">("connecting");
+  const actionLock = useRef(false);
+  const browserAudio = useCallAudio();
+  const { listen: listenCall, stop: stopCallAudio, prime: primeCallAudio } = browserAudio;
+  const readyRef = useRef(flow.ready);
 
   useEffect(() => {
-    void api<{ channels: Channel[] }>("/api/channels").then((result) => setChannels(result.channels));
+    readyRef.current = flow.ready;
+  }, [flow.ready]);
+
+  useEffect(() => {
+    let mounted = true;
+    let receivedSnapshot = false;
+    let fallbackTimer: number | undefined;
     const source = new EventSource("/api/events");
+    source.onopen = () => mounted && setStream("live");
     source.onmessage = (event) => {
-      const payload = JSON.parse(event.data) as { channels?: Channel[] };
-      if (payload.channels) setChannels(payload.channels);
+      try {
+        const payload = JSON.parse(event.data) as { channels?: Channel[]; ami?: "up" | "down" };
+        if (payload.channels) {
+          receivedSnapshot = true;
+          dispatch({ type: "channels.sync", channels: payload.channels });
+          setStream("live");
+        }
+        if (payload.ami) setPbx(payload.ami);
+      } catch {
+        if (mounted) setMessage("The live line update was unreadable. Reconnecting…");
+      }
     };
-    return () => source.close();
+    source.onerror = () => {
+      if (!mounted) return;
+      setStream("reconnecting");
+      if (!receivedSnapshot && fallbackTimer === undefined) {
+        fallbackTimer = window.setTimeout(() => {
+          void api<{ channels: Channel[]; ami: "up" | "down" }>("/api/channels")
+            .then((result) => {
+              if (!mounted) return;
+              dispatch({ type: "channels.sync", channels: result.channels });
+              setPbx(result.ami);
+            })
+            .catch(() => undefined);
+        }, 1200);
+      }
+    };
+    return () => {
+      mounted = false;
+      if (fallbackTimer !== undefined) window.clearTimeout(fallbackTimer);
+      source.close();
+    };
   }, []);
 
-  const own = me.simSlot ? channels.find((channel) => channel.slot === me.simSlot) : undefined;
-  const mine = channels.find((channel) => channel.state === "busy" && channel.agentUsername === me.username);
-  const ringing = own?.state === "ringing" ? own : channels.find((channel) => channel.state === "ringing");
-  const focus = (own && own.state !== "idle" ? own : undefined) ?? mine ?? (me.role === "agent" ? ringing : undefined) ?? null;
-  const incoming = !holdDialpad && live?.direction === "inbound" && !pickedUp && focus?.state !== "busy";
-  const onCall = !holdDialpad && !incoming && (Boolean(live) || focus?.state === "busy" || (focus?.state === "ringing" && focus.direction === "outbound"));
-  const connected = focus?.state === "busy";
-  const activeNumber = live?.remoteNumber || focus?.remoteNumber || "";
-  const startedAt = live?.startedAt;
+  useEffect(() => {
+    if (me.role !== "agent") return;
+    let mounted = true;
+    let timer: number | undefined;
+    const refreshCalls = async () => {
+      try {
+        const result = await api<{ calls: CallRecord[] }>("/api/calls");
+        if (mounted) dispatch({ type: "calls.sync", calls: result.calls, simSlot: me.simSlot ?? null });
+      } catch (error) {
+        if (mounted && !readyRef.current) setMessage(error instanceof Error ? error.message : "Could not load calls.");
+      } finally {
+        if (mounted) timer = window.setTimeout(() => void refreshCalls(), 2200);
+      }
+    };
+    void refreshCalls();
+    return () => {
+      mounted = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [me.role, me.simSlot]);
+
+  const own = useMemo(
+    () => (me.simSlot ? flow.channels.find((channel) => channel.slot === me.simSlot) : undefined),
+    [flow.channels, me.simSlot],
+  );
+  const live = selectActiveCall(flow, me.simSlot ?? null);
+  const stage = selectCallStage(flow, me.simSlot ?? null);
+  const currentCallId = live?.id ?? own?.callId ?? null;
+  const activeNumber = live?.remoteNumber || own?.remoteNumber || "";
+  const incoming = stage === "incoming" || stage === "answering";
+  const onCall = stage !== "loading" && stage !== "ready" && stage !== "incoming";
+  const lineFree = own?.state === "idle";
+  const linesFull = flow.channels.length > 0 && flow.channels.every((channel) => channel.state !== "idle");
+  const callStartedAt = live?.startedAt;
 
   useEffect(() => {
-    const number = live?.remoteNumber || focus?.remoteNumber;
-    if (!number) return;
-    api<{ customer: Customer | null }>(`/api/customers/lookup?number=${encodeURIComponent(number)}`)
-      .then((result) => setCustomer(result.customer))
-      .catch(() => undefined);
-  }, [live?.remoteNumber, focus?.remoteNumber]);
-
-  useEffect(() => {
-    const id = params.get("customer");
+    const id = routeCustomerId;
     if (!id) return;
-    api<{ customer: Customer; calls: CallRecord[] }>(`/api/customers/${id}`)
+    let active = true;
+    setCustomerLoading(true);
+    setCustomerError("");
+    void api<{ customer: Customer; calls: CallRecord[] }>(`/api/customers/${id}`)
       .then((result) => {
+        if (!active) return;
         setCustomer(result.customer);
-        setHistory(result.calls);
+        setCustomerHistory(result.calls);
+        setDigits((current) => current || result.customer.mobile);
       })
-      .catch(() => undefined);
-  }, [params]);
+      .catch((error: Error) => active && setCustomerError(error.message))
+      .finally(() => active && setCustomerLoading(false));
+    return () => {
+      active = false;
+    };
+  }, [routeCustomerId]);
 
   useEffect(() => {
-    if (me.role !== "agent" || customer) return;
-    void api<{ calls: CallRecord[] }>("/api/calls").then((result) => setHistory(result.calls)).catch(() => undefined);
-  }, [me.role, customer]);
+    if (routeCustomerId || !activeNumber) return;
+    let active = true;
+    setCustomerError("");
+    void api<{ customer: Customer | null }>(`/api/customers/lookup?number=${encodeURIComponent(activeNumber)}`)
+      .then((result) => active && setCustomer(result.customer))
+      .catch(() => active && setCustomer(null));
+    return () => {
+      active = false;
+    };
+  }, [activeNumber, routeCustomerId]);
 
   useEffect(() => {
-    if (!customer) return;
-    api<{ calls: CallRecord[] }>(`/api/calls?customerId=${customer.id}`)
-      .then((result) => setHistory(result.calls))
-      .catch(() => undefined);
-  }, [customer]);
+    if (!customer || routeCustomerId) {
+      setCustomerHistory([]);
+      return;
+    }
+    let active = true;
+    setCustomerLoading(true);
+    void api<{ calls: CallRecord[] }>(`/api/calls?customerId=${customer.id}`)
+      .then((result) => active && setCustomerHistory(result.calls))
+      .catch((error: Error) => active && setCustomerError(error.message))
+      .finally(() => active && setCustomerLoading(false));
+    return () => {
+      active = false;
+    };
+  }, [customer?.id]);
 
   useEffect(() => {
-    const free = own ? own.state === "idle" : channels.some((channel) => channel.state === "idle");
-    if (linesFull && free) setLinesFull(false);
-  }, [channels, linesFull, own]);
+    setNote(live?.note ?? "");
+    setDisposition(live?.disposition ?? "");
+    setDraft(emptyDraft);
+  }, [live?.id]);
 
   useEffect(() => {
-    if (!onCall && !incoming) return;
     const timer = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(timer);
-  }, [onCall, incoming]);
+  }, []);
 
-  const hearCall = Boolean(live && !live.endedAt && (live.direction !== "inbound" || pickedUp));
-  const hearId = hearCall ? live?.id : undefined;
+  const hearId = stage === "active" && live ? live.id : null;
   useEffect(() => {
-    if (!hearId) {
+    if (hearId === null) {
       stopCallAudio();
       return;
     }
@@ -141,125 +208,104 @@ export function Desk() {
     return () => stopCallAudio();
   }, [hearId, listenCall, stopCallAudio]);
 
-  useEffect(() => {
-    if (!holdDialpad) return;
-    if (!own || own.state === "idle") {
-      const timer = window.setTimeout(() => setHoldDialpad(false), 800);
-      return () => window.clearTimeout(timer);
-    }
-  }, [holdDialpad, own]);
-
-  useEffect(() => {
-    if (me.role !== "agent") return;
-    void api<{ calls: CallRecord[] }>("/api/calls")
-      .then((result) => {
-        setHistory(result.calls);
-        const open = result.calls.find((call) => !call.endedAt);
-        if (open) setLive(open);
-      })
-      .catch(() => undefined);
-  }, [me.role]);
-
-  useEffect(() => {
-    if (me.role !== "agent") return;
-    const timer = window.setInterval(() => {
-      void api<{ calls: CallRecord[] }>("/api/calls")
-        .then((result) => {
-          setHistory(result.calls);
-          const open = result.calls.find((call) => !call.endedAt && call.id !== closedId);
-          if (live && result.calls.find((call) => call.id === live.id)?.endedAt) {
-            setLive(null);
-            setPickedUp(false);
-            setHoldDialpad(true);
-            return;
-          }
-          if (open && open.direction === "inbound" && open.id !== live?.id) {
-            setHoldDialpad(false);
-            setPickedUp(false);
-            setLive(open);
-          }
-        })
-        .catch(() => undefined);
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [me.role, live, closedId]);
-
   async function dial(confirmInternational = false) {
     const number = digits.trim();
-    if (number.length < 3) return;
-    primeCallAudio();
+    if (actionLock.current || stage !== "ready" || !lineFree || number.length < 3) return;
+    actionLock.current = true;
+    dispatch({ type: "operation.start", kind: "dialing", callId: null });
     setMessage("");
     setNeedsConfirm(false);
+    primeCallAudio();
     try {
-      const placed = await api<{ call: CallRecord; sim: { e164: string } }>("/api/calls", {
+      const placed = await api<{ call: CallRecord }> ("/api/calls", {
         method: "POST",
         body: JSON.stringify({ number, confirmInternational }),
       });
-      setHoldDialpad(false);
-      setPickedUp(false);
-      setClosedId(null);
-      setLive(placed.call);
-      setEnding(false);
-      const found = await api<{ customer: Customer | null }>(`/api/customers/lookup?number=${encodeURIComponent(number)}`);
-      setCustomer(found.customer);
-      phone.expectCaller(parseNumber(placed.sim.e164).gateway);
-      setLinesFull(false);
-      const rows = await api<{ calls: CallRecord[] }>("/api/calls");
-      setHistory(rows.calls);
+      dispatch({ type: "call.started", call: placed.call });
+      setDigits("");
+      setCustomer(placed.call.customer ?? null);
+      setDraft(emptyDraft);
+      setMessage("");
     } catch (error) {
-      if (error instanceof ApiError && error.code === "lines_full") {
-        setLinesFull(true);
-        setMessage(error.message);
-        return;
-      }
+      dispatch({ type: "operation.end" });
       if (error instanceof ApiError && error.code === "confirm_international") {
         setNeedsConfirm(true);
         setMessage(error.message);
-        return;
+      } else {
+        setMessage(error instanceof Error ? error.message : "The call did not start.");
       }
-      setMessage(error instanceof Error ? error.message : "The call did not start.");
-      const rows = await api<{ calls: CallRecord[] }>("/api/calls");
-      setHistory(rows.calls);
+    } finally {
+      actionLock.current = false;
     }
   }
 
   async function answerIncoming() {
-    if (!live) return;
-    primeCallAudio();
+    if (actionLock.current || currentCallId === null || !incoming) return;
+    actionLock.current = true;
+    dispatch({ type: "operation.start", kind: "answering", callId: currentCallId });
     setMessage("");
+    primeCallAudio();
     try {
-      await api(`/api/calls/${live.id}`, { method: "PATCH", body: JSON.stringify({ answer: true }) });
-      setPickedUp(true);
+      const result = await api<{ call: CallRecord }>(`/api/calls/${currentCallId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ answer: true }),
+      });
+      dispatch({ type: "call.updated", call: result.call });
     } catch (error) {
+      dispatch({ type: "operation.end" });
       setMessage(error instanceof Error ? error.message : "The call was not answered.");
+    } finally {
+      actionLock.current = false;
     }
   }
 
   async function finish(end: boolean) {
-    const id = live?.id ?? focus?.callId;
-    if (!id) return;
-    if (end) {
-      setEnding(true);
-    }
+    if (actionLock.current || currentCallId === null) return;
+    actionLock.current = true;
+    dispatch({ type: "operation.start", kind: end ? "ending" : "saving", callId: currentCallId });
+    setMessage("");
     try {
-      await api(`/api/calls/${id}`, {
+      const result = await api<{ call: CallRecord }>(`/api/calls/${currentCallId}`, {
         method: "PATCH",
-        body: JSON.stringify({ note, disposition: disposition || undefined, end, confirm: end, customerId: customer?.id }),
+        body: JSON.stringify({
+          note,
+          disposition: disposition || undefined,
+          end,
+          confirm: end,
+          customerId: customer?.id,
+        }),
       });
-      if (end) {
-        setClosedId(id);
-        setLive(null);
-        setPickedUp(false);
-        setHoldDialpad(true);
-        setDigits("");
-        await phone.hangUp();
-        const rows = await api<{ calls: CallRecord[] }>("/api/calls");
-        setHistory(rows.calls);
-      }
+      dispatch({ type: end ? "call.ended" : "call.updated", call: result.call });
+      setMessage(end ? "Call ended." : "Call details saved.");
+      if (end) setDigits("");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "The call did not end.");
+      dispatch({ type: "operation.end" });
+      setMessage(error instanceof Error ? error.message : end ? "The call did not end." : "The call details were not saved.");
     } finally {
-      if (end) setEnding(false);
+      actionLock.current = false;
+    }
+  }
+
+  async function saveCustomer(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (actionLock.current) return;
+    actionLock.current = true;
+    dispatch({ type: "operation.start", kind: "saving", callId: currentCallId });
+    setCustomerLoading(true);
+    setCustomerError("");
+    try {
+      const result = await api<{ customer: Customer }>("/api/customers", {
+        method: "POST",
+        body: JSON.stringify({ ...draft, mobile: activeNumber, callId: currentCallId ?? undefined }),
+      });
+      setCustomer(result.customer);
+      setDraft(emptyDraft);
+    } catch (error) {
+      setCustomerError(error instanceof Error ? error.message : "Customer could not be saved.");
+    } finally {
+      dispatch({ type: "operation.end" });
+      actionLock.current = false;
+      setCustomerLoading(false);
     }
   }
 
@@ -267,9 +313,10 @@ export function Desk() {
     return (
       <main className="desk admin-desk">
         <section className="panel stack">
-          <h1 className="display">Reports</h1>
-          <p>Add a person, assign any SIM, and read every agent’s calls.</p>
-          <Link href="/admin">Open reports</Link>
+          <h1 className="display">Team and reports</h1>
+          <p>Manage agents, lines, and call reports from one place.</p>
+          <Link className="primary button-link" href="/admin">Open admin</Link>
+          <Link href="/history">Review call history</Link>
         </section>
       </main>
     );
@@ -279,144 +326,223 @@ export function Desk() {
     return (
       <main className="desk admin-desk">
         <section className="panel stack">
-          <h1 className="display">No number yet</h1>
-          <p>Ask an admin to assign a SIM to {me.displayName}. You can sign in, but you cannot call until then.</p>
+          <h1 className="display">A line is needed</h1>
+          <p>{me.displayName}, ask an admin to assign you a SIM line. Once assigned, this page becomes your call desk.</p>
+          <Link href="/history">View your call history</Link>
         </section>
       </main>
     );
   }
 
+  const statusText: Record<typeof stage, string> = {
+    loading: "Connecting to the desk…",
+    ready: stream === "live" ? "Ready" : "Checking line status",
+    dialing: "Calling customer",
+    incoming: "Incoming customer call",
+    answering: "Connecting agent",
+    active: "Connected",
+    ending: "Ending call",
+    reconciling: "Updating call status",
+  };
+
   return (
     <main className="desk">
-      <audio ref={phone.audioRef} autoPlay />
-      <section className="panel stack">
-        <p className="hint">Your number</p>
-        <h2 className="display">{me.simNumber}</h2>
-        <p>{connected || pickedUp ? "On a call" : incoming ? "Incoming" : onCall ? "Calling" : "Free"}</p>
-      </section>
+      <aside className="rack-panel panel stack" aria-label="Team phone lines">
+        <div className="rack-header">
+          <div><p className="eyebrow">Exchange</p><h2 className="display">SIM lines</h2></div>
+          <span className={`connection-dot ${stream}`} aria-label={stream === "live" ? "Live line updates" : "Reconnecting live updates"} />
+        </div>
+        <p className="rack-summary">{flow.channels.filter((channel) => channel.state === "idle").length} of {flow.channels.length} lines free</p>
+        <div className="rack">
+          {flow.channels.map((channel) => (
+            <article className={`lamp ${channel.state}${channel.slot === me.simSlot ? " mine" : ""}`} key={channel.slot} aria-current={channel.slot === me.simSlot ? "true" : undefined}>
+              <strong><span className="status-dot" />Line {channel.slot}{channel.isPrimary ? <span className="primary-mark">Primary</span> : null}</strong>
+              <small>{channel.e164 || "Number not set"}</small>
+              <small className="line-state">{channel.state === "idle" ? "Free" : channel.state === "ringing" ? (channel.direction === "inbound" ? "Incoming" : "Calling") : "On call"}</small>
+              {channel.slot === me.simSlot ? <small>Your line · {me.displayName}</small> : channel.agentName ? <small>{channel.agentName}</small> : null}
+            </article>
+          ))}
+          {flow.channels.length === 0 ? <p className="hint">Loading SIM lines…</p> : null}
+        </div>
+        <div className="stack system-status">
+          <p><span className={`connection-dot ${stream}`} />Live updates: {stream === "live" ? "Connected" : stream === "connecting" ? "Connecting" : "Reconnecting"}</p>
+          <p><span className={`connection-dot ${pbx}`} />Asterisk: {pbx === "up" ? "Connected" : pbx === "connecting" ? "Checking" : "Offline"}</p>
+        </div>
+        <Link href="/history">Recent calls</Link>
+      </aside>
 
-      <section className={`ticket stack ${incoming ? "ticket-ringing" : onCall ? "ticket-live" : ""}`}>
-        <p className="status-pill">{phoneLabel(phone.status, phone.detail, me.role)}</p>
-        <h2 className="display">
-          {incoming
-            ? `${customer?.name || activeNumber || "Someone"} is calling`
-            : connected || pickedUp
-              ? `On a call with ${customer?.name || activeNumber || "a customer"}`
-              : onCall
-                ? `Calling ${customer?.name || activeNumber || "a customer"}`
-                : "Ready to call"}
-        </h2>
-        {onCall || incoming ? (
+      <section className={`ticket stack ${incoming ? "ticket-ringing" : stage === "active" ? "ticket-live" : ""}`} aria-live="polite">
+        <div className="call-heading">
+          <div>
+            <p className="eyebrow">{incoming ? "Incoming call" : stage === "active" ? "Live call" : "Calling desk"}</p>
+            <h1 className="display">
+              {stage === "loading" ? "Loading your desk" : stage === "ready" ? "Ready to call" :
+                stage === "reconciling" ? "Checking call status" :
+                  stage === "answering" ? "Connecting your call" :
+                    incoming ? `${customer?.name || activeNumber || "Customer"} is calling` :
+                      stage === "ending" ? "Ending this call" :
+                        stage === "active" ? `On a call with ${customer?.name || activeNumber || "customer"}` :
+                          `Calling ${customer?.name || activeNumber || "customer"}`}
+            </h1>
+          </div>
+          {stage === "active" && callStartedAt ? <time className="call-clock">{clock(talkSeconds(callStartedAt, null, now))}</time> : null}
+        </div>
+        <p className={`status-chip status-${stage}`}>{statusText[stage]} · Line {own?.slot ?? me.simSlot} · {me.simNumber}</p>
+
+        {stage === "loading" ? <p className="hint">Connecting to Asterisk and loading your assigned line…</p> : null}
+        {stage === "reconciling" ? <p className="hint">The call record and line status do not match yet. The call button will return when they agree.</p> : null}
+
+        {stage === "ready" ? (
           <>
-            <p className="call-number">{activeNumber}</p>
-            {startedAt ? <p className="call-clock">{clock(talkSeconds(startedAt, null, now))}</p> : null}
-            <p className="hint">
-              {incoming ? "Incoming" : connected || pickedUp ? "Connected" : "Calling"} on {me.simNumber}
-            </p>
-            {browserAudio.status ? <p className="hint">{browserAudio.status}</p> : null}
-            {incoming ? null : (
-              <button className="primary" type="button" onClick={() => primeCallAudio()}>
-                Hear the call
-              </button>
-            )}
-            <div className="row">
-              {incoming ? (
-                <button className="answer" type="button" onClick={() => void answerIncoming()}>
-                  Answer
-                </button>
-              ) : null}
-              <button className="danger hangup" type="button" disabled={ending} onClick={() => void finish(true)}>
-                {ending ? "Hanging up" : incoming ? "Decline" : "Hang up"}
-              </button>
-            </div>
-            {incoming ? null : (
-              <>
-                <p className="hint">How did this call go?</p>
-                <div className="row">
-                  {dispositions.map(([value, label]) => (
-                    <button key={value} type="button" className={disposition === value ? "primary" : ""} onClick={() => setDisposition(value)}>
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <label className="stack">
-                  Note
-                  <textarea value={note} placeholder="What should the next person know?" onChange={(event) => setNote(event.target.value)} />
-                </label>
-                <button type="button" onClick={() => void finish(false)}>
-                  Save note
-                </button>
-              </>
-            )}
-          </>
-        ) : (
-          <>
-            <p className="hint">Type a number, then press Call. You call from {me.simNumber}.</p>
+            <p className="hint">Enter a customer number. You’ll call from {me.simNumber}.</p>
             <Dialpad
               value={digits}
-              onChange={setDigits}
+              onChange={(value) => {
+                setDigits(value);
+                setNeedsConfirm(false);
+              }}
               onCall={() => void dial(false)}
-              disabled={linesFull}
-              callLabel={linesFull ? "Your line is busy" : "Call"}
+              disabled={!lineFree || flow.operation !== null || linesFull || stream === "reconnecting"}
+              callLabel={linesFull ? "All lines are busy" : !lineFree ? "Line in use" : "Call customer"}
             />
             {needsConfirm ? (
-              <button className="primary" type="button" onClick={() => void dial(true)}>
-                Yes, call this international number
+              <button className="primary" type="button" disabled={flow.operation !== null} onClick={() => void dial(true)}>
+                Confirm international call
               </button>
             ) : null}
           </>
-        )}
-        {message ? <p className="error">{message}</p> : null}
+        ) : null}
+
+        {stage === "incoming" || stage === "answering" ? (
+          <>
+            <p className="call-number">{activeNumber}</p>
+            <p className="hint">Incoming on {me.simNumber}</p>
+            <div className="row call-actions">
+              <button className="answer" type="button" disabled={stage === "answering" || flow.operation !== null} onClick={() => void answerIncoming()}>
+                {stage === "answering" ? "Connecting…" : "Answer"}
+              </button>
+              <button className="danger" type="button" disabled={flow.operation !== null} onClick={() => void finish(true)}>
+                Decline
+              </button>
+            </div>
+          </>
+        ) : null}
+
+        {stage === "dialing" ? (
+          <>
+            <p className="call-number">{activeNumber || digits}</p>
+            <p className="hint">Waiting for the customer’s phone to answer on {me.simNumber}.</p>
+            <button className="danger" type="button" disabled={flow.operation?.kind === "dialing" || flow.operation !== null} onClick={() => void finish(true)}>
+              Cancel call
+            </button>
+          </>
+        ) : null}
+
+        {stage === "active" || stage === "ending" || stage === "reconciling" ? (
+          <>
+            <p className="call-number">{activeNumber}</p>
+            <p className="hint">{stage === "active" ? `Connected through ${me.simNumber}` : statusText[stage]}</p>
+            <div className="audio-status" aria-live="polite">
+              <span>{browserAudio.status || "Call audio is available in this browser."}</span>
+              <button type="button" onClick={() => primeCallAudio()}>Enable sound</button>
+            </div>
+            <button className="danger hangup" type="button" disabled={(stage !== "active" && stage !== "reconciling") || flow.operation !== null} onClick={() => void finish(true)}>
+              {stage === "ending" ? "Hanging up…" : stage === "reconciling" ? "Retry Hang up" : "Hang up"}
+            </button>
+            {stage === "active" && live ? (
+              <div className="call-notes stack">
+                <div>
+                  <p className="eyebrow">Call result</p>
+                  <div className="row disposition-list" role="group" aria-label="Call result">
+                    {dispositions.map(([value, label]) => (
+                      <button
+                        key={value}
+                        className={disposition === value ? "primary" : ""}
+                        type="button"
+                        aria-pressed={disposition === value}
+                        onClick={() => setDisposition(value)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <label className="stack">
+                  Call note
+                  <textarea value={note} placeholder="Order, delivery, or follow-up details" onChange={(event) => setNote(event.target.value)} />
+                </label>
+                <button type="button" disabled={flow.operation !== null} onClick={() => void finish(false)}>
+                  {flow.operation?.kind === "saving" ? "Saving…" : "Save call details"}
+                </button>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+
+        {message ? <p className={message === "Call ended." || message === "Call details saved." ? "success-message" : "error"} role="status">{message}</p> : null}
+        {stream === "reconnecting" ? <p className="error" role="status">Live line updates are reconnecting. Existing call state is being kept safe.</p> : null}
       </section>
 
       <motion.aside
         className="docket stack"
-        initial={reduce ? false : { x: 28, opacity: 0 }}
+        initial={reduce ? false : { x: 20, opacity: 0 }}
         animate={{ x: 0, opacity: 1 }}
-        transition={{ duration: reduce ? 0 : 0.24 }}
+        transition={{ duration: reduce ? 0 : 0.2 }}
         key={customer?.id ?? activeNumber ?? "empty"}
       >
+        <div className="crm-heading">
+          <div>
+            <p className="eyebrow">Customer record</p>
+            <h2 className="display">{customer ? customer.name : activeNumber ? "New customer" : "Call workspace"}</h2>
+          </div>
+          <Link href="/customers">CRM</Link>
+        </div>
         {customer ? (
           <>
-            <h2 className="display">{customer.name}</h2>
-            <p>{customer.mobile}</p>
-            <p>{customer.city || "No city"} · {customer.orderRef || "No order"}</p>
-            <p>{customer.notes}</p>
-            <h3 className="display">Call history</h3>
-            {history.length === 0 ? <p>No calls yet.</p> : null}
-            {history.slice(0, 6).map((call) => (
-              <p key={call.id}>
-                {call.direction === "inbound" ? "Incoming" : "Outgoing"} · {formatTalk(talkSeconds(call.startedAt, call.endedAt, new Date()))} · {outcomeLabel(call.disposition)}
-              </p>
+            <p className="crm-phone">{customer.mobile}</p>
+            <dl className="customer-facts">
+              <div><dt>City</dt><dd>{customer.city || "Not added"}</dd></div>
+              <div><dt>Order</dt><dd>{customer.orderRef || "Not added"}</dd></div>
+            </dl>
+            <p className="customer-notes">{customer.notes || "No customer notes yet."}</p>
+            <div className="row crm-actions">
+              <Link className="button-link" href={`/customers?edit=${customer.id}`}>Edit record</Link>
+              <Link className="button-link" href={`/history?customer=${customer.id}`}>Call history</Link>
+            </div>
+            <h3 className="display section-heading">Recent calls</h3>
+            {customerLoading ? <p className="hint">Loading customer history…</p> : null}
+            {customerError ? <p className="error" role="status">{customerError}</p> : null}
+            {!customerLoading && customerHistory.length === 0 ? <p className="hint">No previous calls.</p> : null}
+            {customerHistory.slice(0, 5).map((call) => (
+              <div className="history-item" key={call.id}>
+                <span>{call.direction === "inbound" ? "Incoming" : "Outgoing"} · {outcomeLabel(call.disposition)}</span>
+                <strong>{formatTalk(talkSeconds(call.startedAt, call.endedAt, now))}</strong>
+              </div>
             ))}
           </>
-        ) : activeNumber && (onCall || incoming) ? (
-          <form
-            className="stack"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void api<{ customer: Customer }>("/api/customers", {
-                method: "POST",
-                body: JSON.stringify({ ...draft, mobile: activeNumber, callId: live?.id ?? focus?.callId }),
-              }).then((result) => setCustomer(result.customer));
-            }}
-          >
-            <p>Unknown number {activeNumber}. Save them from this call.</p>
-            <input placeholder="Name" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} required />
-            <input placeholder="City" value={draft.city} onChange={(event) => setDraft({ ...draft, city: event.target.value })} />
-            <input placeholder="Order reference" value={draft.orderRef} onChange={(event) => setDraft({ ...draft, orderRef: event.target.value })} />
-            <textarea placeholder="Notes" value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} />
-            <button className="primary" type="submit">Save customer</button>
+        ) : activeNumber && currentCallId ? (
+          <form className="stack" onSubmit={(event) => void saveCustomer(event)}>
+            <p className="hint">Save this number to create its customer record.</p>
+            <label className="stack">Name<input autoComplete="name" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} required /></label>
+            <label className="stack">City<input autoComplete="address-level2" value={draft.city} onChange={(event) => setDraft({ ...draft, city: event.target.value })} /></label>
+            <label className="stack">Order reference<input value={draft.orderRef} onChange={(event) => setDraft({ ...draft, orderRef: event.target.value })} /></label>
+            <label className="stack">Notes<textarea value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} /></label>
+            {customerError ? <p className="error" role="status">{customerError}</p> : null}
+            <button className="primary" type="submit" disabled={customerLoading || flow.operation !== null}>
+              {customerLoading ? "Saving customer…" : "Save customer"}
+            </button>
           </form>
         ) : (
           <>
-            <h2 className="display">Your calls</h2>
-            {history.length === 0 ? <p className="hint">No calls yet.</p> : null}
-            {history.slice(0, 8).map((call) => (
-              <p key={call.id}>
-                {call.direction === "inbound" ? "Incoming" : "Outgoing"} · {call.customer?.name || call.remoteNumber} ·{" "}
-                {formatTalk(talkSeconds(call.startedAt, call.endedAt, new Date()))}
-              </p>
+            <p className="hint">Customer details and recent call history will appear here while you work.</p>
+            <Link className="button-link" href="/customers">Search customers</Link>
+            <h3 className="display section-heading">Recent calls</h3>
+            {flow.calls.length === 0 ? <p className="hint">No calls yet.</p> : null}
+            {flow.calls.slice(0, 7).map((call) => (
+              <Link className="history-item" href={call.customer ? `/?customer=${call.customer.id}` : "/history"} key={call.id}>
+                <span>{call.customer?.name || call.remoteNumber}<small>{call.direction === "inbound" ? "Incoming" : "Outgoing"} · {outcomeLabel(call.disposition)}</small></span>
+                <strong>{formatTalk(talkSeconds(call.startedAt, call.endedAt, now))}</strong>
+              </Link>
             ))}
           </>
         )}

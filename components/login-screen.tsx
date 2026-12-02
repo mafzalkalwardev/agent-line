@@ -9,6 +9,7 @@ export function LoginScreen({ onSuccess }: { onSuccess: (user: AgentUser) => voi
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -42,13 +43,16 @@ export function LoginScreen({ onSuccess }: { onSuccess: (user: AgentUser) => voi
         className="login-card stack"
         onSubmit={(event) => {
           event.preventDefault();
+          if (submitting) return;
           setError("");
+          setSubmitting(true);
           api<{ user: AgentUser }>("/api/login", {
             method: "POST",
             body: JSON.stringify({ username, password }),
           })
             .then((result) => onSuccess(result.user))
-            .catch((reason: Error) => setError(reason.message));
+            .catch((reason: Error) => setError(reason.message))
+            .finally(() => setSubmitting(false));
         }}
       >
         <h1 className="display wordmark">
@@ -57,20 +61,21 @@ export function LoginScreen({ onSuccess }: { onSuccess: (user: AgentUser) => voi
         </h1>
         <label className="stack">
           Username
-          <input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" />
+          <input required value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" />
         </label>
         <label className="stack">
           Password
           <input
             type="password"
+            required
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             autoComplete="current-password"
           />
         </label>
-        {error ? <p className="error">{error}</p> : null}
-        <button className="primary" type="submit">
-          Sign in
+        {error ? <p className="error" role="alert">{error}</p> : null}
+        <button className="primary" type="submit" disabled={submitting}>
+          {submitting ? "Signing in…" : "Sign in"}
         </button>
       </form>
       <ProductAnswers />

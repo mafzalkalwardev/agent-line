@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 import { api, type AgentUser } from "./api";
 
 const links = [
@@ -12,6 +13,8 @@ const links = [
 
 export function Nav({ user, onSignOut }: { user: AgentUser; onSignOut: () => void }) {
   const pathname = usePathname();
+  const [signingOut, setSigningOut] = useState(false);
+  const [error, setError] = useState("");
   return (
     <header className="topbar">
       <div>
@@ -28,19 +31,30 @@ export function Nav({ user, onSignOut }: { user: AgentUser; onSignOut: () => voi
         ))}
         {user.role === "admin" ? (
           <Link href="/admin" aria-current={pathname === "/admin" ? "page" : undefined}>
-            Reports
+            Admin
           </Link>
         ) : null}
         <button
           className="text-button"
           type="button"
-          onClick={() => {
-            void api("/api/logout", { method: "POST" }).finally(onSignOut);
+          disabled={signingOut}
+          aria-label={`Sign out ${user.displayName}`}
+          onClick={async () => {
+            setSigningOut(true);
+            setError("");
+            try {
+              await api("/api/logout", { method: "POST" });
+              onSignOut();
+            } catch (reason) {
+              setError(reason instanceof Error ? reason.message : "Sign out failed. Try again.");
+              setSigningOut(false);
+            }
           }}
         >
-          Sign out {user.displayName}
+          {signingOut ? "Signing out…" : `Sign out · ${user.displayName}`}
         </button>
       </nav>
+      {error ? <p className="nav-error" role="alert">{error}</p> : null}
     </header>
   );
 }

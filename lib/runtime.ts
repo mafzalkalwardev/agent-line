@@ -486,7 +486,6 @@ export class Runtime {
       trunkMode: this.trunkMode(),
       infinix: {
         username: "infinix",
-        password: process.env.INFINIX_SIP_PASSWORD ?? "",
         host: process.env.ASTERISK_EXTERNAL_IP || "",
         port: "5060",
         ready: Boolean(process.env.INFINIX_SIP_PASSWORD),
