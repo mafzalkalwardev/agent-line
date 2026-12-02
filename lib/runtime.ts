@@ -14,7 +14,7 @@ import { gatewayConfig, loadLocalEnv } from "./env";
 import { issuePassword } from "./line-users";
 import { parseNumber } from "./numbers";
 import { originateFields, planOutbound, simulateExtension, type TrunkMode } from "./outbound";
-import { asteriskHasChannel, isLineChannel, matchingLineChannels } from "./runtime-channel";
+import { asteriskHasChannel, isLineChannel, matchingLineChannels, matchOpenCallChannels } from "./runtime-channel";
 import { summarizeCalls } from "./stats";
 import { calls, customers, settings, sims, users, type UserRow } from "./schema";
 
@@ -714,7 +714,7 @@ export class Runtime {
     client.on("ready", () => {
       this.amiState = "up";
       void this.queueAddAll();
-      this.publish();
+      void this.reconcileOpenCalls();
     });
     client.on("down", () => {
       this.amiState = "down";
@@ -825,6 +825,31 @@ export class Runtime {
       : [call.remoteNumber.replace(/\D/g, "")];
     const matches = matchingLineChannels(listed, call.direction, this.trunkMode(), targetNumbers);
     if (matches.length === 1) this.liveChannels.set(callId, matches[0]);
+  }
+
+  private async reconcileOpenCalls(): Promise<void> {
+    if (this.trunkMode() !== "infinix") {
+      this.publish();
+      return;
+    }
+    const listed = await asteriskQuery("core show channels concise");
+    if (listed === null) {
+      console.warn("call recovery skipped: Asterisk channel query failed");
+      return;
+    }
+    const open = this.db.select().from(calls).where(isNull(calls.endedAt)).all();
+    const result = matchOpenCallChannels(listed, open, this.trunkMode());
+    for (const [id, channel] of result.matched) this.liveChannels.set(id, channel);
+    for (const id of result.orphaned) {
+      const call = open.find((item) => item.id === id);
+      if (!call) continue;
+      console.warn(`closing orphan call ${id}: successful Asterisk snapshot has no matching line channel`);
+      this.finishCall(id, call.disposition ?? undefined);
+    }
+    if (result.ambiguous.length) {
+      console.error(`call recovery left ambiguous calls open: ${result.ambiguous.join(", ")}`);
+    }
+    this.publish();
   }
 
   canHear(token: string | null, callUuid: string): boolean {

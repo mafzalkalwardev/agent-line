@@ -41,6 +41,42 @@ export function matchingLineChannels(
     .filter((name): name is string => Boolean(name)) )];
 }
 
+export interface OpenCallChannelCandidate {
+  id: number;
+  direction: string;
+  remoteNumber: string;
+}
+
+export function matchOpenCallChannels(
+  listed: string,
+  calls: OpenCallChannelCandidate[],
+  mode: "simulate" | "gateway" | "infinix",
+): { matched: Map<number, string>; orphaned: number[]; ambiguous: number[] } {
+  const matched = new Map<number, string>();
+  const orphaned: number[] = [];
+  const ambiguous: number[] = [];
+  for (const call of calls) {
+    const parsedDigits = call.remoteNumber.replace(/\D/g, "");
+    const targets = call.remoteNumber.startsWith("+92")
+      ? [call.remoteNumber.replace(/^\+92/, "0").replace(/\D/g, ""), parsedDigits]
+      : [parsedDigits];
+    const channels = matchingLineChannels(listed, call.direction, mode, targets);
+    if (channels.length === 1) matched.set(call.id, channels[0]);
+    else if (channels.length === 0) orphaned.push(call.id);
+    else ambiguous.push(call.id);
+  }
+  const claims = new Map<string, number[]>();
+  for (const [id, channel] of matched) claims.set(channel, [...(claims.get(channel) ?? []), id]);
+  for (const ids of claims.values()) {
+    if (ids.length < 2) continue;
+    for (const id of ids) {
+      matched.delete(id);
+      ambiguous.push(id);
+    }
+  }
+  return { matched, orphaned, ambiguous };
+}
+
 export async function asteriskHasChannel(execute: AsteriskCommand, channel: string): Promise<boolean | null> {
   const listed = await execute("core show channels concise");
   if (listed === null) return null;

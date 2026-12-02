@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { asteriskHasChannel, isLineChannel, matchingLineChannels } from "./runtime-channel";
+import { asteriskHasChannel, isLineChannel, matchOpenCallChannels, matchingLineChannels } from "./runtime-channel";
 
 describe("Asterisk channel selection", () => {
   it("accepts only known Agent Line channels", () => {
@@ -46,5 +46,39 @@ describe("Asterisk channel selection", () => {
     await expect(asteriskHasChannel(execute, "PJSIP/infinix-00000001")).resolves.toBe(null);
     await expect(asteriskHasChannel(vi.fn().mockResolvedValue(""), "PJSIP/infinix-00000001")).resolves.toBe(null);
     await expect(asteriskHasChannel(vi.fn().mockResolvedValue("No such command 'core show channels concise'"), "PJSIP/infinix-00000001")).resolves.toBe(null);
+  });
+
+  it("reconciles only unique live call channels and identifies confirmed orphans", () => {
+    const listed = "Local/01-03001234567@infinix-out-00000002;1!line-hold!s!1!Up!Playback!";
+    const result = matchOpenCallChannels(listed, [
+      { id: 1, direction: "outbound", remoteNumber: "+923001234567" },
+      { id: 2, direction: "outbound", remoteNumber: "+923009876543" },
+    ], "infinix");
+    expect(result.matched.get(1)).toBe("Local/01-03001234567@infinix-out-00000002;1");
+    expect(result.orphaned).toEqual([2]);
+    expect(result.ambiguous).toEqual([]);
+  });
+
+  it("keeps ambiguous call matches unresolved", () => {
+    const listed = [
+      "Local/01-03001234567@infinix-out-00000002;1!line-hold!s!1!Up!Playback!",
+      "Local/01-03001234567@infinix-out-00000003;1!line-hold!s!1!Up!Playback!",
+    ].join("\n");
+    const result = matchOpenCallChannels(listed, [
+      { id: 1, direction: "outbound", remoteNumber: "+923001234567" },
+    ], "infinix");
+    expect(result.ambiguous).toEqual([1]);
+    expect(result.orphaned).toEqual([]);
+  });
+
+  it("does not assign one live channel to duplicate open call records", () => {
+    const listed = "Local/01-03001234567@infinix-out-00000002;1!line-hold!s!1!Up!Playback!";
+    const result = matchOpenCallChannels(listed, [
+      { id: 1, direction: "outbound", remoteNumber: "+923001234567" },
+      { id: 2, direction: "outbound", remoteNumber: "+923001234567" },
+    ], "infinix");
+    expect(result.matched.size).toBe(0);
+    expect(result.ambiguous).toEqual([1, 2]);
+    expect(result.orphaned).toEqual([]);
   });
 });
