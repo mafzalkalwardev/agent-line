@@ -19,7 +19,7 @@ HEAD = struct.Struct("!BHHH")
 PBX_IPS = (b"89.168.127.135", b"10.0.0.22", b"127.0.0.1")
 PHONE = "192.168.1.9"
 UPDATE_URL = "https://agentline.89.168.127.135.nip.io/phone/sip-bridge.py"
-BRIDGE_BUILD = "2026-12-02-hold3"
+BRIDGE_BUILD = "2026-12-02-hold4"
 
 
 def lan_ip():

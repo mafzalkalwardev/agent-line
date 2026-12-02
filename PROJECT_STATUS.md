@@ -32,7 +32,8 @@ live:
 - GitHub main: https://github.com/mafzalkalwardev/agent-line
 - Portal: https://agentline.89.168.127.135.nip.io
 - Open issues: #6 Docker two-browser trial (human), #7 keep Infinix up until Hang up (agent), #8 browser far-end audio (agent, blocked by #7)
-- 2026-12-02 afternoon: laptop `192.168.1.3` is connected, Infinix registered (`audio_method=2:direct`, earpiece mute off), desk answered `SIP/2.0 200 OK`. Leave that bridge process running.
-- Desk `sip-bridge.py` build `2026-12-02-hold2` clears the 0.3s SSH socket timeout and opens the Windows UDP firewall. A fresh download is safe. Do not restart the working bridge just to self-update.
-- Remaining to prove: one answered call stays ≥60s (`rtp from phone` past 250) until desk Hang up, then #8 far-end browser audio.
+- 2026-12-02 3:30pm ET: pushed `da8c658` with two relay repairs: watchdog audio fixes no longer toggle takeover and are rate-limited to 30 seconds on the laptop; VPS relay handoff now ignores stale client handlers instead of letting them clear the replacement connection.
+- Deployed the VPS relay fix; `sip-bridge`, `agent-line`, and Asterisk are active. The existing laptop bridge/tunnel reconnected and stayed up, but current relay heartbeats show `recv=0`, and Asterisk has no Infinix contact. Do not claim the earlier 2:43pm registration is current.
+- nginx already proxies `/call-audio` to port 9093, and live logs showed the browser WebSocket joined the right call UUID. The last call’s AudioSocket peak stayed 0 after 25 frames because the phone uplink stopped around 162 RTP packets; #8 remains dependent on a working phone uplink.
+- Remaining: bring Voice SIP Agent back to registered on the Wi-Fi laptop; then use approved test number `03030060658` for one answered call held ≥60s, confirm phone RTP exceeds 250 and browser peak is nonzero, and end it with desk Hang up. Keep #7 and #8 open until those proofs exist. #6 remains a human Docker Desktop trial.
 
