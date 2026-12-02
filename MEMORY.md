@@ -16,6 +16,7 @@
 - 2026-12-02 — `socket.create_connection(..., 0.3)` is only a probe. Leave the timeout on the SSH socket and the next idle read kills the tunnel. Call `settimeout(None)` and ignore `TimeoutError` in the reader. Windows must allow inbound UDP 5060 and 10000–10100 from `192.168.1.0/24` or the phone’s RTP never arrives.
 - 2026-12-02 — Relay reconnect handoff must be identity-checked: when a new laptop socket replaces an old one, the old handler must not clear `self.client` or log the new connection as disconnected. Watchdog `fix-audio` must only reapply Direct telephony/unmute and be rate-limited; it must not toggle SIP takeover.
 - 2026-12-02 — The laptop relay must close every UDP socket and stop its reader threads when an SSH session ends. On Windows, `SO_REUSEADDR` allowed stale `sip-bridge` reconnect sessions to share port 5060/RTP ports, so packets could land on abandoned readers and registration timed out. Do not share these listeners; clean up before reconnecting.
+- 2026-12-02 — On the Infinix X697 (Android 11/API 30), Voice SIP Agent 0.4.3 with PJSUA2 + Direct telephony fails to open the legacy 16 kHz `AudioRecord` (`UnsupportedOperationException: Cannot create AudioRecord`) after the cellular leg connects, then ends with `NETWORK_ERROR`. The supported built-in SIP stack uses an 8 kHz tap and is the current handset workaround; registration is verified, but 8 kHz call audio still needs an answered test. Keep #7/#8 open until sustained RTP and browser audio are proven.
 
 ## Stack
 
