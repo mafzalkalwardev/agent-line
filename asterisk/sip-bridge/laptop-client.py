@@ -19,7 +19,7 @@ HEAD = struct.Struct("!BHHH")
 PBX_IPS = (b"89.168.127.135", b"10.0.0.22", b"127.0.0.1")
 PHONE = "192.168.1.9"
 UPDATE_URL = "https://agentline.89.168.127.135.nip.io/phone/sip-bridge.py"
-BRIDGE_BUILD = "2026-12-02-hold2"
+BRIDGE_BUILD = "2026-12-02-hold3"
 
 
 def lan_ip():
@@ -152,11 +152,7 @@ class Client:
                     cmd = payload.decode("ascii", "ignore").strip()
                     print("desk cmd", cmd, flush=True)
                     if cmd == "fix-audio":
-                        threading.Thread(
-                            target=adb_quote,
-                            args=(os.environ.get("SIP_PASSWORD", ""), self.lan),
-                            daemon=True,
-                        ).start()
+                        threading.Thread(target=adb_fix_audio, daemon=True).start()
                     continue
                 if kind == 1:
                     first = payload.split(b"\r\n", 1)[0]
@@ -252,6 +248,29 @@ def start_ssh(key):
     raise SystemExit("ssh did not open the bridge port")
 
 
+def adb_fix_audio():
+    """Re-apply Direct telephony without restarting SIP or toggling takeover."""
+    adb = shutil.which("adb")
+    if not adb:
+        print("adb not found; skip fix-audio", flush=True)
+        return
+    receiver = "io.github.sparkcyf.voicesipagent/io.github.sparkcyf.voicesipagent.app.AdbControlReceiver"
+
+    def broadcast(args):
+        result = subprocess.run(
+            [adb, "shell", "am", "broadcast", "-n", receiver, *args],
+            capture_output=True,
+            text=True,
+        )
+        line = (result.stdout or result.stderr).strip()
+        print(line, flush=True)
+
+    print("fix-audio (no takeover)", flush=True)
+    broadcast(["--es", "op", "provision", "--ei", "audio_method", "2"])
+    broadcast(["--es", "op", "earpiece-mute", "--ez", "on", "false"])
+    broadcast(["--es", "op", "status"])
+
+
 def adb_quote(password, lan):
     adb = shutil.which("adb")
     if not adb:
@@ -304,10 +323,7 @@ def adb_quote(password, lan):
     # Infinix/Transsion: Direct telephony + unmute is required for media bridge.
     broadcast(["--es", "op", "provision", "--ei", "audio_method", "2"])
     broadcast(["--es", "op", "earpiece-mute", "--ez", "on", "false"])
-    broadcast(["--es", "op", "takeover", "--ez", "on", "false"])
-    time.sleep(1)
     broadcast(["--es", "op", "takeover", "--ez", "on", "true"])
-    time.sleep(2)
     broadcast(["--es", "op", "status"])
 
 
@@ -410,13 +426,16 @@ def main():
     print(f"bridge build {BRIDGE_BUILD}", flush=True)
     fix_key(args.key)
     open_windows_firewall()
+    provisioned = False
     while True:
         proc = None
         try:
             proc, sock = start_ssh(args.key)
             print("connected to the desk", flush=True)
             client = Client(lan)
-            threading.Thread(target=adb_quote, args=(password, lan), daemon=True).start()
+            if not provisioned:
+                provisioned = True
+                threading.Thread(target=adb_quote, args=(password, lan), daemon=True).start()
             client.run(sock)
         except SystemExit as exc:
             print(exc, flush=True)

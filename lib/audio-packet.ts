@@ -32,7 +32,7 @@ export function silenceFrame(): Buffer {
   // has no energy, so this must stay clearly above digital silence.
   const frame = Buffer.alloc(FRAME_BYTES);
   for (let i = 0; i < FRAME_BYTES; i += 2) {
-    const sample = Math.round(Math.sin((i / 2) * 0.785) * 9000);
+    const sample = Math.round(Math.sin((i / 2) * 0.785) * 12000);
     frame.writeInt16LE(sample, i);
   }
   return frame;

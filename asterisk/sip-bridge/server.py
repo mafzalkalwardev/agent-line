@@ -335,8 +335,6 @@ class Bridge:
                 except OSError:
                     pass
             threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
-            # Ask a modern laptop client to force Direct telephony + unmute.
-            threading.Timer(2.0, lambda: self.send_client(3, 0, 0, b"fix-audio")).start()
 
 
 if __name__ == "__main__":
