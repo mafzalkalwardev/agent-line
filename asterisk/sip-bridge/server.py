@@ -245,7 +245,8 @@ class Bridge:
                         print("phone sip", first, flush=True)
                         if summary:
                             print("phone sdp", summary, flush=True)
-                        if first.startswith(b"SIP/2.0 200"):
+                        if first.startswith(b"SIP/2.0 200") and media:
+                            # INVITE answers carry SDP; REGISTER 200 must not mark in-call.
                             self.rtp_to_phone = 0
                             self.rtp_from_phone = 0
                             self.rtcp_to_phone = 0
@@ -283,18 +284,6 @@ class Bridge:
                                         len(payload),
                                         flush=True,
                                     )
-                                # Phone uplink often stalls ~130–160 pkts when the
-                                # Voice SIP Agent tap drops. Ask the laptop once.
-                                now = time.monotonic()
-                                if (
-                                    self.in_call
-                                    and 120 < self.rtp_from_phone < 220
-                                    and self.rtp_to_phone > 400
-                                    and now - self.last_fix_audio > 8.0
-                                ):
-                                    self.last_fix_audio = now
-                                    print("phone uplink stalled, desk fix-audio", flush=True)
-                                    self.send_client(3, 0, 0, b"fix-audio")
                         dest = asterisk_port or self.asterisk_rtp_port
                         if dest:
                             if dest % 2 == 1:
@@ -312,25 +301,10 @@ class Bridge:
                     # old handler must not clear or report the new connection.
                     conn.close()
 
-    def media_watch(self):
-        while True:
-            time.sleep(3)
-            if (
-                self.in_call
-                and self.rtp_from_phone > 0
-                and self.rtp_from_phone < 200
-                and self.rtp_to_phone > 500
-                and time.monotonic() - self.last_fix_audio > 8.0
-            ):
-                self.last_fix_audio = time.monotonic()
-                print("watchdog fix-audio", flush=True)
-                self.send_client(3, 0, 0, b"fix-audio")
-
     def serve(self):
         threading.Thread(target=self.sip_loop, daemon=True).start()
         threading.Thread(target=self.rtp_loop, daemon=True).start()
         threading.Thread(target=self.rtcp_loop, daemon=True).start()
-        threading.Thread(target=self.media_watch, daemon=True).start()
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server.bind(LISTEN)
