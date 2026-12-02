@@ -39,7 +39,7 @@ export interface PublicUser {
 type Listener = (payload: unknown) => void;
 
 export class Runtime {
-  readonly version = 4;
+  readonly version: number = 4;
   readonly db: AppDb;
   board: BoardChannel[];
   listeners = new Set<Listener>();
@@ -825,7 +825,7 @@ const globalRuntime = globalThis as unknown as { agentLine?: Runtime };
 
 export function getRuntime(): Runtime {
   const current = globalRuntime.agentLine;
-  if (!current || current.version !== 3) {
+  if (!current || current.version !== 4) {
     current?.ami?.stop();
     const next = new Runtime();
     globalRuntime.agentLine = next;
