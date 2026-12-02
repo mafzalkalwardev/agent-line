@@ -202,7 +202,16 @@ class Bridge:
         buf = b""
         try:
             while True:
-                chunk = conn.recv(65535)
+                with self.lock:
+                    if self.client is not conn:
+                        break
+                try:
+                    chunk = conn.recv(65535)
+                except OSError:
+                    with self.lock:
+                        if self.client is not conn:
+                            break
+                    raise
                 if not chunk:
                     break
                 buf += chunk
@@ -296,8 +305,12 @@ class Bridge:
             with self.lock:
                 if self.client is conn:
                     self.client = None
-            conn.close()
-            print("laptop disconnected", flush=True)
+                    conn.close()
+                    print("laptop disconnected", flush=True)
+                else:
+                    # A replacement connection owns the relay now. Closing an
+                    # old handler must not clear or report the new connection.
+                    conn.close()
 
     def media_watch(self):
         while True:

@@ -131,6 +131,7 @@ class Client:
 
     def reader(self):
         buf = b""
+        last_audio_fix = 0.0
         while True:
             try:
                 chunk = self.tcp.recv(65535)
@@ -152,7 +153,10 @@ class Client:
                     cmd = payload.decode("ascii", "ignore").strip()
                     print("desk cmd", cmd, flush=True)
                     if cmd == "fix-audio":
-                        threading.Thread(target=adb_fix_audio, daemon=True).start()
+                        now = time.monotonic()
+                        if now - last_audio_fix >= 30.0:
+                            last_audio_fix = now
+                            threading.Thread(target=adb_fix_audio, daemon=True).start()
                     continue
                 if kind == 1:
                     first = payload.split(b"\r\n", 1)[0]
@@ -324,6 +328,26 @@ def adb_quote(password, lan):
     broadcast(["--es", "op", "provision", "--ei", "audio_method", "2"])
     broadcast(["--es", "op", "earpiece-mute", "--ez", "on", "false"])
     broadcast(["--es", "op", "takeover", "--ez", "on", "true"])
+    broadcast(["--es", "op", "status"])
+
+
+def adb_fix_audio():
+    adb = shutil.which("adb")
+    if not adb:
+        print("adb not found; skip fix-audio", flush=True)
+        return
+    receiver = "io.github.sparkcyf.voicesipagent/io.github.sparkcyf.voicesipagent.app.AdbControlReceiver"
+
+    def broadcast(args):
+        result = subprocess.run(
+            [adb, "shell", "am", "broadcast", "-n", receiver, *args],
+            capture_output=True,
+            text=True,
+        )
+        print((result.stdout or result.stderr).strip(), flush=True)
+
+    broadcast(["--es", "op", "provision", "--ei", "audio_method", "2"])
+    broadcast(["--es", "op", "earpiece-mute", "--ez", "on", "false"])
     broadcast(["--es", "op", "status"])
 
 
