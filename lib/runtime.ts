@@ -817,7 +817,12 @@ function sipUser(value: string | undefined): string | null {
 
 export async function asteriskCli(command: string): Promise<void> {
   await new Promise<void>((resolve) => {
-    execFile("docker", ["exec", "agent-line-asterisk", "asterisk", "-rx", command], { timeout: 8000 }, () => resolve());
+    const onHost = process.env.ASTERISK_DOCKER === "0";
+    const cmd = onHost ? "sudo" : "docker";
+    const args = onHost
+      ? ["asterisk", "-rx", command]
+      : ["exec", "agent-line-asterisk", "asterisk", "-rx", command];
+    execFile(cmd, args, { timeout: 8000 }, () => resolve());
   });
 }
 
