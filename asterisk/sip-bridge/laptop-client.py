@@ -368,7 +368,8 @@ def adb_quote(password, lan):
             "infinix",
         ]
     )
-    broadcast(["--es", "op", "default-sim", "--es", "sim", "refuse"])
+    # Desk slot 1 maps to Android SIM slot 0 (Zong). "refuse" blocked outbound GSM.
+    broadcast(["--es", "op", "default-sim", "--es", "sim", "0"])
     # Infinix/Transsion: Direct telephony + unmute is required for media bridge.
     broadcast(["--es", "op", "provision", "--ei", "audio_method", "2"])
     broadcast(["--es", "op", "earpiece-mute", "--ez", "on", "false"])
