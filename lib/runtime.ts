@@ -39,7 +39,7 @@ export interface PublicUser {
 type Listener = (payload: unknown) => void;
 
 export class Runtime {
-  readonly version = 3;
+  readonly version = 4;
   readonly db: AppDb;
   board: BoardChannel[];
   listeners = new Set<Listener>();
@@ -107,7 +107,8 @@ export class Runtime {
 
   trunkMode(): TrunkMode {
     const row = this.db.select().from(settings).where(eq(settings.key, "trunk_mode")).get();
-    return row?.value === "gateway" ? "gateway" : "simulate";
+    if (row?.value === "gateway" || row?.value === "infinix") return row.value;
+    return "simulate";
   }
 
   userFromToken(token: string | null): UserRow | null {
@@ -375,8 +376,8 @@ export class Runtime {
   }
 
   saveTrunkMode(mode: string): TrunkMode {
-    if (mode !== "simulate" && mode !== "gateway") {
-      throw new HttpError(400, "invalid", "Trunk mode is simulate or gateway.");
+    if (mode !== "simulate" && mode !== "gateway" && mode !== "infinix") {
+      throw new HttpError(400, "invalid", "Trunk mode is simulate, infinix, or gateway.");
     }
     this.db.update(settings).set({ value: mode }).where(eq(settings.key, "trunk_mode")).run();
     this.syncAsteriskFiles();
@@ -461,6 +462,13 @@ export class Runtime {
       username: gateway.username,
       passwordSet: Boolean(gateway.password),
       trunkMode: this.trunkMode(),
+      infinix: {
+        username: "infinix",
+        password: process.env.INFINIX_SIP_PASSWORD ?? "",
+        host: process.env.ASTERISK_EXTERNAL_IP || "",
+        port: "5060",
+        ready: Boolean(process.env.INFINIX_SIP_PASSWORD),
+      },
     };
   }
 
@@ -471,6 +479,7 @@ export class Runtime {
       trunkMode: this.trunkMode(),
       sessionConfigured: Boolean(process.env.SESSION_SECRET),
       gatewayConfigured: Boolean(process.env.GATEWAY_HOST),
+      infinixConfigured: Boolean(process.env.INFINIX_SIP_PASSWORD),
       adminReady: this.db.select().from(users).all().some((user) => user.role === "admin"),
     };
   }
@@ -626,7 +635,7 @@ export class Runtime {
       if (!owner || !sim.e164) return [];
       return [{ slot: sim.slot, sipUsername: owner.sipUsername, dids: dialedNumbers(sim.e164) }];
     });
-    writeAsteriskGenerated(process.cwd(), agents, gatewayConfig(), routes);
+    writeAsteriskGenerated(process.cwd(), agents, gatewayConfig(), routes, process.env.INFINIX_SIP_PASSWORD ?? "");
     void asteriskCli("dialplan reload");
   }
 
@@ -694,8 +703,21 @@ export class Runtime {
       }
       return;
     }
+    if (frame.Event === "UserEvent" && frame.UserEvent === "SimReport" && frame.Direction === "inbound") {
+      this.noteInbound(frame.Slot, frame.Caller);
+      return;
+    }
+    if (frame.Event === "Newstate" && frame.ChannelStateDesc === "Up") {
+      this.noteAgentAnswer(sipUser(frame.Channel));
+      return;
+    }
     if (frame.Event === "Hangup") {
       const username = sipUser(frame.Channel);
+      if (username === "infinix") {
+        const live = this.board.find((channel) => channel.slot <= 2 && channel.callId && channel.state !== "idle");
+        if (live?.callId) this.finishCall(live.callId);
+        return;
+      }
       if (username) {
         const slot = this.board.find((channel) => channel.state === "busy" && channel.agentUsername === username);
         if (slot?.callId) this.finishCall(slot.callId);
@@ -705,6 +727,51 @@ export class Runtime {
       const ringing = this.board.find((channel) => channel.state === "ringing" && caller && channel.remoteNumber === caller);
       if (ringing?.callId) this.finishCall(ringing.callId, "no_answer");
     }
+  }
+
+  private noteInbound(slotRaw: string | undefined, callerRaw: string | undefined): void {
+    const slot = Number(slotRaw);
+    if (!Number.isInteger(slot) || slot < 1 || slot > 10) return;
+    const channel = this.board.find((item) => item.slot === slot);
+    if (!channel || channel.state !== "idle") return;
+    const parsed = parseNumber(callerRaw || "");
+    const remote = parsed.kind === "invalid" ? (callerRaw ?? "") : parsed.stored;
+    const call = this.db
+      .insert(calls)
+      .values({
+        direction: "inbound",
+        simSlot: slot,
+        simNumber: channel.e164,
+        remoteNumber: remote,
+        customerId: findCustomerByCaller(this.db.select().from(customers).all(), remote)?.id ?? null,
+        startedAt: new Date().toISOString(),
+        note: "",
+      })
+      .returning()
+      .get()!;
+    this.board = reduceBoard(this.board, {
+      type: "ringing",
+      slot,
+      remoteNumber: remote,
+      direction: "inbound",
+      callId: call.id,
+    });
+    this.publish();
+  }
+
+  private noteAgentAnswer(username: string | null): void {
+    if (!username || username === "infinix") return;
+    const agent = this.db.select().from(users).where(eq(users.sipUsername, username)).get();
+    const slot = this.board.find((channel) => channel.state === "ringing" && channel.callId);
+    if (!agent || !slot) return;
+    this.board = reduceBoard(this.board, {
+      type: "answered",
+      slot: slot.slot,
+      agentName: agent.displayName,
+      agentUsername: agent.sipUsername,
+    });
+    if (slot.callId) this.db.update(calls).set({ agentId: agent.id }).where(eq(calls.id, slot.callId)).run();
+    this.publish();
   }
 
   private async queueAddAll(): Promise<void> {

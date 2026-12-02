@@ -260,6 +260,7 @@ function num(body: Record<string, unknown>, key: string): number | undefined {
 }
 
 function wssUrl(request: Request): string {
+  if (process.env.ASTERISK_WSS_URL) return process.env.ASTERISK_WSS_URL;
   const configured = process.env.ASTERISK_PUBLIC_HOST || process.env.ASTERISK_EXTERNAL_IP;
   const host = configured && configured !== "0.0.0.0" ? configured : new URL(request.url).hostname || "127.0.0.1";
   return `wss://${host}:8089/ws`;

@@ -75,6 +75,34 @@ describe("planOutbound", () => {
     expect(confirmed.dial.target).toBe("PJSIP/1*00441234567890@gateway");
   });
 
+  it("sends an Infinix call to the phone SIM that matches the desk slot", () => {
+    const plan = planOutbound({
+      rawNumber: "+923009998877",
+      confirmInternational: false,
+      channels: channels(),
+      mode: "infinix",
+      ownSlot: 2,
+    });
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(plan.sim.slot).toBe(2);
+    expect(plan.dial.target).toBe("Local/02-03009998877@infinix-out");
+    expect(plan.dial.callerId).toBe("03002222222");
+  });
+
+  it("keeps the second Infinix SIM idle while the phone is already bridging", () => {
+    const plan = planOutbound({
+      rawNumber: "03009998877",
+      confirmInternational: false,
+      channels: channels().map((channel) => (channel.slot === 1 ? { ...channel, busy: true } : channel)),
+      mode: "infinix",
+      ownSlot: 2,
+    });
+    expect(plan.ok).toBe(false);
+    if (plan.ok) return;
+    expect(plan.message).toBe("The Infinix is already on a call.");
+  });
+
   it("uses the agent's own SIM and waits when that line is busy", () => {
     const own = planOutbound({
       rawNumber: "+923009998877",

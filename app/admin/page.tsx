@@ -10,7 +10,8 @@ interface GatewayForm {
   port: string;
   username: string;
   passwordSet: boolean;
-  trunkMode: "simulate" | "gateway";
+  trunkMode: "simulate" | "gateway" | "infinix";
+  infinix?: { username: string; password: string; host: string; port: string; ready: boolean };
 }
 
 export default function AdminPage() {
@@ -215,8 +216,11 @@ export default function AdminPage() {
           <button type="button" className={gateway.trunkMode === "simulate" ? "primary" : ""} onClick={() => setGateway({ ...gateway, trunkMode: "simulate" })}>
             Simulate trunk
           </button>
+          <button type="button" className={gateway.trunkMode === "infinix" ? "primary" : ""} onClick={() => setGateway({ ...gateway, trunkMode: "infinix" })}>
+            Infinix phone
+          </button>
           <button type="button" className={gateway.trunkMode === "gateway" ? "primary" : ""} onClick={() => setGateway({ ...gateway, trunkMode: "gateway" })}>
-            Gateway trunk
+            GSM box
           </button>
         </div>
         <button
@@ -238,6 +242,19 @@ export default function AdminPage() {
         >
           Save gateway
         </button>
+        <h3 className="display">Infinix, both SIMs</h3>
+        <p>
+          Line 1 is the SIM in the phone&apos;s first slot. Line 2 is the second SIM. The phone bridges one call at a time.
+          Save the real numbers on those two lines, assign each line to an agent, and choose Infinix phone.
+        </p>
+        <p>On the Infinix, install Shizuku 13.5.4, then Voice SIP Agent 0.4.3. Newer Shizuku crashes on this phone. Start Shizuku with wireless debugging, open the gateway, and allow it.</p>
+        <div className="row">
+          <input aria-label="Infinix SIP host" readOnly value={gateway.infinix?.host || ""} />
+          <input aria-label="Infinix SIP port" readOnly value={gateway.infinix?.port || "5060"} />
+          <input aria-label="Infinix SIP username" readOnly value={gateway.infinix?.username || "infinix"} />
+          <input aria-label="Infinix SIP password" readOnly value={gateway.infinix?.password || ""} />
+        </div>
+        <p>In the app: UDP, SRTP off, and refuse a PBX call that does not name a SIM. Turn on incoming calls for both SIMs. The customer hears the SIM that carries the call.</p>
         <div className="row">
           <select aria-label="Simulate slot" value={slot} onChange={(event) => setSlot(Number(event.target.value))}>
             {channels.map((channel) => (

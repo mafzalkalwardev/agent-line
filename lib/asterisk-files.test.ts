@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderGateway, renderSimRoutes } from "./asterisk-files";
+import { renderGateway, renderInfinix, renderSimRoutes } from "./asterisk-files";
 
 describe("renderGateway", () => {
   it("does not invent a caller id and omits the password when the host is empty", () => {
@@ -11,6 +11,17 @@ describe("renderGateway", () => {
     expect(live).toContain("contact=sip:192.168.1.50:5060");
     expect(live).toContain("password=super-secret");
     expect(live.toLowerCase()).not.toContain("callerid=");
+  });
+});
+
+describe("renderInfinix", () => {
+  it("registers the phone without writing a blank password", () => {
+    expect(renderInfinix("")).not.toContain("password=");
+    const live = renderInfinix("phone-secret");
+    expect(live).toContain("username=infinix");
+    expect(live).toContain("password=phone-secret");
+    expect(live).toContain("context=from-infinix");
+    expect(renderInfinix("bad password")).not.toContain("bad password");
   });
 });
 

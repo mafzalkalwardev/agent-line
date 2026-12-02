@@ -18,9 +18,8 @@ export function renderAgent(agent: AgentEndpoint): string {
   return `[${name}]
 type=endpoint
 context=from-agent
-transport=transport-wss
 disallow=all
-allow=opus,ulaw,alaw
+allow=ulaw,alaw
 auth=${name}
 aors=${name}
 webrtc=yes
@@ -80,6 +79,43 @@ match=${gateway.host}
 `;
 }
 
+export function renderInfinix(password: string): string {
+  if (!password) return "; infinix phone not configured\n";
+  if (/[\r\n;#\s]/.test(password)) return "; infinix password rejected\n";
+  return `; The Infinix registers here. SIM 1 is Android slot 0, SIM 2 is Android slot 1.
+[infinix]
+type=endpoint
+transport=transport-udp
+context=from-infinix
+aors=infinix
+auth=infinix-auth
+identify_by=username
+disallow=all
+allow=ulaw,alaw
+dtmf_mode=rfc4733
+direct_media=no
+rtp_symmetric=yes
+force_rport=yes
+rewrite_contact=yes
+media_use_received_transport=yes
+trust_id_inbound=yes
+
+[infinix-auth]
+type=auth
+auth_type=userpass
+username=infinix
+password=${password}
+
+[infinix]
+type=aor
+max_contacts=1
+remove_existing=yes
+default_expiration=300
+minimum_expiration=60
+maximum_expiration=3600
+`;
+}
+
 export interface SimRoute {
   slot: number;
   sipUsername: string;
@@ -113,11 +149,12 @@ export function writeAsteriskGenerated(
   agents: AgentEndpoint[],
   gateway: GatewayEndpoint,
   routes: SimRoute[] = [],
+  infinixPassword = "",
 ): void {
   const dir = path.join(root, "asterisk", "generated");
   fs.mkdirSync(dir, { recursive: true });
   const agentBody = agents.map((agent) => renderAgent(agent)).join("\n") || "; no agents\n";
   fs.writeFileSync(path.join(dir, "pjsip_agents.conf"), agentBody);
-  fs.writeFileSync(path.join(dir, "pjsip_gateway.conf"), renderGateway(gateway));
+  fs.writeFileSync(path.join(dir, "pjsip_gateway.conf"), `${renderGateway(gateway)}\n${renderInfinix(infinixPassword)}`);
   fs.writeFileSync(path.join(dir, "sim_routes.conf"), renderSimRoutes(routes));
 }
