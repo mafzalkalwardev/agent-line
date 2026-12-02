@@ -26,3 +26,11 @@ live:
 - Release v0.1.0 is on GitHub. There is no public homepage. The desk runs on the office machine.
 - Issues #1 through #5 are closed. #6 stays open.
 - Graphify was skipped. `gsd-tools.cjs graphify build` exits because `gsd-core` has no `package.json`, and `graphify` is not on PATH.
+
+## Live Infinix desk (2026-12-02)
+
+- GitHub main: https://github.com/mafzalkalwardev/agent-line/commit/54b081b
+- Portal: https://agentline.89.168.127.135.nip.io
+- Open issues: #6 Docker two-browser trial (human), #7 keep Infinix up until Hang up (agent), #8 browser far-end audio (agent, blocked by #7)
+- Remaining to prove: restart laptop `sip-bridge.py` so Direct telephony + unmute apply; then prove ≥60s hold and Hang up
+
