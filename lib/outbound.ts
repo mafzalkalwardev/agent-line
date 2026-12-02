@@ -35,7 +35,7 @@ export function originateFields(mode: TrunkMode, sipUsername: string, target: st
           Exten: "s",
           Priority: "1",
           Async: "true",
-          Timeout: "60000",
+          Timeout: "7200000",
           EarlyMedia: "true",
         }
       : {
