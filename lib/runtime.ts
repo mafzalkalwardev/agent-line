@@ -339,6 +339,10 @@ export class Runtime {
     if (patch.answer) await this.answerInbound(user, call);
     if (patch.end) {
       console.log(`call ${id} hangup requested`);
+      const channel = this.liveChannels.get(id);
+      if (!(await this.dropLine(channel))) {
+        throw new HttpError(503, "hangup_pending", "Asterisk has not confirmed the call ended. You can retry Hang up.");
+      }
       this.finishCall(id, patch.disposition ?? call.disposition ?? undefined, patch.note, patch.customerId, true);
     }
     else {
@@ -637,10 +641,10 @@ export class Runtime {
     this.publish();
   }
 
-  private async dropLine(channel?: string): Promise<void> {
+  private async dropLine(channel?: string): Promise<boolean> {
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const names = await liveLineChannels(channel);
-      if (names.length === 0) return;
+      if (names.length === 0) return !(await lineStillUp());
       for (const name of names) {
         if (this.ami && this.amiState === "up") {
           try {
@@ -653,6 +657,7 @@ export class Runtime {
       }
       await delay(500);
     }
+    return !(await lineStillUp());
   }
 
   private syncAsteriskFiles(): void {

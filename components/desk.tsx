@@ -240,11 +240,6 @@ export function Desk() {
     if (!id) return;
     if (end) {
       setEnding(true);
-      setClosedId(id);
-      setLive(null);
-      setPickedUp(false);
-      setHoldDialpad(true);
-      setDigits("");
     }
     try {
       await api(`/api/calls/${id}`, {
@@ -252,12 +247,16 @@ export function Desk() {
         body: JSON.stringify({ note, disposition: disposition || undefined, end, confirm: end, customerId: customer?.id }),
       });
       if (end) {
+        setClosedId(id);
+        setLive(null);
+        setPickedUp(false);
+        setHoldDialpad(true);
+        setDigits("");
         await phone.hangUp();
         const rows = await api<{ calls: CallRecord[] }>("/api/calls");
         setHistory(rows.calls);
       }
     } catch (error) {
-      setHoldDialpad(false);
       setMessage(error instanceof Error ? error.message : "The call did not end.");
     } finally {
       if (end) setEnding(false);
