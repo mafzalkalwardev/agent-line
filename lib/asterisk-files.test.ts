@@ -21,6 +21,9 @@ describe("renderInfinix", () => {
     expect(live).toContain("username=infinix");
     expect(live).toContain("password=phone-secret");
     expect(live).toContain("context=from-infinix");
+    expect(live).toContain("rtp_keepalive=1");
+    expect(live).toContain("timers=no");
+    expect(live).toContain("media_address=192.168.1.3");
     expect(renderInfinix("bad password")).not.toContain("bad password");
   });
 });

@@ -10,6 +10,10 @@
 - 2026-12-01 — `SESSION_SECRET`, `AMI_SECRET`, `GATEWAY_HOST`, and `GATEWAY_SIP_PASSWORD` are environment variables — they are not stored in SQLite or in git.
 - 2026-12-01 — Simulate trunk is an Asterisk Local channel — the agent screens call the same originate path before and after the gateway arrives.
 
+
+- 2026-12-02 — Infinix call drops ~3s after answer when Voice SIP Agent stays on `audio_method=0:auto` with `earpiece_mute=on`. Set Direct telephony (`audio_method=2`) and `earpiece-mute` off so the GSM audio tap stays up until desk Hang up. The laptop `sip-bridge.py` provision path applies this on connect.
+- 2026-12-02 — SIP/RTP bridge TCP `sendall` must hold the lock for the whole frame; SIP+RTP races corrupt framed packets. Relay RTCP on 20051 and rewrite `a=rtcp` to the relay, not the phone LAN address.
+
 ## Stack
 
 - Next.js App Router, React, GSAP, and Framer Motion — the free-stack default for a web app, and the PRD already names Next.js.

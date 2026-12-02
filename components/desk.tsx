@@ -9,7 +9,15 @@ import { formatTalk, talkSeconds } from "@/lib/stats";
 import { ApiError, api, type CallRecord, type Channel, type Customer } from "./api";
 import { Dialpad } from "./dialpad";
 import { useAgent } from "./providers";
+import { useCallAudio } from "./use-call-audio";
 import { usePhone } from "./use-phone";
+
+function clock(seconds: number): string {
+  const safe = Math.max(0, seconds);
+  const minutes = Math.floor(safe / 60);
+  const remain = safe % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(remain).padStart(2, "0")}`;
+}
 
 function outcomeLabel(value: string | null): string {
   if (value === "answered") return "Answered";
@@ -21,12 +29,12 @@ function outcomeLabel(value: string | null): string {
 
 function phoneLabel(status: string, detail: string, role: string): string {
   if (role !== "agent") return "You are signed in as admin. A line user takes the calls.";
-  if (status === "registered") return "Your phone is connected.";
-  if (status === "starting") return "Connecting your phone…";
+  if (status === "registered") return "Ready to call.";
+  if (status === "starting") return "You can call now.";
   if (detail.toLowerCase().includes("certificate")) {
-    return "Your phone needs a one-time permission. Open the phone check, accept it, then refresh.";
+    return "You can call now. The listening phone needs a one-time permission.";
   }
-  return "Your phone is offline. Refresh the page.";
+  return "You can call now. The SIM dials even while the listening phone is offline.";
 }
 
 const dispositions = [
@@ -39,6 +47,8 @@ const dispositions = [
 export function Desk() {
   const me = useAgent();
   const phone = usePhone(me.role === "agent");
+  const browserAudio = useCallAudio();
+  const { listen: listenCall, stop: stopCallAudio, prime: primeCallAudio } = browserAudio;
   const reduce = useReducedMotion() === true;
   const params = useSearchParams();
   const [channels, setChannels] = useState<Channel[]>([]);
@@ -51,6 +61,12 @@ export function Desk() {
   const [message, setMessage] = useState("");
   const [draft, setDraft] = useState({ name: "", city: "", orderRef: "", notes: "" });
   const [digits, setDigits] = useState("");
+  const [live, setLive] = useState<CallRecord | null>(null);
+  const [now, setNow] = useState(() => new Date());
+  const [ending, setEnding] = useState(false);
+  const [holdDialpad, setHoldDialpad] = useState(false);
+  const [pickedUp, setPickedUp] = useState(false);
+  const [closedId, setClosedId] = useState<number | null>(null);
 
   useEffect(() => {
     void api<{ channels: Channel[] }>("/api/channels").then((result) => setChannels(result.channels));
@@ -65,14 +81,20 @@ export function Desk() {
   const own = me.simSlot ? channels.find((channel) => channel.slot === me.simSlot) : undefined;
   const mine = channels.find((channel) => channel.state === "busy" && channel.agentUsername === me.username);
   const ringing = own?.state === "ringing" ? own : channels.find((channel) => channel.state === "ringing");
-  const focus = mine ?? (me.role === "agent" ? ringing : undefined) ?? null;
+  const focus = (own && own.state !== "idle" ? own : undefined) ?? mine ?? (me.role === "agent" ? ringing : undefined) ?? null;
+  const incoming = !holdDialpad && live?.direction === "inbound" && !pickedUp && focus?.state !== "busy";
+  const onCall = !holdDialpad && !incoming && (Boolean(live) || focus?.state === "busy" || (focus?.state === "ringing" && focus.direction === "outbound"));
+  const connected = focus?.state === "busy";
+  const activeNumber = live?.remoteNumber || focus?.remoteNumber || "";
+  const startedAt = live?.startedAt;
 
   useEffect(() => {
-    if (!focus?.remoteNumber) return;
-    api<{ customer: Customer | null }>(`/api/customers/lookup?number=${encodeURIComponent(focus.remoteNumber)}`)
+    const number = live?.remoteNumber || focus?.remoteNumber;
+    if (!number) return;
+    api<{ customer: Customer | null }>(`/api/customers/lookup?number=${encodeURIComponent(number)}`)
       .then((result) => setCustomer(result.customer))
       .catch(() => undefined);
-  }, [focus?.remoteNumber]);
+  }, [live?.remoteNumber, focus?.remoteNumber]);
 
   useEffect(() => {
     const id = params.get("customer");
@@ -102,16 +124,82 @@ export function Desk() {
     if (linesFull && free) setLinesFull(false);
   }, [channels, linesFull, own]);
 
+  useEffect(() => {
+    if (!onCall && !incoming) return;
+    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, [onCall, incoming]);
+
+  const hearCall = Boolean(live && !live.endedAt && (live.direction !== "inbound" || pickedUp));
+  const hearId = hearCall ? live?.id : undefined;
+  useEffect(() => {
+    if (!hearId) {
+      stopCallAudio();
+      return;
+    }
+    void listenCall(hearId);
+    return () => stopCallAudio();
+  }, [hearId, listenCall, stopCallAudio]);
+
+  useEffect(() => {
+    if (!holdDialpad) return;
+    if (!own || own.state === "idle") {
+      const timer = window.setTimeout(() => setHoldDialpad(false), 800);
+      return () => window.clearTimeout(timer);
+    }
+  }, [holdDialpad, own]);
+
+  useEffect(() => {
+    if (me.role !== "agent") return;
+    void api<{ calls: CallRecord[] }>("/api/calls")
+      .then((result) => {
+        setHistory(result.calls);
+        const open = result.calls.find((call) => !call.endedAt);
+        if (open) setLive(open);
+      })
+      .catch(() => undefined);
+  }, [me.role]);
+
+  useEffect(() => {
+    if (me.role !== "agent") return;
+    const timer = window.setInterval(() => {
+      void api<{ calls: CallRecord[] }>("/api/calls")
+        .then((result) => {
+          setHistory(result.calls);
+          const open = result.calls.find((call) => !call.endedAt && call.id !== closedId);
+          if (live && result.calls.find((call) => call.id === live.id)?.endedAt) {
+            setLive(null);
+            setPickedUp(false);
+            setHoldDialpad(true);
+            return;
+          }
+          if (open && open.direction === "inbound" && open.id !== live?.id) {
+            setHoldDialpad(false);
+            setPickedUp(false);
+            setLive(open);
+          }
+        })
+        .catch(() => undefined);
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [me.role, live, closedId]);
+
   async function dial(confirmInternational = false) {
     const number = digits.trim();
     if (number.length < 3) return;
+    primeCallAudio();
     setMessage("");
     setNeedsConfirm(false);
     try {
-      const placed = await api<{ sim: { e164: string } }>("/api/calls", {
+      const placed = await api<{ call: CallRecord; sim: { e164: string } }>("/api/calls", {
         method: "POST",
         body: JSON.stringify({ number, confirmInternational }),
       });
+      setHoldDialpad(false);
+      setPickedUp(false);
+      setClosedId(null);
+      setLive(placed.call);
+      setEnding(false);
       const found = await api<{ customer: Customer | null }>(`/api/customers/lookup?number=${encodeURIComponent(number)}`);
       setCustomer(found.customer);
       phone.expectCaller(parseNumber(placed.sim.e164).gateway);
@@ -135,13 +223,45 @@ export function Desk() {
     }
   }
 
+  async function answerIncoming() {
+    if (!live) return;
+    primeCallAudio();
+    setMessage("");
+    try {
+      await api(`/api/calls/${live.id}`, { method: "PATCH", body: JSON.stringify({ answer: true }) });
+      setPickedUp(true);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "The call was not answered.");
+    }
+  }
+
   async function finish(end: boolean) {
-    if (!focus?.callId) return;
-    await api(`/api/calls/${focus.callId}`, {
-      method: "PATCH",
-      body: JSON.stringify({ note, disposition: disposition || undefined, end, customerId: customer?.id }),
-    });
-    if (end) await phone.hangUp();
+    const id = live?.id ?? focus?.callId;
+    if (!id) return;
+    if (end) {
+      setEnding(true);
+      setClosedId(id);
+      setLive(null);
+      setPickedUp(false);
+      setHoldDialpad(true);
+      setDigits("");
+    }
+    try {
+      await api(`/api/calls/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ note, disposition: disposition || undefined, end, confirm: end, customerId: customer?.id }),
+      });
+      if (end) {
+        await phone.hangUp();
+        const rows = await api<{ calls: CallRecord[] }>("/api/calls");
+        setHistory(rows.calls);
+      }
+    } catch (error) {
+      setHoldDialpad(false);
+      setMessage(error instanceof Error ? error.message : "The call did not end.");
+    } finally {
+      if (end) setEnding(false);
+    }
   }
 
   if (me.role === "admin") {
@@ -173,43 +293,44 @@ export function Desk() {
       <section className="panel stack">
         <p className="hint">Your number</p>
         <h2 className="display">{me.simNumber}</h2>
-        <p>{own?.state === "busy" ? "On a call" : own?.state === "ringing" ? "Ringing" : "Free"}</p>
+        <p>{connected || pickedUp ? "On a call" : incoming ? "Incoming" : onCall ? "Calling" : "Free"}</p>
       </section>
 
-      <section className={`ticket stack ${focus?.state === "ringing" ? "ticket-ringing" : ""}`}>
+      <section className={`ticket stack ${incoming ? "ticket-ringing" : onCall ? "ticket-live" : ""}`}>
         <p className="status-pill">{phoneLabel(phone.status, phone.detail, me.role)}</p>
         <h2 className="display">
-          {focus
-            ? focus.state === "ringing"
-              ? `${customer?.name || focus.remoteNumber || "Someone"} is calling`
-              : `On a call with ${customer?.name || focus.remoteNumber || "a customer"}`
-            : "Ready to call"}
+          {incoming
+            ? `${customer?.name || activeNumber || "Someone"} is calling`
+            : connected || pickedUp
+              ? `On a call with ${customer?.name || activeNumber || "a customer"}`
+              : onCall
+                ? `Calling ${customer?.name || activeNumber || "a customer"}`
+                : "Ready to call"}
         </h2>
-        {focus ? (
+        {onCall || incoming ? (
           <>
+            <p className="call-number">{activeNumber}</p>
+            {startedAt ? <p className="call-clock">{clock(talkSeconds(startedAt, null, now))}</p> : null}
             <p className="hint">
-              {focus.direction === "inbound" ? "Incoming" : "Outgoing"} on {focus.e164 || `line ${focus.slot}`}
-              {focus.remoteNumber ? ` · ${focus.remoteNumber}` : ""}
+              {incoming ? "Incoming" : connected || pickedUp ? "Connected" : "Calling"} on {me.simNumber}
             </p>
+            {browserAudio.status ? <p className="hint">{browserAudio.status}</p> : null}
+            {incoming ? null : (
+              <button className="primary" type="button" onClick={() => primeCallAudio()}>
+                Hear the call
+              </button>
+            )}
             <div className="row">
-              {focus.state === "ringing" ? (
-                phone.invitation ? (
-                  <button className="answer" type="button" onClick={() => void phone.answer()}>
-                    Answer
-                  </button>
-                ) : (
-                  <p className="hint">The ring is still connecting. Answer shows here in a moment.</p>
-                )
-              ) : (
-                <button type="button" onClick={() => phone.toggleMute()} disabled={!phone.session}>
-                  {phone.muted ? "Unmute" : "Mute"}
+              {incoming ? (
+                <button className="answer" type="button" onClick={() => void answerIncoming()}>
+                  Answer
                 </button>
-              )}
-              <button className="danger" type="button" onClick={() => void finish(true)}>
-                {focus.state === "ringing" ? "Decline" : "Hang up"}
+              ) : null}
+              <button className="danger hangup" type="button" disabled={ending} onClick={() => void finish(true)}>
+                {ending ? "Hanging up" : incoming ? "Decline" : "Hang up"}
               </button>
             </div>
-            {focus.state === "ringing" ? null : (
+            {incoming ? null : (
               <>
                 <p className="hint">How did this call go?</p>
                 <div className="row">
@@ -254,7 +375,7 @@ export function Desk() {
         initial={reduce ? false : { x: 28, opacity: 0 }}
         animate={{ x: 0, opacity: 1 }}
         transition={{ duration: reduce ? 0 : 0.24 }}
-        key={customer?.id ?? focus?.remoteNumber ?? "empty"}
+        key={customer?.id ?? activeNumber ?? "empty"}
       >
         {customer ? (
           <>
@@ -270,18 +391,18 @@ export function Desk() {
               </p>
             ))}
           </>
-        ) : focus?.remoteNumber ? (
+        ) : activeNumber && (onCall || incoming) ? (
           <form
             className="stack"
             onSubmit={(event) => {
               event.preventDefault();
               void api<{ customer: Customer }>("/api/customers", {
                 method: "POST",
-                body: JSON.stringify({ ...draft, mobile: focus.remoteNumber, callId: focus.callId }),
+                body: JSON.stringify({ ...draft, mobile: activeNumber, callId: live?.id ?? focus?.callId }),
               }).then((result) => setCustomer(result.customer));
             }}
           >
-            <p>Unknown number {focus.remoteNumber}. Save them from this call.</p>
+            <p>Unknown number {activeNumber}. Save them from this call.</p>
             <input placeholder="Name" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} required />
             <input placeholder="City" value={draft.city} onChange={(event) => setDraft({ ...draft, city: event.target.value })} />
             <input placeholder="Order reference" value={draft.orderRef} onChange={(event) => setDraft({ ...draft, orderRef: event.target.value })} />

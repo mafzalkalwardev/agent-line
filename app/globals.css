@@ -250,6 +250,13 @@ p { margin: 0; }
 }
 
 .ticket-ringing { box-shadow: inset 3px 0 0 var(--lamp); }
+.ticket-live { box-shadow: inset 3px 0 0 var(--ink); }
+
+.call-number { font-size: 28px; font-weight: 600; letter-spacing: 0.03em; }
+
+.call-clock { font-size: 40px; font-weight: 600; letter-spacing: 0.04em; }
+
+button.hangup { flex: 1 1 100%; min-height: 48px; font-weight: 600; }
 
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 

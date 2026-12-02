@@ -99,6 +99,11 @@ force_rport=yes
 rewrite_contact=yes
 media_use_received_transport=yes
 trust_id_inbound=yes
+; The phone can only reach the laptop, not this host. Oracle drops the public UDP path.
+media_address=192.168.1.3
+rtp_keepalive=1
+rtp_timeout=0
+timers=no
 
 [infinix-auth]
 type=auth

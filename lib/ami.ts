@@ -63,9 +63,15 @@ export class AmiClient extends EventEmitter {
     this.rejectAll(new Error("AMI stopped"));
   }
 
-  action(fields: Record<string, string>, variables?: Record<string, string>, timeoutMs = 8000): Promise<AmiFrame> {
+  action(
+    fields: Record<string, string>,
+    variables?: Record<string, string>,
+    timeoutMs = 8000,
+    prepare?: (actionId: string) => void,
+  ): Promise<AmiFrame> {
     if (!this.socket || !this.loggedIn) return Promise.reject(new Error("AMI is not connected"));
     const actionId = `a${this.sequence++}`;
+    prepare?.(actionId);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(actionId);

@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""Run on the laptop that shares Wi-Fi with the Infinix.
+
+Forwards the phone's SIP and RTP through SSH to the desk. Oracle drops UDP,
+and TCP 22 is open. Leave this process running.
+"""
+import argparse
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+
+HEAD = struct.Struct("!BHHH")
+PBX_IPS = (b"89.168.127.135", b"10.0.0.22", b"127.0.0.1")
+PHONE = "192.168.1.9"
+UPDATE_URL = "https://agentline.89.168.127.135.nip.io/phone/sip-bridge.py"
+
+
+def lan_ip():
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect((PHONE, 9))
+        return sock.getsockname()[0]
+    finally:
+        sock.close()
+
+
+def rewrite_for_phone(data: bytes, lan: str) -> bytes:
+    sep = b"\r\n\r\n"
+    if sep not in data:
+        return data
+    head, body = data.split(sep, 1)
+    if b"m=audio " in body or b"v=0" in body:
+        out = []
+        for line in body.split(b"\r\n"):
+            if line.startswith(b"a=candidate") or line.startswith(b"a=ice-"):
+                continue
+            if line.startswith(b"a=rtcp"):
+                # Point RTCP at the laptop so the phone's replies stay on-LAN.
+                port = None
+                for media in body.split(b"\r\n"):
+                    if media.startswith(b"m=audio "):
+                        parts = media.split(b" ")
+                        if len(parts) >= 2 and parts[1].isdigit():
+                            port = int(parts[1]) + 1
+                            break
+                if port is not None:
+                    out.append(b"a=rtcp:" + str(port).encode() + b" IN IP4 " + lan.encode())
+                continue
+            if line.startswith(b"c=IN IP4 "):
+                out.append(b"c=IN IP4 " + lan.encode())
+            elif line.startswith(b"o=") and b" IN IP4 " in line:
+                out.append(line.rsplit(b" ", 1)[0] + b" " + lan.encode())
+            else:
+                out.append(line)
+        body = b"\r\n".join(out)
+        headers = []
+        for header in head.split(b"\r\n"):
+            if header.lower().startswith(b"content-length:"):
+                headers.append(b"Content-Length: " + str(len(body)).encode())
+            else:
+                headers.append(header)
+        head = b"\r\n".join(headers)
+    for old in PBX_IPS:
+        head = head.replace(old, lan.encode())
+    return head + sep + body
+
+
+class Client:
+    def __init__(self, lan):
+        self.lan = lan
+        self.phone_ip = PHONE
+        self.tcp = None
+        self.lock = threading.Lock()
+        self.sent_rtp = 0
+        self.recv_rtp = 0
+        self.sip = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sip.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sip.bind(("0.0.0.0", 5060))
+        self.rtp = {}
+        for port in range(10000, 10101):
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.bind(("0.0.0.0", port))
+            except OSError:
+                sock.close()
+                continue
+            self.rtp[port] = sock
+        # Ephemeral sender: some Windows setups accept replies better this way.
+        self.raw = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        print(f"listening on {lan}:5060 and {len(self.rtp)} RTP ports", flush=True)
+
+    def send_frame(self, kind, phone_port, asterisk_port, payload):
+        packet = HEAD.pack(kind, phone_port & 0xFFFF, asterisk_port & 0xFFFF, len(payload)) + payload
+        with self.lock:
+            self.tcp.sendall(packet)
+
+    def sip_loop(self):
+        while True:
+            data, addr = self.sip.recvfrom(65535)
+            if addr[0].startswith("192.168.1."):
+                self.phone_ip = addr[0]
+            if not data:
+                continue
+            self.send_frame(1, addr[1], 5060, data)
+
+    def rtp_loop(self, port, sock):
+        while True:
+            data, addr = sock.recvfrom(65535)
+            if addr[0].startswith("192.168.1."):
+                self.phone_ip = addr[0]
+            self.recv_rtp += 1
+            self.send_frame(2, addr[1], port, data)
+
+    def stats_loop(self):
+        while True:
+            time.sleep(5)
+            msg = f"stats sent={self.sent_rtp} recv={self.recv_rtp} phone={self.phone_ip}"
+            try:
+                self.send_frame(3, 0, 0, msg.encode())
+            except OSError:
+                return
+            print(msg, flush=True)
+
+    def reader(self):
+        buf = b""
+        while True:
+            chunk = self.tcp.recv(65535)
+            if not chunk:
+                raise SystemExit("bridge connection closed")
+            buf += chunk
+            while len(buf) >= HEAD.size:
+                kind, phone_port, asterisk_port, length = HEAD.unpack_from(buf)
+                if length > 20000:
+                    raise SystemExit("bad frame from desk")
+                if len(buf) < HEAD.size + length:
+                    break
+                payload = buf[HEAD.size : HEAD.size + length]
+                buf = buf[HEAD.size + length :]
+                if kind == 3:
+                    cmd = payload.decode("ascii", "ignore").strip()
+                    print("desk cmd", cmd, flush=True)
+                    if cmd == "fix-audio":
+                        threading.Thread(
+                            target=adb_quote,
+                            args=(os.environ.get("SIP_PASSWORD", ""), self.lan),
+                            daemon=True,
+                        ).start()
+                    continue
+                if kind == 1:
+                    first = payload.split(b"\r\n", 1)[0]
+                    print("desk", first.decode("ascii", "replace"), flush=True)
+                    payload = rewrite_for_phone(payload, self.lan)
+                    self.sip.sendto(payload, (self.phone_ip, phone_port or 5060))
+                elif kind == 2 and phone_port:
+                    sock = self.rtp.get(asterisk_port)
+                    dest = (self.phone_ip, phone_port)
+                    sent = False
+                    if sock is not None:
+                        try:
+                            sock.sendto(payload, dest)
+                            sent = True
+                        except OSError as exc:
+                            print(f"rtp bound send failed {exc} -> {dest}", flush=True)
+                    # Also send from an unbound socket so stateful firewalls
+                    # that mishandle the bound socket still deliver audio.
+                    try:
+                        self.raw.sendto(payload, dest)
+                        sent = True
+                    except OSError as exc:
+                        print(f"rtp raw send failed {exc} -> {dest}", flush=True)
+                    if sent:
+                        self.sent_rtp += 1
+                        if self.sent_rtp <= 5 or self.sent_rtp % 250 == 0:
+                            print(
+                                f"rtp out {self.sent_rtp} via {asterisk_port or 'raw'} -> {dest[0]}:{dest[1]}",
+                                flush=True,
+                            )
+                    elif sock is None:
+                        print(f"drop rtp: no socket for asterisk port {asterisk_port}", flush=True)
+
+    def run(self, tcp):
+        self.tcp = tcp
+        threading.Thread(target=self.sip_loop, daemon=True).start()
+        for port, sock in self.rtp.items():
+            threading.Thread(target=self.rtp_loop, args=(port, sock), daemon=True).start()
+        threading.Thread(target=self.stats_loop, daemon=True).start()
+        self.reader()
+
+
+def fix_key(path):
+    if os.name == "nt":
+        user = os.environ.get("USERNAME", "")
+        subprocess.run(
+            ["icacls", path, "/inheritance:r", "/grant:r", f"{user}:(R)"],
+            check=False,
+            capture_output=True,
+        )
+    else:
+        os.chmod(path, 0o600)
+
+
+def start_ssh(key):
+    ssh = shutil.which("ssh")
+    if not ssh:
+        raise SystemExit("OpenSSH client is not installed")
+    proc = subprocess.Popen(
+        [
+            ssh,
+            "-i",
+            key,
+            "-o",
+            "StrictHostKeyChecking=accept-new",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-o",
+            "ServerAliveInterval=15",
+            "-o",
+            "ServerAliveCountMax=3",
+            "-N",
+            "-L",
+            "127.0.0.1:17950:127.0.0.1:17950",
+            "siprelay@89.168.127.135",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    for _ in range(40):
+        if proc.poll() is not None:
+            print(proc.stdout.read() if proc.stdout else "", flush=True)
+            raise SystemExit(f"ssh exited {proc.returncode}")
+        try:
+            sock = socket.create_connection(("127.0.0.1", 17950), 0.3)
+            return proc, sock
+        except OSError:
+            time.sleep(0.25)
+    raise SystemExit("ssh did not open the bridge port")
+
+
+def adb_quote(password, lan):
+    adb = shutil.which("adb")
+    if not adb:
+        print("adb not found; bridge is up but the phone was not reconfigured", flush=True)
+        return
+    receiver = "io.github.sparkcyf.voicesipagent/io.github.sparkcyf.voicesipagent.app.AdbControlReceiver"
+
+    def broadcast(args):
+        result = subprocess.run(
+            [adb, "shell", "am", "broadcast", "-n", receiver, *args],
+            capture_output=True,
+            text=True,
+        )
+        line = (result.stdout or result.stderr).strip()
+        print(line, flush=True)
+        return line
+
+    broadcast(
+        [
+            "--es",
+            "op",
+            "provision",
+            "--es",
+            "server",
+            lan,
+            "--ei",
+            "port",
+            "5060",
+            "--es",
+            "transport",
+            "udp",
+            "--es",
+            "srtp",
+            "off",
+            "--es",
+            "domain",
+            "89.168.127.135",
+            "--es",
+            "user",
+            "infinix",
+            "--es",
+            "password",
+            password,
+            "--es",
+            "target",
+            "infinix",
+        ]
+    )
+    broadcast(["--es", "op", "default-sim", "--es", "sim", "refuse"])
+    # Infinix/Transsion: Direct telephony + unmute is required for media bridge.
+    broadcast(["--es", "op", "provision", "--ei", "audio_method", "2"])
+    broadcast(["--es", "op", "earpiece-mute", "--ez", "on", "false"])
+    broadcast(["--es", "op", "takeover", "--ez", "on", "false"])
+    time.sleep(1)
+    broadcast(["--es", "op", "takeover", "--ez", "on", "true"])
+    time.sleep(2)
+    broadcast(["--es", "op", "status"])
+
+
+def maybe_self_update():
+    path = os.path.abspath(sys.argv[0])
+    try:
+        with urllib.request.urlopen(UPDATE_URL, timeout=8) as resp:
+            remote = resp.read()
+        local = open(path, "rb").read()
+        if remote and remote != local and b"def rewrite_for_phone" in remote:
+            open(path, "wb").write(remote)
+            print("updated sip-bridge.py from desk; restarting", flush=True)
+            os.execv(sys.executable, [sys.executable, path, *sys.argv[1:]])
+    except Exception as exc:
+        print("self-update skipped", exc, flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--key", required=True)
+    parser.add_argument("--no-update", action="store_true")
+    args = parser.parse_args()
+    if not args.no_update:
+        maybe_self_update()
+    password = os.environ.get("SIP_PASSWORD", "")
+    if not password:
+        raise SystemExit("Set SIP_PASSWORD")
+    lan = lan_ip()
+    if not lan.startswith("192.168.1."):
+        raise SystemExit(f"This computer's route to the phone is {lan}, not the 192.168.1.x Wi-Fi")
+    print(f"laptop address {lan}", flush=True)
+    fix_key(args.key)
+    if os.name == "nt":
+        subprocess.run(
+            [
+                "netsh",
+                "advfirewall",
+                "firewall",
+                "add",
+                "rule",
+                "name=AgentLine SIP bridge",
+                "dir=in",
+                "action=allow",
+                "protocol=UDP",
+                "localport=5060,10000-10100",
+            ],
+            capture_output=True,
+        )
+        subprocess.run(
+            [
+                "netsh",
+                "advfirewall",
+                "firewall",
+                "add",
+                "rule",
+                "name=AgentLine SIP bridge out",
+                "dir=out",
+                "action=allow",
+                "protocol=UDP",
+                "remoteip=192.168.1.9",
+                "localport=5060,10000-10100",
+            ],
+            capture_output=True,
+        )
+    while True:
+        proc = None
+        try:
+            proc, sock = start_ssh(args.key)
+            print("connected to the desk", flush=True)
+            client = Client(lan)
+            threading.Thread(target=adb_quote, args=(password, lan), daemon=True).start()
+            client.run(sock)
+        except SystemExit as exc:
+            print(exc, flush=True)
+        except Exception as exc:
+            print("bridge error", exc, flush=True)
+        finally:
+            if proc is not None:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+        print("reconnecting in 2s", flush=True)
+        time.sleep(2)
+
+
+if __name__ == "__main__":
+    main()

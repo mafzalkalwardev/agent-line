@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { planOutbound } from "./outbound";
+import { originateFields, planOutbound } from "./outbound";
 import type { HuntChannel } from "./sim-hunt";
 
 function channels(): HuntChannel[] {
@@ -88,6 +88,13 @@ describe("planOutbound", () => {
     expect(plan.sim.slot).toBe(2);
     expect(plan.dial.target).toBe("Local/02-03009998877@infinix-out");
     expect(plan.dial.callerId).toBe("03002222222");
+    expect(originateFields("infinix", "shop", plan.dial.target, plan.dial.callerId)).toMatchObject({
+      Channel: "Local/02-03009998877@infinix-out/n",
+      Context: "line-hold",
+      EarlyMedia: "true",
+      CallerID: "03002222222",
+    });
+    expect(originateFields("gateway", "shop", "PJSIP/1*03009998877@gateway", "03001111111").Channel).toBe("PJSIP/shop");
   });
 
   it("keeps the second Infinix SIM idle while the phone is already bridging", () => {

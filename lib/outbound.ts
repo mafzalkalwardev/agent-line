@@ -24,6 +24,32 @@ export function buildDial(mode: TrunkMode, sim: HuntChannel, gatewayNumber: stri
   return { target: `PJSIP/${sim.dialPrefix}${gatewayNumber}@gateway`, callerId };
 }
 
+export function originateFields(mode: TrunkMode, sipUsername: string, target: string, callerId: string): Record<string, string> {
+  const fields: Record<string, string> =
+    mode === "infinix"
+      ? {
+          // /n keeps both Local legs. Media for the handset runs on PJSIP via
+          // Dial U(infinix-media); this side only holds the originate leg.
+          Channel: `${target}/n`,
+          Context: "line-hold",
+          Exten: "s",
+          Priority: "1",
+          Async: "true",
+          Timeout: "60000",
+          EarlyMedia: "true",
+        }
+      : {
+          Channel: `PJSIP/${sipUsername}`,
+          Context: "click-to-call",
+          Exten: "s",
+          Priority: "1",
+          Async: "true",
+          Timeout: "30000",
+        };
+  if (callerId) fields.CallerID = callerId;
+  return fields;
+}
+
 export function simulateExtension(slot: number, callerGateway: string): string {
   return `${String(slot).padStart(2, "0")}-${callerGateway.replace(/\D/g, "")}`;
 }

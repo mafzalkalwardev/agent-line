@@ -90,10 +90,11 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
     if (callMatch && method === "PATCH") {
       const body = await readJson(request);
       return json({
-        call: runtime.updateCall(user, Number(callMatch[1]), {
+        call: await runtime.updateCall(user, Number(callMatch[1]), {
           note: body.note === undefined ? undefined : str(body, "note"),
           disposition: str(body, "disposition") || undefined,
-          end: body.end === true,
+          end: body.end === true && body.confirm === true,
+          answer: body.answer === true,
           customerId: num(body, "customerId"),
         }),
       });
