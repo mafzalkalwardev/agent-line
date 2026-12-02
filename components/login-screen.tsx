@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import gsap from "gsap";
 import { api, type AgentUser } from "./api";
 import { ProductAnswers } from "./answers";
+import { ThemeToggle } from "./theme-toggle";
 
 export function LoginScreen({ onSuccess }: { onSuccess: (user: AgentUser) => void }) {
   const [username, setUsername] = useState("");
@@ -39,6 +40,9 @@ export function LoginScreen({ onSuccess }: { onSuccess: (user: AgentUser) => voi
         ))}
       </div>
       <div className="login-column">
+      <p className="row" style={{ justifyContent: "flex-end", margin: 0 }}>
+        <ThemeToggle />
+      </p>
       <form
         className="login-card stack"
         onSubmit={(event) => {

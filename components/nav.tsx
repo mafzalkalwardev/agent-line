@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { api, type AgentUser } from "./api";
+import { ThemeToggle } from "./theme-toggle";
 
 const links = [
   { href: "/", label: "Calls" },
@@ -34,6 +35,7 @@ export function Nav({ user, onSignOut }: { user: AgentUser; onSignOut: () => voi
             Admin
           </Link>
         ) : null}
+        <ThemeToggle />
         <button
           className="text-button"
           type="button"

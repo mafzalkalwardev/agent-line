@@ -1,4 +1,29 @@
 :root {
+  color-scheme: light;
+  --ink: #1b2a4a;
+  --muted: #5c6b82;
+  --lamp: #c4840a;
+  --paper: #f3f5f8;
+  --card: #ffffff;
+  --paper-deep: #e8edf3;
+  --line: #d9e0ea;
+  --accent: #1b2a4a;
+  --on-accent: #ffffff;
+  --danger: #9f2d2d;
+  --success-bg: #edf5ef;
+  --success-border: #cfdfd2;
+  --success-text: #285334;
+  --warn-bg: #fff4db;
+  --warn-border: #ead7a4;
+  --warn-text: #6c4a00;
+  --error-bg: #fff8ee;
+  --error-border: #ead7a4;
+  --focus-ring: #8aa0c4;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+[data-theme="dark"] {
   color-scheme: dark;
   --ink: #e6ecf5;
   --muted: #9aa8bc;
@@ -19,8 +44,6 @@
   --error-bg: #2a1c16;
   --error-border: #5c3a2a;
   --focus-ring: #6b8fd4;
-  color: var(--ink);
-  background: var(--paper);
 }
 
 * { box-sizing: border-box; }
@@ -163,6 +186,10 @@ input, select, textarea { width: 100%; }
   width: 8px;
   height: 8px;
   border-radius: 50%;
+  background: #c5ceda;
+}
+
+[data-theme="dark"] .login-lamp {
   background: #4a5568;
 }
 
@@ -364,6 +391,42 @@ th { font-size: 12px; font-weight: 600; color: var(--muted); }
 .dialer-actions { display: flex; gap: 8px; }
 .dial-call { flex: 1; min-height: 52px; }
 .dial-hint { text-align: center; }
+
+.keyboard-help {
+  margin-top: 4px;
+  padding: 10px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.keyboard-help summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.keyboard-help kbd {
+  display: inline-block;
+  min-width: 1.4em;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--paper-deep);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: center;
+}
+
+.keyboard-help ul {
+  margin: 8px 0 0;
+  padding-left: 1.1rem;
+}
+
+.keyboard-help li { margin: 4px 0; }
+
+.theme-toggle { white-space: nowrap; }
 
 @media (max-width: 1024px) {
   .desk { grid-template-columns: 190px minmax(300px, 1fr) 250px; gap: 12px; padding-inline: 14px; }

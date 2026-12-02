@@ -1,22 +1,25 @@
 "use client";
 
-import type { KeyboardEvent } from "react";
+import { forwardRef, type KeyboardEvent, type Ref } from "react";
 
 const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"];
 
-export function Dialpad({
-  value,
-  onChange,
-  onCall,
-  disabled,
-  callLabel,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  onCall: () => void;
-  disabled: boolean;
-  callLabel: string;
-}) {
+export const Dialpad = forwardRef(function Dialpad(
+  {
+    value,
+    onChange,
+    onCall,
+    disabled,
+    callLabel,
+  }: {
+    value: string;
+    onChange: (value: string) => void;
+    onCall: () => void;
+    disabled: boolean;
+    callLabel: string;
+  },
+  ref: Ref<HTMLInputElement>,
+) {
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -30,6 +33,7 @@ export function Dialpad({
       <div className="dial-input-row">
         <label className="sr-only" htmlFor="dial-number">Customer phone number</label>
         <input
+          ref={ref}
           id="dial-number"
           className="dial-display"
           aria-label="Customer phone number"
@@ -69,7 +73,7 @@ export function Dialpad({
           {callLabel}
         </button>
       </div>
-      <p className="hint dial-hint">You can type, paste, or tap a number. Press Enter to place the call.</p>
+      <p className="hint dial-hint">Type or tap a number, then press <kbd>Enter</kbd> to call. Press <kbd>?</kbd> for more shortcuts.</p>
     </div>
   );
-}
+});

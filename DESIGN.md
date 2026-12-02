@@ -11,7 +11,13 @@ Agent Line looks like the console on an office PBX. The page is a cool gray fiel
 
 ## Color
 
-Tokens live in CSS variables. The desk uses a **dark** console theme (`color-scheme: dark`).
+Tokens live in CSS variables. The desk supports **light** (default in CSS) and **dark** (`data-theme="dark"`, default saved preference). Agents switch with **Light / Dark** in the top bar; choice persists in `localStorage`.
+
+**Light (default tokens)**
+
+- Navy `#1B2A4A` (`--ink`, `--accent`). Text and primary buttons.
+
+**Dark (`data-theme="dark"`)**
 
 - Light slate `#E6ECF5` (`--ink`). Primary text.
 - Muted `#9AA8BC` (`--muted`). Secondary labels and table headers.

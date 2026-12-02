@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { DISPOSITION_KEYS, isEditableTarget } from "@/lib/desk-shortcuts";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
@@ -55,6 +56,8 @@ export function Desk() {
   const [stream, setStream] = useState<StreamState>("connecting");
   const [pbx, setPbx] = useState<"connecting" | "up" | "down">("connecting");
   const actionLock = useRef(false);
+  const dialInputRef = useRef<HTMLInputElement>(null);
+  const [showShortcutHelp, setShowShortcutHelp] = useState(false);
   const browserAudio = useCallAudio();
   const { listen: listenCall, stop: stopCallAudio, prime: primeCallAudio } = browserAudio;
   const readyRef = useRef(flow.ready);
@@ -309,6 +312,82 @@ export function Desk() {
     }
   }
 
+  const dialDisabled = !lineFree || flow.operation !== null || linesFull || stream === "reconnecting";
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "?" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (!isEditableTarget(event.target)) {
+          event.preventDefault();
+          setShowShortcutHelp((open) => !open);
+        }
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isEditableTarget(event.target) && !(event.target instanceof HTMLInputElement && event.target.id === "dial-number")) {
+        return;
+      }
+      const key = event.key;
+      if (key === "/" || (key === "d" && !isEditableTarget(event.target))) {
+        if (stage === "ready") {
+          event.preventDefault();
+          dialInputRef.current?.focus();
+        }
+        return;
+      }
+      if (key === "Enter" && stage === "ready" && digits.trim().length >= 3 && !dialDisabled) {
+        if (!(event.target instanceof HTMLTextAreaElement)) {
+          event.preventDefault();
+          void dial(false);
+        }
+        return;
+      }
+      if (key === "Escape") {
+        if (stage === "ready" && digits) {
+          event.preventDefault();
+          setDigits("");
+          return;
+        }
+        if (incoming) {
+          event.preventDefault();
+          void finish(true);
+          return;
+        }
+        if (stage === "dialing" || stage === "active" || stage === "reconciling") {
+          event.preventDefault();
+          void finish(true);
+        }
+        return;
+      }
+      if ((key === "a" || key === "A") && incoming && flow.operation === null) {
+        event.preventDefault();
+        void answerIncoming();
+        return;
+      }
+      if ((key === "h" || key === "H") && (stage === "active" || stage === "dialing" || stage === "reconciling") && flow.operation === null) {
+        event.preventDefault();
+        void finish(true);
+        return;
+      }
+      if (stage === "active" && DISPOSITION_KEYS[key] && !isEditableTarget(event.target)) {
+        event.preventDefault();
+        setDisposition(DISPOSITION_KEYS[key]);
+        return;
+      }
+      if (stage === "ready" && !dialDisabled && /^[0-9*#]$/.test(key) && !isEditableTarget(event.target)) {
+        event.preventDefault();
+        setDigits((current) => `${current}${key}`.slice(0, 16));
+        setNeedsConfirm(false);
+      }
+      if (stage === "ready" && key === "Backspace" && !isEditableTarget(event.target)) {
+        event.preventDefault();
+        setDigits((current) => current.slice(0, -1));
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [stage, digits, dialDisabled, incoming, flow.operation, dial, finish, answerIncoming]);
+
   if (me.role === "admin") {
     return (
       <main className="desk admin-desk">
@@ -396,15 +475,34 @@ export function Desk() {
           <>
             <p className="hint">Enter a customer number. You’ll call from {me.simNumber}.</p>
             <Dialpad
+              ref={dialInputRef}
               value={digits}
               onChange={(value) => {
                 setDigits(value);
                 setNeedsConfirm(false);
               }}
               onCall={() => void dial(false)}
-              disabled={!lineFree || flow.operation !== null || linesFull || stream === "reconnecting"}
+              disabled={dialDisabled}
               callLabel={linesFull ? "All lines are busy" : !lineFree ? "Line in use" : "Call customer"}
             />
+            <details
+              className="keyboard-help"
+              open={showShortcutHelp}
+              onToggle={(event) => setShowShortcutHelp(event.currentTarget.open)}
+            >
+              <summary>Keyboard shortcuts</summary>
+              <ul>
+                <li><kbd>0</kbd>–<kbd>9</kbd>, <kbd>*</kbd>, <kbd>#</kbd> — enter digits when not typing in a field</li>
+                <li><kbd>Enter</kbd> — place call</li>
+                <li><kbd>/</kbd> or <kbd>d</kbd> — focus number field</li>
+                <li><kbd>Backspace</kbd> — delete last digit</li>
+                <li><kbd>Esc</kbd> — clear number, decline, cancel, or hang up</li>
+                <li><kbd>a</kbd> — answer incoming call</li>
+                <li><kbd>h</kbd> — hang up / cancel outbound</li>
+                <li><kbd>1</kbd>–<kbd>4</kbd> — set call result on a live call</li>
+                <li><kbd>?</kbd> — show or hide this list</li>
+              </ul>
+            </details>
             {needsConfirm ? (
               <button className="primary" type="button" disabled={flow.operation !== null} onClick={() => void dial(true)}>
                 Confirm international call
