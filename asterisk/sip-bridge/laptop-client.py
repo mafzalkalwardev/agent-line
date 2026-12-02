@@ -19,6 +19,7 @@ HEAD = struct.Struct("!BHHH")
 PBX_IPS = (b"89.168.127.135", b"10.0.0.22", b"127.0.0.1")
 PHONE = "192.168.1.9"
 UPDATE_URL = "https://agentline.89.168.127.135.nip.io/phone/sip-bridge.py"
+BRIDGE_BUILD = "2026-12-02-hold2"
 
 
 def lan_ip():
@@ -131,7 +132,11 @@ class Client:
     def reader(self):
         buf = b""
         while True:
-            chunk = self.tcp.recv(65535)
+            try:
+                chunk = self.tcp.recv(65535)
+            except TimeoutError:
+                # A short connect timeout must never tear the tunnel down.
+                continue
             if not chunk:
                 raise SystemExit("bridge connection closed")
             buf += chunk
@@ -237,7 +242,10 @@ def start_ssh(key):
             print(proc.stdout.read() if proc.stdout else "", flush=True)
             raise SystemExit(f"ssh exited {proc.returncode}")
         try:
+            # 0.3s is only the probe. create_connection leaves that timeout
+            # on the socket, and the next idle recv then kills SSH.
             sock = socket.create_connection(("127.0.0.1", 17950), 0.3)
+            sock.settimeout(None)
             return proc, sock
         except OSError:
             time.sleep(0.25)
@@ -303,6 +311,74 @@ def adb_quote(password, lan):
     broadcast(["--es", "op", "status"])
 
 
+def open_windows_firewall():
+    """Let the phone's SIP and RTP reach this laptop.
+
+    Inbound UDP from the Infinix is dropped unless these rules exist.
+    netsh is silent when it is not elevated, so a denial asks once via UAC.
+    """
+    if os.name != "nt":
+        return
+    rules = [
+        ["netsh", "advfirewall", "firewall", "delete", "rule", "name=AgentLine SIP bridge"],
+        ["netsh", "advfirewall", "firewall", "delete", "rule", "name=AgentLine SIP bridge out"],
+        [
+            "netsh", "advfirewall", "firewall", "add", "rule",
+            "name=AgentLine SIP bridge",
+            "dir=in", "action=allow", "protocol=UDP",
+            "localport=5060,10000-10100",
+            "remoteip=192.168.1.0/24",
+            "profile=any", "enable=yes",
+        ],
+        [
+            "netsh", "advfirewall", "firewall", "add", "rule",
+            "name=AgentLine SIP bridge out",
+            "dir=out", "action=allow", "protocol=UDP",
+            "remoteip=192.168.1.0/24",
+            "profile=any", "enable=yes",
+        ],
+    ]
+    denied = False
+    for cmd in rules:
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        text = ((result.stdout or "") + (result.stderr or "")).strip()
+        if text and "No rules match the specified criteria" not in text:
+            print("firewall", text, flush=True)
+        lowered = text.lower()
+        if result.returncode != 0 and (
+            "elevation" in lowered or "access is denied" in lowered
+        ):
+            denied = True
+    if not denied:
+        print("firewall udp 5060,10000-10100 open for 192.168.1.0/24", flush=True)
+        return
+    path = os.path.join(os.environ.get("TEMP", "."), "agentline-firewall.ps1")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(
+            "netsh advfirewall firewall delete rule name=\"AgentLine SIP bridge\"\r\n"
+            "netsh advfirewall firewall delete rule name=\"AgentLine SIP bridge out\"\r\n"
+            "netsh advfirewall firewall add rule name=\"AgentLine SIP bridge\" "
+            "dir=in action=allow protocol=UDP localport=5060,10000-10100 "
+            "remoteip=192.168.1.0/24 profile=any enable=yes\r\n"
+            "netsh advfirewall firewall add rule name=\"AgentLine SIP bridge out\" "
+            "dir=out action=allow protocol=UDP remoteip=192.168.1.0/24 "
+            "profile=any enable=yes\r\n"
+        )
+    print("firewall needs administrator; approve the one Windows prompt", flush=True)
+    safe = path.replace("'", "''")
+    subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "Start-Process -FilePath powershell.exe -Verb RunAs -Wait -ArgumentList "
+            f"'-NoProfile','-ExecutionPolicy','Bypass','-File','{safe}'",
+        ],
+        check=False,
+    )
+    print("firewall elevation finished", flush=True)
+
+
 def maybe_self_update():
     path = os.path.abspath(sys.argv[0])
     try:
@@ -331,39 +407,9 @@ def main():
     if not lan.startswith("192.168.1."):
         raise SystemExit(f"This computer's route to the phone is {lan}, not the 192.168.1.x Wi-Fi")
     print(f"laptop address {lan}", flush=True)
+    print(f"bridge build {BRIDGE_BUILD}", flush=True)
     fix_key(args.key)
-    if os.name == "nt":
-        subprocess.run(
-            [
-                "netsh",
-                "advfirewall",
-                "firewall",
-                "add",
-                "rule",
-                "name=AgentLine SIP bridge",
-                "dir=in",
-                "action=allow",
-                "protocol=UDP",
-                "localport=5060,10000-10100",
-            ],
-            capture_output=True,
-        )
-        subprocess.run(
-            [
-                "netsh",
-                "advfirewall",
-                "firewall",
-                "add",
-                "rule",
-                "name=AgentLine SIP bridge out",
-                "dir=out",
-                "action=allow",
-                "protocol=UDP",
-                "remoteip=192.168.1.9",
-                "localport=5060,10000-10100",
-            ],
-            capture_output=True,
-        )
+    open_windows_firewall()
     while True:
         proc = None
         try:

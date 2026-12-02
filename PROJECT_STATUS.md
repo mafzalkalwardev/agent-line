@@ -29,8 +29,10 @@ live:
 
 ## Live Infinix desk (2026-12-02)
 
-- GitHub main: https://github.com/mafzalkalwardev/agent-line/commit/54b081b
+- GitHub main: https://github.com/mafzalkalwardev/agent-line
 - Portal: https://agentline.89.168.127.135.nip.io
 - Open issues: #6 Docker two-browser trial (human), #7 keep Infinix up until Hang up (agent), #8 browser far-end audio (agent, blocked by #7)
-- Remaining to prove: restart laptop `sip-bridge.py` so Direct telephony + unmute apply; then prove ≥60s hold and Hang up
+- 2026-12-02 afternoon: laptop `192.168.1.3` is connected, Infinix registered (`audio_method=2:direct`, earpiece mute off), desk answered `SIP/2.0 200 OK`. Leave that bridge process running.
+- Desk `sip-bridge.py` build `2026-12-02-hold2` clears the 0.3s SSH socket timeout and opens the Windows UDP firewall. A fresh download is safe. Do not restart the working bridge just to self-update.
+- Remaining to prove: one answered call stays ≥60s (`rtp from phone` past 250) until desk Hang up, then #8 far-end browser audio.
 

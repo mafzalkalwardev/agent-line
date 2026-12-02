@@ -51,7 +51,9 @@ You are Codex finishing Agent Line (Pakistani ecommerce calling desk). Work AFK 
 
 - Asterisk is **not** on a 3s timer. After answer, phone sends ~130–141 RTP then stops; desk keeps sending RTP; phone often never answers BYE.
 - Voice SIP Agent status was `audio_method=0:auto` and `earpiece_mute=on`. Official troubleshooting: set **Direct telephony** (`--ei audio_method 2`) and **earpiece-mute off**. Without that, media never bridges → handset clears GSM locally.
-- Updated laptop bridge **provisions those settings on start**, but the **laptop must re-download and restart** the script (old process still in memory).
+- Updated laptop bridge **provisions those settings on start**.
+- Live as of 2026-12-02 2:43pm America/New_York: laptop `192.168.1.3` printed `connected to the desk`. Voice SIP Agent: `ready=true`, `takeover=on`, `sip=ready` (pjsua2), `audio_method=2:direct`, `audioReady=true`, `earpiece_mute=off`. Desk answered `SIP/2.0 200 OK` on REGISTER. **Leave that process running.** Do not kill it to re-download.
+- Desk copy build `2026-12-02-hold2` now includes the two local fixes: `settimeout(None)` after the 0.3s SSH probe (plus reader ignores `TimeoutError`), and Windows firewall rules for UDP 5060,10000–10100 from `192.168.1.0/24` with a UAC elevation fallback. Self-update is safe only against this build or newer. If the running window was started with `--no-update`, keep it that way until the call proof is done.
 
 ### Matt Pocock / issues
 
@@ -67,17 +69,17 @@ You are Codex finishing Agent Line (Pakistani ecommerce calling desk). Work AFK 
 
 Work on Tony’s **Wi-Fi laptop** (same LAN as Infinix `192.168.1.9`), not only the VPS.
 
-1. Re-download and restart the bridge:
+1. Do **not** stop the bridge that is already connected and registered. Registration and `audio_method=2` / mute off are already proven. A restart drops the phone.
+2. If that process has died, start the desk copy (build `2026-12-02-hold2` or newer). It no longer closes SSH after 0.3s and it opens the firewall:
    ```powershell
    Invoke-WebRequest -Uri https://agentline.89.168.127.135.nip.io/phone/sip-bridge.py -OutFile sip-bridge.py
    $env:SIP_PASSWORD = "<existing SIP password>"
    python sip-bridge.py --key siprelay.key
    ```
-   Or run `fix-audio.ps1` then restart the bridge.
-2. Confirm `adb` status contains `audio_method=2` (or Direct telephony) and earpiece mute **off**.
-3. From desk (shop user), place a test outbound call. After answer, leave it up **≥60 seconds**.
+   Expect `bridge build 2026-12-02-hold2`, `connected to the desk`, and `firewall udp 5060,10000-10100 open`. Approve the UAC prompt if Windows asks. Do not pass `--no-update` unless the desk file is older than the local file.
+3. From the desk (shop user), place one test outbound call. After answer, leave it up **≥60 seconds**.
 4. Prove in `journalctl -u sip-bridge` that `rtp from phone` climbs past 250/500 (not stuck ~130).
-5. Press desk **Hang up**; confirm channels clear / BYE handled.
+5. Press desk **Hang up**; confirm channels clear and the mobile returns to idle.
 6. Comment proof on GitHub #7 and close #7.
 
 VPS useful commands:

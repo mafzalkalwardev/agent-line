@@ -13,6 +13,7 @@
 
 - 2026-12-02 — Infinix call drops ~3s after answer when Voice SIP Agent stays on `audio_method=0:auto` with `earpiece_mute=on`. Set Direct telephony (`audio_method=2`) and `earpiece-mute` off so the GSM audio tap stays up until desk Hang up. The laptop `sip-bridge.py` provision path applies this on connect.
 - 2026-12-02 — SIP/RTP bridge TCP `sendall` must hold the lock for the whole frame; SIP+RTP races corrupt framed packets. Relay RTCP on 20051 and rewrite `a=rtcp` to the relay, not the phone LAN address.
+- 2026-12-02 — `socket.create_connection(..., 0.3)` is only a probe. Leave the timeout on the SSH socket and the next idle read kills the tunnel. Call `settimeout(None)` and ignore `TimeoutError` in the reader. Windows must allow inbound UDP 5060 and 10000–10100 from `192.168.1.0/24` or the phone’s RTP never arrives.
 
 ## Stack
 
