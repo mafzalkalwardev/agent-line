@@ -14,7 +14,12 @@ import { gatewayConfig, loadLocalEnv } from "./env";
 import { issuePassword } from "./line-users";
 import { parseNumber } from "./numbers";
 import { originateFields, planOutbound, simulateExtension, type TrunkMode } from "./outbound";
-import { asteriskHasChannel, isLineChannel, matchingLineChannels, matchOpenCallChannels } from "./runtime-channel";
+import {
+  asteriskHasChannel,
+  listedHasLineChannel,
+  matchingLineChannels,
+  matchOpenCallChannels,
+} from "./runtime-channel";
 import { summarizeCalls } from "./stats";
 import { calls, customers, settings, sims, users, type UserRow } from "./schema";
 
@@ -42,7 +47,7 @@ export interface PublicUser {
 type Listener = (payload: unknown) => void;
 
 export class Runtime {
-  readonly version: number = 11;
+  readonly version: number = 12;
   readonly db: AppDb;
   board: BoardChannel[];
   listeners = new Set<Listener>();
@@ -55,6 +60,7 @@ export class Runtime {
     this.db = db ?? getDb();
     this.seed();
     this.board = this.loadBoard();
+    void this.reconcileOpenCalls();
     this.connectAmi();
     if (process.env.AGENT_LINE_DISABLE_AUDIO !== "1") {
       try {
@@ -340,19 +346,45 @@ export class Runtime {
     if (patch.answer) await this.answerInbound(user, call);
     if (patch.end) {
       console.log(`call ${id} hangup requested`);
-      let channel = this.liveChannels.get(id);
-      if (!channel) {
-        await this.refreshCallChannel(id);
-        channel = this.liveChannels.get(id);
+      const listed = await asteriskQuery("core show channels concise");
+      const pbxGone = this.callGoneFromPbx(call, listed);
+      if (pbxGone === true) {
+        this.liveChannels.delete(id);
+        this.finishCall(id, patch.disposition ?? call.disposition ?? undefined, patch.note, patch.customerId);
+      } else {
+        let channel = this.liveChannels.get(id);
+        if (!channel) {
+          await this.refreshCallChannel(id);
+          channel = this.liveChannels.get(id);
+        }
+        if (!channel && listed !== null) {
+          const matches = matchingLineChannels(listed, call.direction, this.trunkMode(), this.callMatchNumbers(call));
+          if (matches.length === 1) {
+            channel = matches[0];
+            this.liveChannels.set(id, channel);
+          }
+        }
+        if (!channel) {
+          throw new HttpError(
+            503,
+            "hangup_pending",
+            "Asterisk has not identified a unique channel for this call. You can retry Hang up.",
+          );
+        }
+        const dropped = await this.dropLine(channel);
+        if (!dropped) {
+          const stillLive = await this.hasAsteriskChannel(channel);
+          if (stillLive === false) {
+            this.liveChannels.delete(id);
+            this.finishCall(id, patch.disposition ?? call.disposition ?? undefined, patch.note, patch.customerId);
+          } else {
+            throw new HttpError(503, "hangup_pending", "Asterisk has not confirmed the call ended. You can retry Hang up.");
+          }
+        } else {
+          this.liveChannels.delete(id);
+          this.finishCall(id, patch.disposition ?? call.disposition ?? undefined, patch.note, patch.customerId);
+        }
       }
-      if (!channel) {
-        throw new HttpError(503, "hangup_pending", "Asterisk has not identified a unique channel for this call. You can retry Hang up.");
-      }
-      if (!(await this.dropLine(channel))) {
-        throw new HttpError(503, "hangup_pending", "Asterisk has not confirmed the call ended. You can retry Hang up.");
-      }
-      this.liveChannels.delete(id);
-      this.finishCall(id, patch.disposition ?? call.disposition ?? undefined, patch.note, patch.customerId);
     }
     else {
       this.db
@@ -814,40 +846,74 @@ export class Runtime {
     this.finishCall(callId, disposition ?? call.disposition ?? undefined);
   }
 
+  private callMatchNumbers(call: { remoteNumber: string }): string[] {
+    const parsed = parseNumber(call.remoteNumber);
+    return parsed.kind === "pakistani"
+      ? [parsed.gateway, parsed.stored.replace(/\D/g, "")]
+      : [call.remoteNumber.replace(/\D/g, "")];
+  }
+
+  private callGoneFromPbx(
+    call: { direction: string; remoteNumber: string },
+    listed: string | null,
+  ): boolean | null {
+    const hasLine = listedHasLineChannel(listed);
+    if (hasLine === null) return null;
+    if (!hasLine) return true;
+    if (listed === null) return null;
+    const matches = matchingLineChannels(listed, call.direction, this.trunkMode(), this.callMatchNumbers(call));
+    return matches.length === 0;
+  }
+
   private async refreshCallChannel(callId: number): Promise<void> {
     const call = this.db.select().from(calls).where(eq(calls.id, callId)).get();
     if (!call || call.endedAt) return;
     const listed = await asteriskQuery("core show channels concise");
     if (listed === null) return;
-    const parsed = parseNumber(call.remoteNumber);
-    const targetNumbers = parsed.kind === "pakistani"
-      ? [parsed.gateway, parsed.stored.replace(/\D/g, "")]
-      : [call.remoteNumber.replace(/\D/g, "")];
-    const matches = matchingLineChannels(listed, call.direction, this.trunkMode(), targetNumbers);
+    const matches = matchingLineChannels(listed, call.direction, this.trunkMode(), this.callMatchNumbers(call));
     if (matches.length === 1) this.liveChannels.set(callId, matches[0]);
   }
 
   private async reconcileOpenCalls(): Promise<void> {
-    if (this.trunkMode() !== "infinix") {
-      this.publish();
-      return;
-    }
     const listed = await asteriskQuery("core show channels concise");
     if (listed === null) {
       console.warn("call recovery skipped: Asterisk channel query failed");
       return;
     }
     const open = this.db.select().from(calls).where(isNull(calls.endedAt)).all();
-    const result = matchOpenCallChannels(listed, open, this.trunkMode());
-    for (const [id, channel] of result.matched) this.liveChannels.set(id, channel);
-    for (const id of result.orphaned) {
-      const call = open.find((item) => item.id === id);
-      if (!call) continue;
-      console.warn(`closing orphan call ${id}: successful Asterisk snapshot has no matching line channel`);
-      this.finishCall(id, call.disposition ?? undefined);
+    if (open.length === 0) return;
+
+  const hasLine = listedHasLineChannel(listed);
+    if (hasLine === false) {
+      for (const call of open) {
+        console.warn(`closing orphan call ${call.id}: no line channels in Asterisk`);
+        this.liveChannels.delete(call.id);
+        this.finishCall(call.id, call.disposition ?? "no_answer");
+      }
+      this.publish();
+      return;
     }
-    if (result.ambiguous.length) {
-      console.error(`call recovery left ambiguous calls open: ${result.ambiguous.join(", ")}`);
+
+    if (this.trunkMode() === "infinix") {
+      const result = matchOpenCallChannels(listed, open, this.trunkMode());
+      for (const [id, channel] of result.matched) this.liveChannels.set(id, channel);
+      for (const id of result.orphaned) {
+        const call = open.find((item) => item.id === id);
+        if (!call) continue;
+        console.warn(`closing orphan call ${id}: no matching line channel in Asterisk`);
+        this.liveChannels.delete(id);
+        this.finishCall(id, call.disposition ?? undefined);
+      }
+      if (result.ambiguous.length) {
+        console.error(`call recovery left ambiguous calls open: ${result.ambiguous.join(", ")}`);
+      }
+    } else {
+      for (const call of open) {
+        if (this.callGoneFromPbx(call, listed) !== true) continue;
+        console.warn(`closing orphan call ${call.id}: no matching line channel in Asterisk`);
+        this.liveChannels.delete(call.id);
+        this.finishCall(call.id, call.disposition ?? "no_answer");
+      }
     }
     this.publish();
   }
@@ -1035,7 +1101,7 @@ function asteriskQuery(command: string): Promise<string | null> {
 
 export function getRuntime(): Runtime {
   const current = globalRuntime.agentLine;
-  if (!current || current.version !== 11) {
+  if (!current || current.version !== 12) {
     current?.ami?.stop();
     stopCallAudio();
     const next = new Runtime();

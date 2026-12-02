@@ -44,8 +44,14 @@ describe("Asterisk channel selection", () => {
   it("does not treat an Asterisk query failure as a cleared channel", async () => {
     const execute = vi.fn().mockResolvedValue(null);
     await expect(asteriskHasChannel(execute, "PJSIP/infinix-00000001")).resolves.toBe(null);
-    await expect(asteriskHasChannel(vi.fn().mockResolvedValue(""), "PJSIP/infinix-00000001")).resolves.toBe(null);
-    await expect(asteriskHasChannel(vi.fn().mockResolvedValue("No such command 'core show channels concise'"), "PJSIP/infinix-00000001")).resolves.toBe(null);
+    await expect(
+      asteriskHasChannel(vi.fn().mockResolvedValue("No such command 'core show channels concise'"), "PJSIP/infinix-00000001"),
+    ).resolves.toBe(null);
+  });
+
+  it("treats an empty channel list as no active channels", async () => {
+    await expect(asteriskHasChannel(vi.fn().mockResolvedValue(""), "PJSIP/infinix-00000001")).resolves.toBe(false);
+    await expect(asteriskHasChannel(vi.fn().mockResolvedValue("  \n  "), "PJSIP/infinix-00000001")).resolves.toBe(false);
   });
 
   it("reconciles only unique live call channels and identifies confirmed orphans", () => {

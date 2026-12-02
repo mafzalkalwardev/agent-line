@@ -77,9 +77,25 @@ export function matchOpenCallChannels(
   return { matched, orphaned, ambiguous };
 }
 
+export function parseAsteriskChannelList(listed: string | null): string[] | null {
+  if (listed === null) return null;
+  if (/^\s*(no such command|unable to connect|error:)/im.test(listed)) return null;
+  if (!listed.trim()) return [];
+  return listed
+    .split("\n")
+    .map((line) => line.split("!")[0]?.trim() ?? "")
+    .filter(Boolean);
+}
+
+export function listedHasLineChannel(listed: string | null): boolean | null {
+  const names = parseAsteriskChannelList(listed);
+  if (names === null) return null;
+  return names.some((name) => isLineChannel(name));
+}
+
 export async function asteriskHasChannel(execute: AsteriskCommand, channel: string): Promise<boolean | null> {
   const listed = await execute("core show channels concise");
-  if (listed === null) return null;
-  if (!listed.trim() || /^\s*(no such command|unable to connect|error:)/im.test(listed)) return null;
-  return listed.split("\n").some((line) => line.split("!")[0]?.trim() === channel);
+  const names = parseAsteriskChannelList(listed);
+  if (names === null) return null;
+  return names.includes(channel);
 }

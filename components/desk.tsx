@@ -280,9 +280,28 @@ export function Desk() {
       });
       dispatch({ type: end ? "call.ended" : "call.updated", call: result.call });
       setMessage(end ? "Call ended." : "Call details saved.");
-      if (end) setDigits("");
+      if (end) {
+        setDigits("");
+        stopCallAudio();
+      }
     } catch (error) {
       dispatch({ type: "operation.end" });
+      if (end && error instanceof ApiError && error.code === "hangup_pending") {
+        try {
+          const rows = await api<{ calls: CallRecord[] }>("/api/calls");
+          dispatch({ type: "calls.sync", calls: rows.calls, simSlot: me.simSlot ?? null });
+          const refreshed = rows.calls.find((row) => row.id === currentCallId);
+          if (refreshed?.endedAt) {
+            dispatch({ type: "call.ended", call: refreshed });
+            stopCallAudio();
+            setMessage("Call ended.");
+            setDigits("");
+            return;
+          }
+        } catch {
+          // fall through to the generic error
+        }
+      }
       setMessage(error instanceof Error ? error.message : end ? "The call did not end." : "The call details were not saved.");
     } finally {
       actionLock.current = false;
