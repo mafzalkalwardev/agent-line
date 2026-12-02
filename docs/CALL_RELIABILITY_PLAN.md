@@ -8,6 +8,8 @@ Shop staff can place and receive calls through Asterisk and the attached GSM pho
 
 - On answered call #48, Asterisk accepted SIP and sent media to the Infinix, but handset RTP uplink stopped around 161 packets. The laptop bridge forwards the RTP payload without decoding or altering its codec.
 - On the tested Infinix X697 / Android 11, Voice SIP Agent 0.4.3 reported that it could not create its 16 kHz `AudioRecord`. That is consistent with Android's restriction on capturing cellular call audio: `VOICE_CALL`, `VOICE_UPLINK`, and `VOICE_DOWNLINK` require `CAPTURE_AUDIO_OUTPUT`, a privileged system permission. A relay or portal code change cannot grant this permission to a third-party app.
+- A later answered call on the same phone/app using the built-in SIP stack (8 kHz) failed the same way: four `Cannot create AudioRecord` errors after the phone's cellular leg answered, followed by `audio setup failed` and local `NETWORK_ERROR` hangup. The bridge reported both legs connected first. Device status was app 0.4.3, Shizuku 13.5.4, Direct telephony, `audioReady=true`, earpiece mute off. This makes another test with the current setup unproductive.
+- Upstream Voice SIP Agent docs say Call redirection is Android 13+; this device runs Android 11. The available capture method change is therefore not supported here. The next supported path is a model/firmware verified to expose the tap, or a GSM/SIP gateway. Do not pursue root/system permission workarounds as a product dependency.
 - Later call #59 did not reach answer: the phone rang, returned SIP 480 after about 35 seconds, and sent no RTP. That call-answer failure cannot be diagnosed as a media failure from this attempt. Latest GitHub main removes the disruptive VPS audio watchdog; do not add it back.
 - The portal previously searched for and hung up every channel categorized as an Agent Line channel, and treated an Asterisk CLI query failure as an empty channel list. Hang up now targets the channel recorded for that call, and a failed query does not count as confirmation that the call ended.
 
@@ -20,7 +22,7 @@ Shop staff can place and receive calls through Asterisk and the attached GSM pho
    - Acceptance: an answered test call stays up for at least 60 seconds; browser Hang up clears its specific Asterisk call and returns the line to idle; another unrelated line remains untouched. First verify the phone answers (SIP 200); a 480/no-answer attempt is not a media test.
 
 2. **Handset audio source**
-   - Use a GSM/SIP gateway that exposes the cellular leg as SIP/RTP, or an Android handset/app whose call audio tap is supported by its OS/vendor and verified in a sustained call.
+   - Use a GSM/SIP gateway that exposes the cellular leg as SIP/RTP, or an Android handset/app whose call audio tap is supported by its OS/vendor and verified in a sustained call. The current X697/Android 11 + Voice SIP Agent 0.4.3 configuration has failed both PJSUA2 16 kHz and built-in 8 kHz capture; do not repeat calls until this path changes.
    - Do not use hidden/root/system-permission workarounds as a product requirement.
    - Acceptance: phone uplink RTP continues beyond 250 packets, downlink is present, and audio is intelligible in both directions.
 
@@ -33,4 +35,4 @@ Shop staff can place and receive calls through Asterisk and the attached GSM pho
 
 ## Current status
 
-Source changes in this branch address exact-channel hang-up/query confirmation. Latest GitHub source intentionally keeps the VPS repair watchdog removed. Local tests and production build pass. Live acceptance still needs a human at the Wi-Fi laptop/phone to answer a test call: latest call #59 returned 480 before answer, while earlier answered call #48 exposed a separate audio capture failure. Do not close #7/#8 or call the desk production-ready until milestones 1–3 are proven on a live call.
+Source changes in this branch address exact-channel hang-up/query confirmation. Latest GitHub source intentionally keeps the VPS repair watchdog removed. The current Android handset capture path is blocked after two capture methods failed; first change to a supported handset or GSM/SIP gateway. Then resume #7: sustain and verify RTP for 60 seconds, browser Hang up, confirm the specific channel clears. Only after that proceed to #8 browser audio. Do not close #7/#8 or call the desk production-ready until milestones 1–3 are proven.
