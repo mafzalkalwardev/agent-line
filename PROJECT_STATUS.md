@@ -29,6 +29,12 @@ live:
 
 ## Live Infinix desk (2026-12-02)
 
+### Completion milestones
+
+1. **Call lifetime and desk Hang up (#7):** remove Asterisk's absolute call timers; require the API to confirm Asterisk channels are gone before the browser marks a call ended. Live acceptance is one approved answered test call held at least 60 seconds, followed by the desk Hang up action, zero Asterisk channels, and a returned idle mobile leg. Code fix is pushed as `ab9b5dd`; VPS deployment and live proof remain pending because this session's saved SSH key is rejected and its browser connector is unavailable.
+2. **Two-way browser audio (#8, after #7):** observe phone RTP and nonzero browser receive peak; verify far-end sound at the desk and mic sound at the far end, then keep loading/error states working.
+3. **Release closeout:** run the live checks, update issue evidence and close only criteria proven; retain #6 for the human Docker Desktop trial.
+
 - GitHub main: https://github.com/mafzalkalwardev/agent-line
 - Portal: https://agentline.89.168.127.135.nip.io
 - Open issues: #6 Docker two-browser trial (human), #7 keep Infinix up until Hang up (agent), #8 browser far-end audio (agent, blocked by #7)
