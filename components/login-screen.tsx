@@ -16,16 +16,16 @@ export function LoginScreen({ onSuccess }: { onSuccess: (user: AgentUser) => voi
     const lamps = gsap.utils.toArray<HTMLElement>(".login-lamp");
     if (reduce) {
       lamps.forEach((lamp, index) => {
-        lamp.style.background = index === 0 ? "#c4840a" : "#1b2a4a";
+        lamp.style.background = index === 0 ? "#e0a82e" : "#4a5568";
       });
       return;
     }
     const tween = gsap.timeline().to(lamps, {
-      backgroundColor: "#1b2a4a",
+      backgroundColor: "#5a7ec2",
       stagger: 0.06,
       duration: 0.18,
     });
-    tween.to(lamps[0], { backgroundColor: "#c4840a", duration: 0.16 }, ">-0.04");
+    tween.to(lamps[0], { backgroundColor: "#e0a82e", duration: 0.16 }, ">-0.04");
     return () => {
       tween.kill();
     };

@@ -11,14 +11,15 @@ Agent Line looks like the console on an office PBX. The page is a cool gray fiel
 
 ## Color
 
-Tokens live in CSS variables.
+Tokens live in CSS variables. The desk uses a **dark** console theme (`color-scheme: dark`).
 
-- Navy `#1B2A4A` (`--ink`). Text, the active nav item, primary buttons, and the busy mark.
-- Muted slate `#5C6B82` (`--muted`). Secondary labels and table headers.
-- Amber `#C4840A` (`--lamp`). Only the ringing mark. It is not a fill for buttons or cards.
-- App background `#F3F5F8` (`--paper`). Cards are white. Hairline borders are `#D9E0EA` (`--line`).
+- Light slate `#E6ECF5` (`--ink`). Primary text.
+- Muted `#9AA8BC` (`--muted`). Secondary labels and table headers.
+- Amber `#E0A82E` (`--lamp`). Only the ringing mark. It is not a fill for buttons or cards.
+- App background `#10151D` (`--paper`). Cards `#1A2331` (`--card`). Hairline borders `#2C3A4F` (`--line`).
+- Desk blue `#5A7EC2` (`--accent`). Primary buttons, busy SIM edge, live ticket accent.
 
-An idle row is white with a gray dot. A busy row keeps white text and takes a navy left edge. A ringing row keeps white text and takes an amber left edge.
+An idle row uses the card surface with a gray dot. A busy row takes an accent left edge. A ringing row takes an amber left edge.
 
 ## Layout
 

@@ -112,7 +112,7 @@ function BarChart({ title, rows, unit = "" }: { title: string; rows: { label: st
       <svg role="img" aria-label={title} viewBox={`0 0 ${width} 128`} className="chart">
         {rows.map((row, index) => {
           const height = row.value === 0 ? 0 : Math.max(4, (row.value / max) * 88);
-          return <g key={`${row.label}-${index}`}><rect x={index * 28 + 8} y={104 - height} width={12} height={height} rx={2} fill={row.value ? "#1b2a4a" : "#e6ebf2"} /><text x={index * 28 + 14} y={120} textAnchor="middle" fontSize="9" fill="#5c6b82">{row.label}</text></g>;
+          return <g key={`${row.label}-${index}`}><rect x={index * 28 + 8} y={104 - height} width={12} height={height} rx={2} fill={row.value ? "#5a7ec2" : "#2c3a4f"} /><text x={index * 28 + 14} y={120} textAnchor="middle" fontSize="9" fill="#9aa8bc">{row.label}</text></g>;
         })}
       </svg>
       <p className="muted chart-summary">{rows.map((row) => `${row.label}: ${row.value}${unit}`).join(" · ")}</p>
