@@ -17,3 +17,5 @@ asterisk/keys/
 coverage/
 .DS_Store
 Thumbs.db
+__pycache__/
+.agents/
