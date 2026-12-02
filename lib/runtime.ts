@@ -14,6 +14,7 @@ import { gatewayConfig, loadLocalEnv } from "./env";
 import { issuePassword } from "./line-users";
 import { parseNumber } from "./numbers";
 import { originateFields, planOutbound, simulateExtension, type TrunkMode } from "./outbound";
+import { asteriskHasChannel, isLineChannel, matchingLineChannels } from "./runtime-channel";
 import { summarizeCalls } from "./stats";
 import { calls, customers, settings, sims, users, type UserRow } from "./schema";
 
@@ -339,11 +340,19 @@ export class Runtime {
     if (patch.answer) await this.answerInbound(user, call);
     if (patch.end) {
       console.log(`call ${id} hangup requested`);
-      const channel = this.liveChannels.get(id);
+      let channel = this.liveChannels.get(id);
+      if (!channel) {
+        await this.refreshCallChannel(id);
+        channel = this.liveChannels.get(id);
+      }
+      if (!channel) {
+        throw new HttpError(503, "hangup_pending", "Asterisk has not identified a unique channel for this call. You can retry Hang up.");
+      }
       if (!(await this.dropLine(channel))) {
         throw new HttpError(503, "hangup_pending", "Asterisk has not confirmed the call ended. You can retry Hang up.");
       }
-      this.finishCall(id, patch.disposition ?? call.disposition ?? undefined, patch.note, patch.customerId, true);
+      this.liveChannels.delete(id);
+      this.finishCall(id, patch.disposition ?? call.disposition ?? undefined, patch.note, patch.customerId);
     }
     else {
       this.db
@@ -623,6 +632,20 @@ export class Runtime {
   private finishCall(id: number, disposition?: string, note?: string, customerId?: number, drop = false): void {
     const call = this.db.select().from(calls).where(eq(calls.id, id)).get();
     if (!call) return;
+    if (drop && !call.endedAt) {
+      void (async () => {
+        let channel = this.liveChannels.get(id);
+        if (!channel) {
+          await this.refreshCallChannel(id);
+          channel = this.liveChannels.get(id);
+        }
+        const gone = await this.dropLine(channel);
+        if (!gone) return;
+        this.liveChannels.delete(id);
+        this.finishCall(id, disposition, note, customerId);
+      })();
+      return;
+    }
     this.db
       .update(calls)
       .set({
@@ -642,22 +665,26 @@ export class Runtime {
   }
 
   private async dropLine(channel?: string): Promise<boolean> {
+    if (!channel) return false;
     for (let attempt = 0; attempt < 4; attempt += 1) {
-      const names = await liveLineChannels(channel);
-      if (names.length === 0) return !(await lineStillUp());
-      for (const name of names) {
-        if (this.ami && this.amiState === "up") {
-          try {
-            await this.ami.action({ Action: "Hangup", Channel: name, Cause: "16" });
-          } catch {
-            // The CLI hangup below still runs.
-          }
+      const present = await this.hasAsteriskChannel(channel);
+      if (present === null) return false;
+      if (!present) return true;
+      if (this.ami && this.amiState === "up") {
+        try {
+          await this.ami.action({ Action: "Hangup", Channel: channel, Cause: "16" });
+        } catch {
+          // The CLI hangup below still runs.
         }
-        await asteriskCli(`channel request hangup ${name}`);
       }
+      await asteriskCli(`channel request hangup ${channel}`);
       await delay(500);
     }
-    return !(await lineStillUp());
+    return (await this.hasAsteriskChannel(channel)) === false;
+  }
+
+  private hasAsteriskChannel(channel: string): Promise<boolean | null> {
+    return asteriskHasChannel(asteriskQuery, channel);
   }
 
   private syncAsteriskFiles(): void {
@@ -721,8 +748,11 @@ export class Runtime {
       const pending = this.pending.get(frame.ActionID);
       this.pending.delete(frame.ActionID);
       if (!pending) return;
-      if (frame.Response === "Failure") this.finishCall(pending.callId, "no_answer", undefined, undefined, true);
-      else if (frame.Channel) this.liveChannels.set(pending.callId, frame.Channel);
+      if (frame.Response === "Failure") this.finishCall(pending.callId, "no_answer");
+      else if (frame.Channel) {
+        this.liveChannels.set(pending.callId, frame.Channel);
+        void this.finishIfLineGone(pending.callId, frame.Channel);
+      }
       return;
     }
     if (frame.Event === "AgentConnect") {
@@ -756,22 +786,16 @@ export class Runtime {
     }
     if (frame.Event === "Hangup") {
       const name = frame.Channel || "";
-      const username = sipUser(name);
-      if (
-        username === "infinix" ||
-        name.includes("infinix-out") ||
-        name.includes("line-call") ||
-        name.includes("line-hold") ||
-        name.includes("infinix-media")
-      ) {
-        const callId = this.callIdForChannel(name) ?? this.board.find((channel) => channel.callId && channel.state !== "idle")?.callId;
-        if (callId) void this.finishIfLineGone(callId);
+      const callId = this.callIdForChannel(name);
+      if (callId) {
+        void this.finishIfLineGone(callId, name);
         return;
       }
+      const username = sipUser(name);
       if (username) return;
       const caller = frame.CallerIDNum ? parseNumber(frame.CallerIDNum).stored : "";
       const ringing = this.board.find((channel) => channel.state === "ringing" && caller && channel.remoteNumber === caller);
-      if (ringing?.callId) void this.finishIfLineGone(ringing.callId, "no_answer");
+      if (ringing?.callId) void this.finishIfLineGone(ringing.callId, frame.Channel || "", "no_answer");
     }
   }
 
@@ -780,14 +804,28 @@ export class Runtime {
     return undefined;
   }
 
-  private async finishIfLineGone(callId: number, disposition?: string): Promise<void> {
+  private async finishIfLineGone(callId: number, channel: string, disposition?: string): Promise<void> {
+    if (!channel) return;
     await delay(700);
-    if (await lineStillUp()) return;
+    if ((await this.hasAsteriskChannel(channel)) !== false) return;
     await delay(500);
-    if (await lineStillUp()) return;
+    if ((await this.hasAsteriskChannel(channel)) !== false) return;
     const call = this.db.select().from(calls).where(eq(calls.id, callId)).get();
     if (!call || call.endedAt) return;
     this.finishCall(callId, disposition ?? call.disposition ?? undefined);
+  }
+
+  private async refreshCallChannel(callId: number): Promise<void> {
+    const call = this.db.select().from(calls).where(eq(calls.id, callId)).get();
+    if (!call || call.endedAt) return;
+    const listed = await asteriskQuery("core show channels concise");
+    if (listed === null) return;
+    const parsed = parseNumber(call.remoteNumber);
+    const targetNumbers = parsed.kind === "pakistani"
+      ? [parsed.gateway, parsed.stored.replace(/\D/g, "")]
+      : [call.remoteNumber.replace(/\D/g, "")];
+    const matches = matchingLineChannels(listed, call.direction, this.trunkMode(), targetNumbers);
+    if (matches.length === 1) this.liveChannels.set(callId, matches[0]);
   }
 
   canHear(token: string | null, callUuid: string): boolean {
@@ -964,30 +1002,11 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function isLineChannel(name: string): boolean {
-  return (
-    name.startsWith("PJSIP/infinix") ||
-    name.includes("infinix") ||
-    name.includes("line-call") ||
-    name.includes("line-hold") ||
-    name.includes("infinix-media")
-  );
-}
-
-async function liveLineChannels(extra?: string): Promise<string[]> {
-  const names = new Set<string>();
-  if (extra) names.add(extra);
-  const listed = await asteriskText("core show channels concise");
-  for (const line of listed.split("\n")) {
-    const name = line.split("!")[0]?.trim();
-    if (name && isLineChannel(name)) names.add(name);
-  }
-  return [...names];
-}
-
-async function lineStillUp(): Promise<boolean> {
-  const listed = await asteriskText("core show channels concise");
-  return listed.split("\n").some((line) => isLineChannel(line.split("!")[0] || ""));
+function asteriskQuery(command: string): Promise<string | null> {
+  const { cmd, args } = asteriskCommand(command);
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout: 8000 }, (error, stdout) => resolve(error ? null : stdout));
+  });
 }
 
 export function getRuntime(): Runtime {
