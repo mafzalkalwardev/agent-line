@@ -1,4 +1,5 @@
 import { clearCookie, sessionCookie, tokenFromRequest } from "./auth";
+import { readGatewayAppManifest } from "./gateway-app";
 import { GatewayPhoneError } from "./gateway-phones";
 import { HttpError, getRuntime } from "./runtime";
 import type { UserRow } from "./schema";
@@ -15,6 +16,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       return json({ user: result.user }, 200, { "Set-Cookie": sessionCookie(result.token) });
     }
     if (path === "logout" && method === "POST") return json({ ok: true }, 200, { "Set-Cookie": clearCookie() });
+    if (path === "gateway/app" && method === "GET") return json(await readGatewayAppManifest());
     if (path === "gateway/provision" && method === "POST") {
       if (tooManyProvisionAttempts(request)) {
         return json({ error: "limited", message: "Wait a minute, then try that provisioning link again." }, 429);
@@ -291,6 +293,35 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
         return gatewayPhoneFailure(error, "That password cannot be rotated.");
       }
     }
+    const gatewayPhoneInvite = path.match(/^admin\/gateway-phones\/(\d+)\/invite$/);
+    if (gatewayPhoneInvite && method === "POST") {
+      requireAdmin(user);
+      try {
+        const created = runtime.createGatewayInvite(Number(gatewayPhoneInvite[1]), {
+          host: portalHost(request),
+          port: sipPort(),
+          httpsPort: httpsPort(request),
+        });
+        const origin = portalOrigin(request);
+        return json({
+          slot: created.slot,
+          username: created.username,
+          expiresAt: created.expiresAt,
+          path: created.path,
+          url: `${origin}${created.path}`,
+        }, 201);
+      } catch (error) {
+        return gatewayPhoneFailure(error, "That invite cannot be created.");
+      }
+    }
+    if (gatewayPhoneInvite && method === "DELETE") {
+      requireAdmin(user);
+      try {
+        return json(runtime.revokeGatewayInvite(Number(gatewayPhoneInvite[1])));
+      } catch (error) {
+        return gatewayPhoneFailure(error, "That invite cannot be revoked.");
+      }
+    }
     const gatewayPhoneDisable = path.match(/^admin\/gateway-phones\/(\d+)\/disable$/);
     if (gatewayPhoneDisable && method === "POST") {
       requireAdmin(user);
@@ -458,6 +489,13 @@ function noteProvisionFailure(request: Request): void {
     return;
   }
   current.count += 1;
+}
+
+function portalOrigin(request: Request): string {
+  const explicit = process.env.PORTAL_PUBLIC_ORIGIN?.replace(/\/$/, "");
+  if (explicit) return explicit;
+  const url = new URL(request.url);
+  return `${url.protocol}//${url.host}`;
 }
 
 function portalHost(request: Request): string {

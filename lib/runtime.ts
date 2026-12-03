@@ -1204,6 +1204,18 @@ export class Runtime {
     return { phone };
   }
 
+  createGatewayInvite(slot: number, input: { host: string; port: number; httpsPort?: number }) {
+    return this.gatewayPhones().createInvite({ ...input, slot });
+  }
+
+  revokeGatewayInvite(slot: number) {
+    return this.gatewayPhones().revokeInvite(slot);
+  }
+
+  gatewayInvitePage(token: string) {
+    return this.gatewayPhones().invitePage(token);
+  }
+
   issueGatewayPhone(slot: number, input: { transport: string; host: string; port: number; httpsPort?: number }) {
     const ticket = this.gatewayPhones().provision({ slot, ...input });
     this.syncAsteriskFiles();

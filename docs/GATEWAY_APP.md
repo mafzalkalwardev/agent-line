@@ -14,6 +14,55 @@ Asterisk remains the only SIP server. The laptop bridge (`asterisk/sip-bridge/la
 
 The phone must reach the portal on HTTPS and Asterisk on the SIP and RTP ports below. It does not need to be on the same LAN as a laptop.
 
+### From the invite link
+
+The admin creates the line, then `POST /api/admin/gateway-phones/<slot>/invite` and sends `url` in WhatsApp. On the phone, on mobile data:
+
+1. Open the link. Tap **Download APK**. If Android asks, allow the browser to install unknown apps, then tap Install.
+2. Install Shizuku from its GitHub releases the same way, once per phone.
+3. Tap **Open in the app**, or scan the QR with the phone camera. The app calls `POST /api/gateway/provision` and registers. The page does not show the SIP password.
+4. Tap **Agent Line Gateway** on the default phone app dialog.
+5. Allow notifications.
+6. Settings, About phone, tap Build number until Developer options unlock. Then Developer options, Wireless debugging, on. Tap **Pair device with pairing code** and leave that screen up.
+7. Open Shizuku. Enter the 6-digit code and the pairing port from that screen. Turn on **Start on boot**.
+8. Infinix, Tecno, or itel only: Phone Master, Auto-start, allow Agent Line Gateway. Lock the app in the recent-apps list if the phone still stops it.
+9. Return to Agent Line Gateway. The status line should say SIP registered. After Shizuku connects, capture should say ok.
+
+No laptop and no USB cable.
+
+## Deploy checklist
+
+Run these on the server. Do not put passwords or tokens in the shell history of a shared transcript. `gh` must already be logged in.
+
+```sh
+cd /opt/agent-line
+git pull
+npm ci
+npm test
+npm run build
+docker compose up -d --build
+node scripts/fetch-gateway-apk.mjs
+ufw allow 443/tcp
+ufw allow 5060/udp
+ufw allow 5060/tcp
+ufw allow 5061/tcp
+ufw allow 10000:10100/udp
+ufw status
+```
+
+Oracle security list, inbound, same ports: TCP 443, UDP 5060, TCP 5060, TCP 5061, UDP 10000–10100. Do not open TCP 5038 (AMI) or TCP 8088.
+
+`ASTERISK_EXTERNAL_IP` is the Oracle public address. `PORTAL_PUBLIC_ORIGIN` is the `https://` URL written into invite links. Restart the portal process after the APK copy (`npm start` or the service manager already used on that host).
+
+Confirm:
+
+```sh
+curl -fsS https://YOUR_PORTAL/api/gateway/app
+curl -fsSI https://YOUR_PORTAL/downloads/agentline-gateway.apk
+```
+
+The manifest `sha256` must match `sha256sum data/downloads/agentline-gateway.apk`.
+
 ## What a person still taps
 
 Android will not grant the dialer role, the wireless-debugging pairing code, or an OEM autostart switch without a person. After Shizuku is connected, the app itself grants the microphone and phone permissions, adds the battery whitelist, and starts `CaptureDelegationInstrumentation` so call audio is recorded in the app process.
@@ -142,6 +191,46 @@ Puts the phone back into the generated PJSIP file and reloads. `200` `{ "phone":
 ### `DELETE /api/admin/gateway-phones/:slot`
 
 Deletes the account. The desk line falls back to the laptop path. `200` `{ "ok": true }`. `404` if it was already gone.
+
+### `GET /api/gateway/app`
+
+Public. No session. Tells the desk whether the APK is on this server.
+
+```json
+{
+  "ready": true,
+  "version": "1.0.0",
+  "versionCode": 9,
+  "sha256": "hex",
+  "size": 40034143,
+  "filename": "agentline-gateway.apk",
+  "downloadPath": "/downloads/agentline-gateway.apk"
+}
+```
+
+`ready` is false until `node scripts/fetch-gateway-apk.mjs` has copied a CI artifact into `data/downloads/` and the file matches `sha256`. The bytes are `GET /downloads/agentline-gateway.apk`.
+
+### `POST /api/admin/gateway-phones/:slot/invite`
+
+Copy invite link. No body. Creates a public URL the admin can send in WhatsApp. `201`:
+
+```json
+{
+  "slot": 2,
+  "username": "gw02",
+  "expiresAt": "2026-12-04T12:00:00.000Z",
+  "path": "/g/<token>",
+  "url": "https://agentline.example/g/<token>"
+}
+```
+
+Copy `url`. It does not contain the SIP password. The link stays valid for 24 hours, until `DELETE` below, or until the app finishes setup. Opening it does not burn it, so a WhatsApp preview is safe.
+
+`GET /g/<token>` is a plain HTML page, not a React screen. It has a Download APK button, the install taps, and an Open in the app link plus a QR code. The QR is `agentline://provision?...`. The app still trades that token at `POST /api/gateway/provision`. The page never shows the SIP password.
+
+### `DELETE /api/admin/gateway-phones/:slot/invite`
+
+Revokes the current link and the unused setup QR. `200` `{ "revoked": true }`.
 
 ### `POST /api/admin/gateway-phones/:slot/provision`
 

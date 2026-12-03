@@ -36,6 +36,21 @@ export interface GatewayContact {
   registered: boolean;
 }
 
+export type InvitePage =
+  | { status: "missing" }
+  | { status: "revoked" | "expired"; slot: number }
+  | { status: "used"; slot: number; username?: string }
+  | { status: "ready"; slot: number; username: string; provisionUri: string; expiresAt: string };
+
+interface InviteRow {
+  slot: number;
+  provision_token: string;
+  provision_uri: string;
+  expires_at: string;
+  revoked_at: string | null;
+  consumed_at: string | null;
+}
+
 export interface ProvisionTicket {
   slot: number;
   username: string;
@@ -261,6 +276,20 @@ export class GatewayPhoneBook {
     if (!names.has("enabled")) this.db.exec("ALTER TABLE gateway_phones ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1");
     if (!names.has("last_seen_at")) this.db.exec("ALTER TABLE gateway_phones ADD COLUMN last_seen_at TEXT");
     if (!names.has("last_address")) this.db.exec("ALTER TABLE gateway_phones ADD COLUMN last_address TEXT");
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS gateway_invites (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        slot INTEGER NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        provision_token TEXT NOT NULL,
+        provision_uri TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        revoked_at TEXT,
+        consumed_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS gateway_invites_slot ON gateway_invites(slot);
+    `);
   }
 
   list(live: GatewayContact[] = []): GatewayPhoneView[] {
@@ -392,9 +421,13 @@ export class GatewayPhoneBook {
       throw new GatewayPhoneError("That provisioning link is not valid.");
     }
     const activated = row.activated_at ?? this.now().toISOString();
+    const stamp = this.now().toISOString();
     this.db
       .prepare("UPDATE gateway_phones SET token_hash = NULL, token_expires_at = NULL, activated_at = ?, updated_at = ? WHERE slot = ?")
-      .run(activated, this.now().toISOString(), row.slot);
+      .run(activated, stamp, row.slot);
+    this.db
+      .prepare("UPDATE gateway_invites SET consumed_at = ? WHERE slot = ? AND provision_token = ? AND consumed_at IS NULL")
+      .run(stamp, row.slot, raw);
     return {
       username: row.username,
       password: row.password,
@@ -408,10 +441,71 @@ export class GatewayPhoneBook {
     };
   }
 
+  /** WhatsApp link. Reusable until it expires, is revoked, or the app finishes setup. */
+  createInvite(input: {
+    slot: number;
+    host: string;
+    port: number;
+    httpsPort?: number;
+    ttlMs?: number;
+  }): { slot: number; username: string; token: string; path: string; expiresAt: string } {
+    const slot = assertGatewaySlot(input.slot);
+    const row = this.requireRow(slot);
+    if (!row.enabled) throw new GatewayPhoneError(`Line ${slot} is disabled.`, 409);
+    const ttl = Math.min(Math.max(input.ttlMs ?? 24 * 60 * 60 * 1000, 60_000), 7 * 24 * 60 * 60 * 1000);
+    const ticket = this.provision({ ...input, ttlMs: ttl });
+    const now = this.now().toISOString();
+    this.db.prepare("UPDATE gateway_invites SET revoked_at = ? WHERE slot = ? AND revoked_at IS NULL").run(now, slot);
+    const token = randomBytes(24).toString("base64url");
+    this.db
+      .prepare(
+        `INSERT INTO gateway_invites (slot, token_hash, provision_token, provision_uri, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(slot, hashToken(token), ticket.token, ticket.uri, ticket.expiresAt, now);
+    return { slot, username: row.username, token, path: `/g/${token}`, expiresAt: ticket.expiresAt };
+  }
+
+  revokeInvite(slot: number): { revoked: boolean } {
+    const target = assertGatewaySlot(slot);
+    this.requireRow(target);
+    const now = this.now().toISOString();
+    const result = this.db
+      .prepare("UPDATE gateway_invites SET revoked_at = ? WHERE slot = ? AND revoked_at IS NULL AND consumed_at IS NULL")
+      .run(now, target);
+    this.db.prepare("UPDATE gateway_phones SET token_hash = NULL, token_expires_at = NULL, updated_at = ? WHERE slot = ?").run(now, target);
+    return { revoked: result.changes > 0 };
+  }
+
+  invitePage(token: string): InvitePage {
+    const raw = token.trim();
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(raw)) return { status: "missing" };
+    const invite = this.db.prepare("SELECT * FROM gateway_invites WHERE token_hash = ?").get(hashToken(raw)) as InviteRow | undefined;
+    if (!invite) return { status: "missing" };
+    if (invite.revoked_at) return { status: "revoked", slot: invite.slot };
+    if (invite.expires_at < this.now().toISOString()) return { status: "expired", slot: invite.slot };
+    const phone = this.row(invite.slot);
+    const live =
+      phone &&
+      phone.enabled &&
+      !invite.consumed_at &&
+      phone.token_hash &&
+      hashesMatch(phone.token_hash, hashToken(invite.provision_token));
+    if (!live) return { status: "used", slot: invite.slot, username: phone?.username };
+    return {
+      status: "ready",
+      slot: invite.slot,
+      username: phone.username,
+      provisionUri: invite.provision_uri,
+      expiresAt: invite.expires_at,
+    };
+  }
+
   remove(slot: number): void {
     const target = assertGatewaySlot(slot);
     const result = this.db.prepare("DELETE FROM gateway_phones WHERE slot = ?").run(target);
     if (result.changes === 0) throw new GatewayPhoneError(`Line ${target} has no gateway phone.`, 404);
+    this.db.prepare("UPDATE gateway_invites SET revoked_at = ? WHERE slot = ? AND revoked_at IS NULL").run(this.now().toISOString(), target);
   }
 
   private rows(): PhoneRow[] {

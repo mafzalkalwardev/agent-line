@@ -4,6 +4,7 @@ import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { renderGateway, renderInfinix } from "./asterisk-files";
 import { GatewayPhoneBook, buildProvisionUri, parseGatewayContacts, renderGatewayPhones } from "./gateway-phones";
+import { renderInvitePage } from "./gateway-invite-page";
 
 describe("renderGatewayPhones", () => {
   it("keeps the laptop endpoint and adds NAT-friendly phone accounts", () => {
@@ -90,6 +91,32 @@ describe("gateway phone accounts", () => {
     expect(gone?.registration).toBe("unregistered");
     expect(gone?.address).toBeNull();
     expect(gone?.lastSeen).toBe("2026-12-03T12:05:00.000Z");
+  });
+
+  it("serves an invite page without the SIP password", () => {
+    const db = new Database(path.join(os.tmpdir(), `gw-invite-${process.pid}-${Date.now()}.db`));
+    const book = new GatewayPhoneBook(db, () => new Date("2026-12-03T12:00:00.000Z"));
+    const created = book.create({ slot: 7 });
+    const invite = book.createInvite({ slot: 7, host: "agentline.example", port: 5060 });
+    expect(invite.path).toMatch(/^\/g\/[A-Za-z0-9_-]+$/);
+    const page = book.invitePage(invite.token);
+    expect(page.status).toBe("ready");
+    if (page.status !== "ready") return;
+    expect(page.provisionUri.startsWith("agentline://provision?")).toBe(true);
+    expect(page.provisionUri).not.toContain(created.password);
+    expect(page.provisionUri).not.toContain("password=");
+    const html = renderInvitePage({ ...page, apkReady: true, qrSvg: "<svg></svg>" });
+    expect(html).toContain("Download APK");
+    expect(html).toContain("Wireless debugging");
+    expect(html).toContain("Shizuku");
+    expect(html).toContain(page.provisionUri.replaceAll("&", "&amp;"));
+    expect(html).not.toContain(created.password);
+    const token = new URL(page.provisionUri).searchParams.get("token") || "";
+    book.redeem(token, "agentline.example", 5060);
+    expect(book.invitePage(invite.token).status).toBe("used");
+    const again = book.createInvite({ slot: 7, host: "agentline.example", port: 5060 });
+    expect(book.revokeInvite(7).revoked).toBe(true);
+    expect(book.invitePage(again.token).status).toBe("revoked");
   });
 
   it("builds a link the phone parser can read", () => {
