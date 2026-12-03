@@ -19,7 +19,12 @@ HEAD = struct.Struct("!BHHH")
 PBX_IPS = (b"89.168.127.135", b"10.0.0.22", b"127.0.0.1")
 PHONE = "192.168.1.9"
 UPDATE_URL = "https://agentline.89.168.127.135.nip.io/phone/sip-bridge.py"
-BRIDGE_BUILD = "2026-12-02-hold5"
+BRIDGE_BUILD = "2026-12-02-capture1"
+# Voice SIP Agent packages, preferred first. The ".agentline" build runs the call audio tap in the
+# app process (Infinix/Transsion Android 11 rejects RECORD_AUDIO for the Shizuku shell helper).
+VSA_PACKAGES = ("io.github.sparkcyf.voicesipagent.agentline", "io.github.sparkcyf.voicesipagent")
+VSA_RECEIVER = "io.github.sparkcyf.voicesipagent.app.AdbControlReceiver"
+VSA_INSTRUMENTATION = "io.github.sparkcyf.voicesipagent.app.CaptureDelegationInstrumentation"
 
 
 def lan_ip():
@@ -297,13 +302,57 @@ def start_ssh(key):
     raise SystemExit("ssh did not open the bridge port")
 
 
+def vsa_package(adb):
+    """The enabled Voice SIP Agent package on the phone (the .agentline build when present)."""
+    result = subprocess.run([adb, "shell", "pm", "list", "packages", "-e"], capture_output=True, text=True)
+    installed = {line.strip().removeprefix("package:") for line in (result.stdout or "").splitlines()}
+    for pkg in VSA_PACKAGES:
+        if pkg in installed:
+            return pkg
+    return VSA_PACKAGES[-1]
+
+
+def vsa_status(adb, pkg):
+    result = subprocess.run(
+        [adb, "shell", "am", "broadcast", "-n", f"{pkg}/{VSA_RECEIVER}", "--es", "op", "status"],
+        capture_output=True,
+        text=True,
+    )
+    return (result.stdout or result.stderr or "").strip()
+
+
+def ensure_capture_delegation(adb, pkg):
+    """Start the shell-permission instrumentation once per phone boot (it restarts the app)."""
+    if not pkg.endswith(".agentline"):
+        return
+    if "app_capture=on" in vsa_status(adb, pkg):
+        print("app capture already on", flush=True)
+        return
+    print("starting capture delegation (gateway app restarts)", flush=True)
+    subprocess.run(
+        [
+            adb, "shell",
+            f"setsid nohup am instrument -w {pkg}/{VSA_INSTRUMENTATION} >/dev/null 2>&1 </dev/null &",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    for _ in range(30):
+        time.sleep(1)
+        line = vsa_status(adb, pkg)
+        if "app_capture=on" in line:
+            print("app capture on", flush=True)
+            return
+    print("app capture still off; check: adb logcat -s VoiceSipAgent", flush=True)
+
+
 def adb_fix_audio():
     """Re-apply Direct telephony without restarting SIP or toggling takeover."""
     adb = shutil.which("adb")
     if not adb:
         print("adb not found; skip fix-audio", flush=True)
         return
-    receiver = "io.github.sparkcyf.voicesipagent/io.github.sparkcyf.voicesipagent.app.AdbControlReceiver"
+    receiver = f"{vsa_package(adb)}/{VSA_RECEIVER}"
 
     def broadcast(args):
         result = subprocess.run(
@@ -325,7 +374,10 @@ def adb_quote(password, lan):
     if not adb:
         print("adb not found; bridge is up but the phone was not reconfigured", flush=True)
         return
-    receiver = "io.github.sparkcyf.voicesipagent/io.github.sparkcyf.voicesipagent.app.AdbControlReceiver"
+    pkg = vsa_package(adb)
+    print(f"phone app {pkg}", flush=True)
+    ensure_capture_delegation(adb, pkg)
+    receiver = f"{pkg}/{VSA_RECEIVER}"
 
     def broadcast(args):
         result = subprocess.run(
