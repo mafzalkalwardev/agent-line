@@ -791,7 +791,8 @@ th { font-size: 12px; font-weight: 600; color: var(--muted); }
 .admin-layout {
   display: grid;
   grid-template-columns: minmax(200px, 240px) minmax(0, 1fr);
-  min-height: calc(100vh - var(--topbar-height));
+  min-height: 100vh;
+  align-items: stretch;
 }
 .shell-admin .admin-layout { min-height: 100vh; }
 .admin-sidebar {
@@ -803,8 +804,11 @@ th { font-size: 12px; font-weight: 600; color: var(--muted); }
   border-radius: 0;
   position: sticky;
   top: 0;
-  align-self: start;
+  align-self: stretch;
+  height: 100vh;
   min-height: 100vh;
+  max-height: 100vh;
+  overflow: auto;
 }
 .admin-sidebar-title { margin: 0 0 var(--space-2); font-size: var(--text-lg); padding: 0 var(--space-2); }
 .admin-sidebar-nav { display: flex; flex-direction: column; gap: 4px; flex: 1; min-height: 0; }
@@ -930,7 +934,23 @@ th { font-size: 12px; font-weight: 600; color: var(--muted); }
   background: var(--paper-deep);
   flex: 1;
 }
+.setup-guide-header h1 { margin: 0 0 var(--space-2); font-size: var(--text-2xl); }
+.setup-guide-header p { margin: 0; max-width: 52ch; color: var(--muted); line-height: 1.45; }
 .setup-guide-page .setup-section-title { margin: 0; font-size: var(--text-xl); }
+.setup-before-start { margin: 0; padding: var(--space-3); border-radius: var(--radius-sm); background: var(--paper-deep); border: 1px solid var(--line); }
+.setup-progress-wrap { display: grid; gap: var(--space-1); }
+.setup-progress-label { display: flex; justify-content: space-between; font-size: var(--text-sm); color: var(--muted); }
+.setup-progress-track { height: 8px; border-radius: 999px; background: var(--paper-deep); border: 1px solid var(--line); overflow: hidden; }
+.setup-progress-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.25s ease-out; }
+.setup-status-main { margin: 0; font-size: var(--text-md); }
+.setup-quick-links { margin: var(--space-2) 0 0; }
+.setup-tech-block { padding: var(--space-3); }
+.setup-tech-summary { cursor: pointer; list-style: none; display: grid; gap: 4px; }
+.setup-tech-summary::-webkit-details-marker { display: none; }
+.setup-tech-inner { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.setup-faq-item summary { cursor: pointer; font-weight: 600; padding: var(--space-1) 0; }
+.setup-faq-item p { margin: var(--space-2) 0 0; color: var(--muted); }
+.setup-success { margin: 0; }
 .setup-tabs { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .setup-tabs button {
   min-height: 44px;
@@ -944,14 +964,6 @@ th { font-size: 12px; font-weight: 600; color: var(--muted); }
   background: color-mix(in srgb, var(--accent) 10%, var(--card));
   color: var(--accent-strong);
 }
-.setup-status-grid {
-  display: grid;
-  gap: var(--space-3);
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-}
-.setup-status-item strong { display: block; font-size: var(--text-sm); }
-.setup-status-item.is-bad strong { color: var(--error-text, #c0392b); }
-.setup-callout { padding: var(--space-3); border-left: 3px solid var(--accent); }
 .setup-req { margin: 0; padding-left: 1.2rem; display: grid; gap: var(--space-2); }
 .setup-step { padding: var(--space-3); }
 .setup-step.is-done { opacity: 0.92; border-color: color-mix(in srgb, #2f9e62 30%, var(--line)); }
@@ -994,17 +1006,6 @@ th { font-size: 12px; font-weight: 600; color: var(--muted); }
   word-break: break-word;
 }
 .setup-copy { margin-top: var(--space-2); min-height: 40px; }
-.setup-source { margin: var(--space-2) 0 0; font-size: var(--text-xs); }
-.setup-trouble th, .setup-trouble td { vertical-align: top; }
-@media (max-width: 640px) {
-  .setup-trouble thead { display: none; }
-  .setup-trouble tr { display: grid; gap: var(--space-1); padding: var(--space-2) 0; border-bottom: 1px solid var(--line); }
-  .setup-trouble td { display: block; }
-  .setup-trouble td::before { font-weight: 600; font-size: var(--text-xs); color: var(--muted); display: block; margin-bottom: 2px; }
-  .setup-trouble td:nth-child(1)::before { content: "Symptom"; }
-  .setup-trouble td:nth-child(2)::before { content: "Likely cause"; }
-  .setup-trouble td:nth-child(3)::before { content: "What to try"; }
-}
 .agent-status-state { font-weight: var(--font-weight-semibold); }
 .agent-status-detail { flex: 1 1 100%; margin: 0; font-size: var(--text-sm); color: var(--warn-text); }
 .call-heading-row { display: flex; gap: var(--space-3); align-items: flex-start; }

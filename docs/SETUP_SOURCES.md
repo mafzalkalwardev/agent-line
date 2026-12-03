@@ -1,0 +1,36 @@
+# Setup guide — source references
+
+This file holds technical provenance for the admin Setup guide. The UI does not show these references.
+
+## Android phone (VPS + laptop relay)
+
+| Topic | Sources |
+| --- | --- |
+| Desk slot ↔ phone SIM | `asterisk/conf/extensions.conf` (`infinix-out`, `from-infinix`); `asterisk/sip-bridge/laptop-client.py` (`default-sim`) |
+| Wi‑Fi / 192.168.1.x requirement | `asterisk/sip-bridge/laptop-client.py` (`lan_ip`, `open_windows_firewall`); `MEMORY.md` |
+| Server Infinix SIP password | `lib/runtime.ts` (`gatewayStatus`, `syncAsteriskFiles`); `components/admin/connection-page.tsx` |
+| VPS UDP relay | `asterisk/sip-bridge/server.py`; `docs/CODEX_HANDOFF.md` |
+| Connection trunk mode | `lib/runtime.ts` (`saveTrunkMode`); `lib/outbound.ts` |
+| SIM lines | `lib/runtime.ts` (`saveSims`); `lib/numbers.ts`; `components/admin/sim-lines-page.tsx` |
+| Agents | `components/admin/agents-page.tsx`; `docs/ARCHITECTURE.md` |
+| Laptop bridge | `asterisk/sip-bridge/laptop-client.py`; `docs/LAPTOP_ACCEPTANCE.md` |
+| Voice SIP Agent provision | `asterisk/sip-bridge/laptop-client.py` (`adb_quote`, `adb_fix_audio`) |
+| WebRTC certificate | `docs/RUNBOOK.md` |
+| Test call acceptance | `docs/LAPTOP_ACCEPTANCE.md`; `lib/runtime.ts` (`placeCall`, `updateCall`) |
+| Media address | `lib/asterisk-files.ts` (`media_address=192.168.1.3`) |
+
+## GSM gateway
+
+| Topic | Sources |
+| --- | --- |
+| LAN placement | `docs/GSM_GATEWAY_QUICKSTART.md`; `docs/RUNBOOK.md` |
+| PJSIP gateway peer | `lib/asterisk-files.ts` (`renderGateway`) |
+| Docker ports | `docker-compose.yml` |
+| Admin gateway save | `lib/runtime.ts` (`saveGateway`); `components/admin/connection-page.tsx` |
+| Trunk mode / dial strings | `lib/runtime.ts`; `lib/outbound.ts` |
+| SIM prefixes / inbound DID | `lib/asterisk-files.ts` (`renderSimRoutes`); `docs/GSM_GATEWAY_QUICKSTART.md` |
+| Hunt / lines full | `lib/sim-hunt.ts`; `lib/outbound.ts` |
+
+## Troubleshooting mappings
+
+See prior `lib/setup-guide-content.ts` git history and the rows in `SETUP_SOURCES.md` issue tracker notes in `docs/CALL_RELIABILITY_PLAN.md` for handset audio limits on tested devices.
