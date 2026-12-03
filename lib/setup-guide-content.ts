@@ -405,7 +405,8 @@ const androidTechSteps: GuideStep[] = [
     section: "tech",
     title: "Tune Voice SIP Agent on the phone",
     summary: "Call-quality step — do this when audio fails or after major phone changes.",
-    do: `With USB debugging on the phone and adb on the laptop PATH (Google platform-tools — not from this portal), the laptop link pushes settings into Voice SIP Agent ${VOICE_SIP_AGENT_VERSION}: register to the laptop, user infinix, direct telephone audio (audio_method 2), earpiece not muted. Without adb, the bridge still runs but skips this tune — a common cause of one-way audio or short drops. Re-run after phone reboot if voice breaks.`,
+    do: `With USB debugging on the phone and adb on the laptop PATH (Google platform-tools — not from this portal), the laptop link resets Voice SIP Agent ${VOICE_SIP_AGENT_VERSION} when it starts: starts Shizuku if it stopped (every reboot), restarts the app, registers to the laptop as user infinix, sets direct telephone audio (audio_method 2), unmutes the earpiece, and re-enables takeover. Without adb, the bridge still runs but skips this — the usual cause of calls hanging up about 3 seconds after pickup. If calls drop after a reboot, double-click Fix phone audio with no call in progress and read the [phone] FIX lines. Also turn off Wi-Fi calling for both SIMs and any built-in auto call recording.`,
+    downloads: [{ fileId: "phone-fix-bat", label: "Fix phone audio (double-click)" }],
     values: [
       `App package: ${VOICE_SIP_AGENT_PACKAGE}`,
       "Success: SIP ready and direct telephone audio in app status",

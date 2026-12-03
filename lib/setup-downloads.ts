@@ -9,7 +9,8 @@ export type SetupDownloadId =
   | "shizuku-license"
   | "third-party-notices"
   | "laptop-link-py"
-  | "laptop-link-bat";
+  | "laptop-link-bat"
+  | "phone-fix-bat";
 
 type ManifestFile = {
   id: SetupDownloadId;
