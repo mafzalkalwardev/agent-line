@@ -1,4 +1,6 @@
-const zone = "America/New_York";
+import { SHOP_TIMEZONE } from "./shop-timezone";
+
+const zone = SHOP_TIMEZONE;
 
 export function formatFriendlyDateTime(iso: string, now = new Date()): string {
   const date = new Date(iso);

@@ -4,15 +4,24 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AdminUserMenu } from "./admin-user-menu";
 import type { AgentUser } from "../api";
+import {
+  IconAgents,
+  IconConnection,
+  IconCustomers,
+  IconHistory,
+  IconOverview,
+  IconReports,
+  IconSim,
+} from "./admin-nav-icons";
 
 const links = [
-  { href: "/admin/overview", label: "Overview" },
-  { href: "/admin/agents", label: "Agents" },
-  { href: "/admin/sim-lines", label: "SIM lines" },
-  { href: "/admin/connection", label: "Connection" },
-  { href: "/admin/reports", label: "Reports" },
-  { href: "/admin/call-history", label: "Call history" },
-  { href: "/admin/customers", label: "Customers" },
+  { href: "/admin/overview", label: "Overview", Icon: IconOverview },
+  { href: "/admin/agents", label: "Agents", Icon: IconAgents },
+  { href: "/admin/sim-lines", label: "SIM lines", Icon: IconSim },
+  { href: "/admin/connection", label: "Connection", Icon: IconConnection },
+  { href: "/admin/reports", label: "Reports", Icon: IconReports },
+  { href: "/admin/call-history", label: "Call history", Icon: IconHistory },
+  { href: "/admin/customers", label: "Customers", Icon: IconCustomers },
 ];
 
 export function AdminSidebar({ user, onSignOut }: { user: AgentUser; onSignOut: () => void }) {
@@ -25,14 +34,17 @@ export function AdminSidebar({ user, onSignOut }: { user: AgentUser; onSignOut: 
           <Link
             key={link.href}
             href={link.href}
-            className={pathname === link.href || (link.href !== "/admin/overview" && pathname?.startsWith(link.href)) ? "is-active" : ""}
+            className={`admin-sidebar-link ${pathname === link.href || (link.href !== "/admin/overview" && pathname?.startsWith(link.href)) ? "is-active" : ""}`}
             aria-current={pathname === link.href ? "page" : undefined}
           >
-            {link.label}
+            <link.Icon />
+            <span>{link.label}</span>
           </Link>
         ))}
       </nav>
-      <AdminUserMenu user={user} onSignOut={onSignOut} />
+      <div className="admin-sidebar-foot">
+        <AdminUserMenu user={user} onSignOut={onSignOut} />
+      </div>
     </aside>
   );
 }

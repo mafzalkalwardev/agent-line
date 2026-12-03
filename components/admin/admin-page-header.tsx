@@ -4,18 +4,20 @@ export function AdminPageHeader({
   title,
   description,
   actions,
+  tight,
 }: {
   title: string;
   description?: string;
   actions?: ReactNode;
+  tight?: boolean;
 }) {
   return (
-    <header className="admin-page-header">
-      <div>
+    <header className={`admin-page-header ${tight ? "admin-page-header-tight" : ""}`}>
+      <div className="admin-page-header-main">
         <h1 className="display">{title}</h1>
-        {description ? <p className="hint">{description}</p> : null}
+        {actions ? <div className="admin-page-actions">{actions}</div> : null}
       </div>
-      {actions ? <div className="row admin-page-actions">{actions}</div> : null}
+      {description ? <p className="hint admin-page-desc">{description}</p> : null}
     </header>
   );
 }
