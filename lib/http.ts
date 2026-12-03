@@ -1,7 +1,7 @@
 import { clearCookie, sessionCookie, tokenFromRequest } from "./auth";
 import { readGatewayAppManifest } from "./gateway-app";
 import { HealthBodyTooLarge, MAX_HEALTH_BYTES, healthUsernameKey, readCappedStream, rememberHealthPost } from "./gateway-health";
-import { GatewayPhoneError } from "./gateway-phones";
+import { GatewayPhoneError, gatewaySipHost, gatewaySipPort } from "./gateway-phones";
 import { HttpError, getRuntime } from "./runtime";
 import type { UserRow } from "./schema";
 
@@ -25,7 +25,12 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       }
       const body = await readJson(request);
       try {
-        return json(runtime.redeemGatewayPhone(str(body, "token"), portalHost(request), sipPort()));
+        const token = str(body, "token");
+        const transport = runtime.gatewayTransportForToken(token);
+        if (!transport) return json({ error: "invalid", message: "That provisioning link is not valid." }, 400);
+        const target = gatewayTarget(request, transport);
+        const tlsVerify = transport === "tls" && process.env.ASTERISK_TLS_VERIFY !== "0";
+        return json(runtime.redeemGatewayPhone(token, target.host, target.port, tlsVerify));
       } catch (error) {
         noteProvisionFailure(request);
         const message = error instanceof Error ? error.message : "That provisioning link is not valid.";
@@ -265,7 +270,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       const slot = num(body, "slot");
       if (!slot) throw new HttpError(400, "invalid", "Choose a line from 1 to 10.");
       try {
-        return json(runtime.createGatewayPhone(slot, str(body, "transport") || "udp"), 201);
+        return json(runtime.createGatewayPhone(slot, str(body, "transport") || "tls"), 201);
       } catch (error) {
         return gatewayPhoneFailure(error, "That line cannot be created.");
       }
@@ -276,14 +281,38 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       const body = await readJson(request);
       const slot = Number(gatewayPhoneProvision[1]);
       try {
+        const transport = str(body, "transport") || runtime.gatewayPhoneTransport(slot);
+        const target = gatewayTarget(request, transport);
         return json(runtime.issueGatewayPhone(slot, {
-          transport: str(body, "transport"),
-          host: portalHost(request),
-          port: sipPort(),
-          httpsPort: httpsPort(request),
+          transport,
+          host: target.host,
+          port: target.port,
+          httpsPort: target.httpsPort,
         }), 201);
       } catch (error) {
         return gatewayPhoneFailure(error, "That line cannot be provisioned.");
+      }
+    }
+    const gatewayPhoneTransportRoute = path.match(/^admin\/gateway-phones\/(\d+)\/transport$/);
+    if (gatewayPhoneTransportRoute && method === "POST") {
+      requireAdmin(user);
+      const body = await readJson(request);
+      const slot = Number(gatewayPhoneTransportRoute[1]);
+      const transport = str(body, "transport");
+      try {
+        const target = gatewayTarget(request, transport);
+        const changed = runtime.setGatewayPhoneTransport(slot, transport, target);
+        const origin = portalOrigin(request);
+        return json({
+          phone: changed.phone,
+          slot: changed.invite.slot,
+          username: changed.invite.username,
+          expiresAt: changed.invite.expiresAt,
+          path: changed.invite.path,
+          url: `${origin}${changed.invite.path}`,
+        });
+      } catch (error) {
+        return gatewayPhoneFailure(error, "That transport cannot be changed.");
       }
     }
     const gatewayPhonePassword = path.match(/^admin\/gateway-phones\/(\d+)\/password$/);
@@ -299,11 +328,9 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
     if (gatewayPhoneInvite && method === "POST") {
       requireAdmin(user);
       try {
-        const created = runtime.createGatewayInvite(Number(gatewayPhoneInvite[1]), {
-          host: portalHost(request),
-          port: sipPort(),
-          httpsPort: httpsPort(request),
-        });
+        const slot = Number(gatewayPhoneInvite[1]);
+        const target = gatewayTarget(request, runtime.gatewayPhoneTransport(slot));
+        const created = runtime.createGatewayInvite(slot, target);
         const origin = portalOrigin(request);
         return json({
           slot: created.slot,
@@ -594,9 +621,16 @@ function httpsPort(request: Request): number | undefined {
   return undefined;
 }
 
+function gatewayTarget(request: Request, transport: string): { host: string; port: number; httpsPort?: number } {
+  return {
+    host: gatewaySipHost(transport, [process.env.ASTERISK_PUBLIC_HOST ?? "", portalHost(request)]),
+    port: gatewaySipPort(transport),
+    httpsPort: httpsPort(request),
+  };
+}
+
 function sipPort(): number {
-  const port = Number(process.env.ASTERISK_SIP_PORT || 5060);
-  return Number.isInteger(port) && port > 0 && port < 65536 ? port : 5060;
+  return gatewaySipPort("udp");
 }
 
 function wssUrl(request: Request): string {

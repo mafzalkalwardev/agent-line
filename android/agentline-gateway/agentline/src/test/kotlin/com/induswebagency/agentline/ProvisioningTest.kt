@@ -23,6 +23,25 @@ class ProvisioningTest {
         assertFalse(link.exchangeUrl().startsWith("http://"))
     }
 
+    @Test fun parsesAPercentEncodedHostAndAUrlSafeToken() {
+        val link = Provisioning.parse(
+            "agentline://provision?host=pbx%2Eexample&port=5060&username=gw03&transport=udp&token=abc-def_ghijklmnop",
+        )
+        assertEquals("pbx.example", link.host)
+        assertEquals(5060, link.port)
+        assertEquals("gw03", link.username)
+        assertEquals("abc-def_ghijklmnop", link.token)
+        assertEquals(3, link.slot)
+        assertTrue(link.needsExchange)
+        assertNull(link.password)
+        // decode(String, Charset) is API 33. Android 11 only has decode(String, String).
+        val bytecode = javaClass.classLoader.getResourceAsStream("com/induswebagency/agentline/Provisioning.class")!!
+            .use { it.readBytes() }
+        val constantPool = String(bytecode, Charsets.ISO_8859_1)
+        assertFalse(constantPool.contains("(Ljava/lang/String;Ljava/nio/charset/Charset;)Ljava/lang/String;"))
+        assertTrue(constantPool.contains("(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"))
+    }
+
     @Test fun keepsAnExplicitHttpsPortAndDecodesTheHost() {
         val link = Provisioning.parse(
             "agentline://provision?host=pbx.example&port=5061&username=gw10&transport=TLS&token=tok_0123456789abcdef&httpsPort=8443",

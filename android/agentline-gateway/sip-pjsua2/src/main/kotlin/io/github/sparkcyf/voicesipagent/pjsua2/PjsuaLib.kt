@@ -37,6 +37,11 @@ internal object PjsuaLib {
 
     /** pjsip's own info-level (3) lines; errors and warnings (1-2) always pass. */
     @Volatile var verbose = false
+    /** Last pjsip warning that names a TLS handshake or certificate failure. */
+    @Volatile var lastTlsNote: String = ""
+        private set
+
+    fun clearTlsNote() { lastTlsNote = "" }
 
     // pjsua thread only
     private var endpoint: Endpoint? = null
@@ -153,8 +158,14 @@ internal object PjsuaLib {
             sb.append(TlsCertificates.pem(cert))
             n++
         }
+        if (n == 0) throw IllegalStateException("TLS verify failed: Android system CA store is empty")
         log.info("TLS trust store: $n system CAs")
         return sb.toString()
+    }
+
+    private fun noteTls(line: String) {
+        val text = redact(line).lineSequence().firstOrNull()?.trim().orEmpty()
+        if (text.isNotEmpty()) lastTlsNote = text.take(180)
     }
 
     fun redact(s: String): String = DIGITS.replace(s) { "**" + it.value.takeLast(2) }
@@ -181,8 +192,12 @@ internal object PjsuaLib {
         logWriter = object : LogWriter() {
             override fun write(entry: LogEntry) {
                 // msgLogging is off, so no SIP message dumps; digit runs (numbers) are still masked.
+                val raw = entry.msg.trimEnd()
+                if (entry.level <= 2 && (raw.contains("ssl", true) || raw.contains("tls", true) || raw.contains("certificate", true) || raw.contains("handshake", true))) {
+                    noteTls(raw)
+                }
                 if (entry.level > 2 && !verbose) return
-                val msg = "pj: " + redact(entry.msg.trimEnd())
+                val msg = "pj: " + redact(raw)
                 if (entry.level <= 2) log.warn(msg) else log.info(msg)
             }
         }

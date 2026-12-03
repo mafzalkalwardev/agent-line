@@ -29,6 +29,15 @@ enum class SrtpPolicy(val id: String) {
     }
 }
 
+/** Status text for a failed REGISTER. A TLS note from the pjsip log is kept when the SIP reason is vague. */
+fun registrationFailureDetail(code: Int, reason: String, tlsNote: String?): String {
+    val why = reason.trim()
+    val base = if (why.isEmpty()) "register failed: $code" else "register failed: $code $why"
+    val note = tlsNote?.trim().orEmpty()
+    if (note.isEmpty() || base.contains(note)) return base
+    return "$base; $note"
+}
+
 /** How the TLS server certificate is checked. pjsip fixes this when the transport is created. */
 data class TlsPolicy(
     /**
