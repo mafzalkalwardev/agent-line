@@ -70,7 +70,14 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleDebug --stacktrace || ./gradlew :app:assembleDebug --stacktrace --refresh-dependencies
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_KEYSTORE_PASSWORD}" ] || [ -z "${ANDROID_KEY_ALIAS}" ] || [ -z "${ANDROID_KEY_PASSWORD}" ]; then
+            echo "A CI signing secret is missing."
+            exit 1
+          fi
+          test -s "${ANDROID_KEYSTORE_PATH}"
+          ./gradlew :app:assembleDebug --stacktrace || ./gradlew :app:assembleDebug --stacktrace --refresh-dependencies
       - name: Lint NewApi against minSdk 30
         run: ./gradlew :agentline:lint :voice-api:lint :gateway:lint :sip:lint :telephony:lintDebug :privileged:lintDebug :sip-pjsua2:lintDebug :app:lintDebug --stacktrace
       - uses: actions/upload-artifact@v4

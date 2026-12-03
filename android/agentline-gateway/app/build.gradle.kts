@@ -3,8 +3,6 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-var ciSigningConfigured = false
-
 android {
     namespace = "io.github.sparkcyf.voicesipagent.app"
     compileSdk {
@@ -42,7 +40,6 @@ android {
             keyPassword = ciKeyPassword
         }
     } else null
-    ciSigningConfigured = ciSigning != null
     val releaseSigning = if (signingProps.values.all { it != null }) {
         signingConfigs.create("release") {
             storeFile = file(signingProps.getValue("storeFile")!!)
@@ -73,14 +70,6 @@ android {
     }
     packaging {
         resources.excludes += "META-INF/*.kotlin_module"
-    }
-}
-
-tasks.matching { it.name == "assembleDebug" || it.name == "assembleRelease" }.configureEach {
-    doFirst {
-        if (System.getenv("CI") == "true" && !ciSigningConfigured) {
-            throw GradleException("CI signing key is not configured.")
-        }
     }
 }
 
