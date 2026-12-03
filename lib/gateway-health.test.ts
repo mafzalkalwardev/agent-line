@@ -3,7 +3,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { GatewayPhoneBook } from "./gateway-phones";
-import { GatewayHealthBook, allowHealthPost, displaySummary, scrubHealthReport } from "./gateway-health";
+import { GatewayHealthBook, HealthBodyTooLarge, allowHealthPost, displaySummary, healthUsernameKey, readCappedStream, rememberHealthPost, scrubHealthReport } from "./gateway-health";
 
 describe("gateway health reports", () => {
   it("stores a redacted report and returns a queued command once", () => {
@@ -47,5 +47,28 @@ describe("gateway health reports", () => {
     const burst = Array.from({ length: 80 }, (_, index) => index);
     expect(allowHealthPost(burst, 80).ok).toBe(false);
     expect(allowHealthPost(burst, 10 * 60 * 1000 + 1).ok).toBe(true);
+    expect(healthUsernameKey("gw03")).toBe("gw03");
+    expect(healthUsernameKey("not-a-phone")).toBeNull();
+    const buckets = new Map<string, number[]>([["old", [0]], ["kept", [50]]]);
+    expect(rememberHealthPost(buckets, "gw03", 60, { windowMs: 20, maxBuckets: 2 })).toBe(true);
+    expect(buckets.has("old")).toBe(false);
+    expect(rememberHealthPost(buckets, "gw04", 60, { windowMs: 20, maxBuckets: 2 })).toBe(false);
+    expect(buckets.has("gw04")).toBe(false);
+  });
+
+  it("cancels a request body once it passes the size cap", async () => {
+    let produced = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (produced >= 8_000) {
+          controller.close();
+          return;
+        }
+        produced += 1_000;
+        controller.enqueue(new TextEncoder().encode("x".repeat(1_000)));
+      },
+    });
+    await expect(readCappedStream(stream, 2_500)).rejects.toBeInstanceOf(HealthBodyTooLarge);
+    expect(produced).toBeLessThan(8_000);
   });
 });

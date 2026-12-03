@@ -26,6 +26,67 @@ export function allowHealthPost(
   return { ok: true, hits };
 }
 
+/** Only real phone usernames get a rate-limit bucket. Arbitrary names do not. */
+export function healthUsernameKey(username: string): string | null {
+  return /^gw\d{2}$/.test(username) ? username : null;
+}
+
+/**
+ * Record one post and drop buckets whose window has expired.
+ * A new key is refused once the map is already full, so unauthenticated names cannot grow it.
+ */
+export function rememberHealthPost(
+  buckets: Map<string, number[]>,
+  key: string,
+  now: number,
+  options?: { limit?: number; windowMs?: number; maxBuckets?: number },
+): boolean {
+  const limit = options?.limit ?? 80;
+  const windowMs = options?.windowMs ?? 10 * 60 * 1000;
+  const maxBuckets = options?.maxBuckets ?? 100;
+  for (const [name, stamps] of buckets) {
+    const fresh = stamps.filter((stamp) => now - stamp < windowMs);
+    if (fresh.length === 0) buckets.delete(name);
+    else if (fresh.length !== stamps.length) buckets.set(name, fresh);
+  }
+  const existing = buckets.get(key);
+  if (!existing && buckets.size >= maxBuckets) return false;
+  const decision = allowHealthPost(existing ?? [], now, limit, windowMs);
+  buckets.set(key, decision.hits);
+  return decision.ok;
+}
+
+export class HealthBodyTooLarge extends Error {
+  constructor() {
+    super("That report is too large.");
+  }
+}
+
+/** Read a request body and cancel the stream as soon as it passes the cap. */
+export async function readCappedStream(stream: ReadableStream<Uint8Array> | null, max: number): Promise<string> {
+  if (!stream) return "";
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > max) {
+        await reader.cancel();
+        throw new HealthBodyTooLarge();
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+    return text;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export interface HealthSnapshot {
   slot: number;
   username: string;

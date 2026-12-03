@@ -172,7 +172,7 @@ The table. No passwords.
 
 Phone only. No admin session. The app posts this about every 60 seconds while the gateway service is running, and within about 5 seconds after Shizuku, capture, dialer, Doze, SIP, network, or SIM state changes. Offline reports are queued on the phone (3 newest) and retried.
 
-Body, at most 80,000 bytes. More than 80 posts from the same phone in 10 minutes returns `429`.
+Body, at most 80,000 bytes. The portal stops reading once the body passes that cap, including when `Content-Length` is missing. More than 80 posts from one `gwNN` username in 10 minutes returns `429`. Usernames that are not `gwNN` are not tracked. A single client address is also limited, and idle rate-limit entries expire.
 
 ```json
 {

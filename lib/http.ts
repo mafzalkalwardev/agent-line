@@ -1,6 +1,6 @@
 import { clearCookie, sessionCookie, tokenFromRequest } from "./auth";
 import { readGatewayAppManifest } from "./gateway-app";
-import { allowHealthPost, MAX_HEALTH_BYTES } from "./gateway-health";
+import { HealthBodyTooLarge, MAX_HEALTH_BYTES, healthUsernameKey, readCappedStream, rememberHealthPost } from "./gateway-health";
 import { GatewayPhoneError } from "./gateway-phones";
 import { HttpError, getRuntime } from "./runtime";
 import type { UserRow } from "./schema";
@@ -489,13 +489,10 @@ function num(body: Record<string, unknown>, key: string): number | undefined {
 }
 
 const provisionFailures = new Map<string, { count: number; reset: number }>();
-const healthPosts = new Map<string, number[]>();
+const healthByIp = new Map<string, number[]>();
+const healthByPhone = new Map<string, number[]>();
 
 async function postGatewayHealth(request: Request, runtime: ReturnType<typeof getRuntime>): Promise<Response> {
-  const declared = Number(request.headers.get("content-length") || "0");
-  if (Number.isFinite(declared) && declared > MAX_HEALTH_BYTES) {
-    return json({ error: "limited", message: "That report is too large." }, 413);
-  }
   let body: Record<string, unknown>;
   try {
     body = await readLimitedJson(request, MAX_HEALTH_BYTES);
@@ -503,11 +500,15 @@ async function postGatewayHealth(request: Request, runtime: ReturnType<typeof ge
     if (error instanceof HttpError) return json({ error: error.code, message: error.message }, error.status);
     return json({ error: "invalid", message: "Send a JSON object." }, 400);
   }
+  const now = Date.now();
+  if (!rememberHealthPost(healthByIp, clientKey(request), now, { limit: 400, maxBuckets: 256 })) {
+    return json({ error: "limited", message: "Wait a minute, then send the health report again." }, 429);
+  }
   const username = str(body, "username");
-  const key = `${clientKey(request)}:${username}`;
-  const decision = allowHealthPost(healthPosts.get(key) ?? [], Date.now());
-  healthPosts.set(key, decision.hits);
-  if (!decision.ok) return json({ error: "limited", message: "Wait a minute, then send the health report again." }, 429);
+  const phoneKey = healthUsernameKey(username);
+  if (phoneKey && !rememberHealthPost(healthByPhone, phoneKey, now)) {
+    return json({ error: "limited", message: "Wait a minute, then send the health report again." }, 429);
+  }
   try {
     const result = runtime.acceptGatewayHealth(username, str(body, "password"), body.report);
     return json({ ok: true, commands: result.commands });
@@ -517,8 +518,15 @@ async function postGatewayHealth(request: Request, runtime: ReturnType<typeof ge
 }
 
 async function readLimitedJson(request: Request, max: number): Promise<Record<string, unknown>> {
-  const raw = await request.text();
-  if (raw.length > max) throw new HttpError(413, "limited", "That report is too large.");
+  const declared = Number(request.headers.get("content-length") || "0");
+  if (Number.isFinite(declared) && declared > max) throw new HttpError(413, "limited", "That report is too large.");
+  let raw: string;
+  try {
+    raw = await readCappedStream(request.body, max);
+  } catch (error) {
+    if (error instanceof HealthBodyTooLarge) throw new HttpError(413, "limited", "That report is too large.");
+    throw new HttpError(400, "invalid", "Send a JSON object.");
+  }
   try {
     const value = JSON.parse(raw) as unknown;
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("bad");
