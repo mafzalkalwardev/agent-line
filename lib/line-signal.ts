@@ -26,6 +26,8 @@ export function lineSignalFromDialStatus(status: string | undefined): LineSignal
       return "unreachable";
     case "NOANSWER":
       return "no_answer";
+    case "ANSWER":
+      return "answered";
     default:
       return null;
   }

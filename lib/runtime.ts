@@ -765,6 +765,42 @@ export class Runtime {
     this.publish();
   }
 
+  private resolveFinishDisposition(
+    id: number,
+    disposition: string | undefined,
+    call: { startedAt: string; disposition: string | null },
+  ): string | null | undefined {
+    if (disposition) return disposition;
+    if (call.disposition) return call.disposition;
+    const signal = this.lineSignals.get(id)?.state;
+    if (signal === "answered") return "answered";
+    const talkedMs = Date.now() - Date.parse(call.startedAt);
+    if (talkedMs >= 20_000 && signal !== "busy" && signal !== "unreachable") return "answered";
+    return undefined;
+  }
+
+  private markCallAnswered(callId: number): void {
+    const call = this.db.select().from(calls).where(eq(calls.id, callId)).get();
+    if (!call || call.endedAt) return;
+    const slot =
+      this.board.find((channel) => channel.callId === callId && channel.state !== "idle") ??
+      this.board.find((channel) => channel.state === "ringing" && channel.callId === callId);
+    const agent = call.agentId ? this.db.select().from(users).where(eq(users.id, call.agentId)).get() : undefined;
+    if (slot) {
+      this.board = reduceBoard(this.board, {
+        type: "answered",
+        slot: slot.slot,
+        agentName: agent?.displayName ?? "Agent",
+        agentUsername: agent?.sipUsername ?? "",
+      });
+    }
+    this.noteLineSignal(callId, "answered");
+    if (!call.disposition) {
+      this.db.update(calls).set({ disposition: "answered" }).where(eq(calls.id, callId)).run();
+    }
+    this.publish();
+  }
+
   private finishCall(id: number, disposition?: string, note?: string, customerId?: number, drop = false): void {
     const call = this.db.select().from(calls).where(eq(calls.id, id)).get();
     if (!call) return;
@@ -782,16 +818,18 @@ export class Runtime {
       })();
       return;
     }
+    const resolvedDisposition = this.resolveFinishDisposition(id, disposition, call);
     this.db
       .update(calls)
       .set({
         endedAt: call.endedAt ?? new Date().toISOString(),
-        disposition: disposition ?? call.disposition,
+        disposition: resolvedDisposition ?? call.disposition,
         note: note ?? call.note,
         customerId: customerId ?? call.customerId,
       })
       .where(eq(calls.id, id))
       .run();
+    this.lineSignals.delete(id);
     if (call.simSlot) this.board = reduceBoard(this.board, { type: "idle", slot: call.simSlot });
     const channel = this.liveChannels.get(id);
     this.liveChannels.delete(id);
@@ -915,9 +953,26 @@ export class Runtime {
       if (callId && frame.Channel) this.liveChannels.set(callId, frame.Channel);
       return;
     }
+    if (frame.Event === "UserEvent" && frame.UserEvent === "LineAnswered") {
+      const callId = frame.AudioId ? callIdFromUuid(frame.AudioId) : null;
+      if (callId) this.markCallAnswered(callId);
+      return;
+    }
     if (frame.Event === "UserEvent" && frame.UserEvent === "LineDialResult") {
       const callId = frame.AudioId ? callIdFromUuid(frame.AudioId) : null;
-      this.noteLineSignal(callId, lineSignalFromDialStatus(frame.DialStatus));
+      const status = (frame.DialStatus ?? "").trim().toUpperCase();
+      if (status === "ANSWER") {
+        if (callId) this.markCallAnswered(callId);
+        return;
+      }
+      const signal = lineSignalFromDialStatus(frame.DialStatus);
+      if (signal === "no_answer" && callId) {
+        const call = this.db.select().from(calls).where(eq(calls.id, callId)).get();
+        const prior = this.lineSignals.get(callId)?.state;
+        const talkedMs = call ? Date.now() - Date.parse(call.startedAt) : 0;
+        if (prior === "answered" || talkedMs >= 20_000) return;
+      }
+      this.noteLineSignal(callId, signal);
       return;
     }
     if (frame.Event === "Newstate" && frame.ChannelStateDesc === "Ringing" && sipUser(frame.Channel) === "infinix") {
@@ -1117,18 +1172,14 @@ export class Runtime {
   }
 
   private noteLineAnswered(): void {
-    const slot = this.board.find((channel) => channel.state === "ringing" && channel.callId);
+    const slot = this.board.find(
+      (channel) =>
+        channel.callId &&
+        (channel.state === "ringing" || channel.state === "busy") &&
+        channel.direction === "outbound",
+    );
     if (!slot?.callId) return;
-    const call = this.db.select().from(calls).where(eq(calls.id, slot.callId)).get();
-    const agent = call?.agentId ? this.db.select().from(users).where(eq(users.id, call.agentId)).get() : undefined;
-    this.board = reduceBoard(this.board, {
-      type: "answered",
-      slot: slot.slot,
-      agentName: agent?.displayName ?? "Agent",
-      agentUsername: agent?.sipUsername ?? "",
-    });
-    this.noteLineSignal(slot.callId, "answered");
-    this.publish();
+    this.markCallAnswered(slot.callId);
   }
 
   private noteAgentAnswer(username: string | null): void {

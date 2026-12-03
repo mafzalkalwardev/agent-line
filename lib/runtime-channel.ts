@@ -84,6 +84,22 @@ export function matchingLineChannels(
 }
 
 /** Channels that must hang up for desk Hang up on an Infinix outbound call (GSM leg is PJSIP/infinix). */
+/** Local ;1/;2 pair plus every PJSIP/infinix leg while an outbound dial is up. */
+export function infinixOutboundHangupLegs(listed: string, matched: string[]): string[] {
+  if (matched.length === 0) return [];
+  const legs = new Set<string>();
+  const localBases = new Set(
+    matched.filter((name) => name.startsWith("Local/")).map((name) => name.replace(/;\d$/, "")),
+  );
+  for (const line of listed.split("\n")) {
+    const name = line.split("!")[0]?.trim() || "";
+    if (!name) continue;
+    if (name.startsWith("PJSIP/infinix")) legs.add(name);
+    if (name.startsWith("Local/") && localBases.has(name.replace(/;\d$/, ""))) legs.add(name);
+  }
+  return [...legs];
+}
+
 export function hangupChannelsForCall(
   listed: string,
   direction: string,
@@ -93,7 +109,8 @@ export function hangupChannelsForCall(
 ): string[] {
   const channels = new Set<string>();
   if (remembered) channels.add(remembered);
-  for (const name of matchingLineChannels(listed, direction, mode, targetNumbers)) channels.add(name);
+  const matched = matchingLineChannels(listed, direction, mode, targetNumbers);
+  for (const name of matched) channels.add(name);
   if (mode === "infinix" && direction === "outbound") {
     const normalizedTargets = new Set(targetNumbers.map((number) => number.replace(/\D/g, "")).filter(Boolean));
     const pjsip = listed
@@ -106,8 +123,10 @@ export function hangupChannelsForCall(
       })
       .map((fields) => fields[0]?.trim())
       .filter((name): name is string => Boolean(name));
-    if (pjsip.length === 1) pjsip.forEach((name) => channels.add(name));
-    else pjsip.forEach((name) => channels.add(name));
+    for (const name of pjsip) channels.add(name);
+    if (matched.length > 0) {
+      for (const name of infinixOutboundHangupLegs(listed, matched)) channels.add(name);
+    }
   }
   return [...channels];
 }

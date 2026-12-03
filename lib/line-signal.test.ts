@@ -7,7 +7,7 @@ describe("line signal", () => {
     expect(lineSignalFromDialStatus("CONGESTION")).toBe("unreachable");
     expect(lineSignalFromDialStatus("CHANUNAVAIL")).toBe("unreachable");
     expect(lineSignalFromDialStatus("NOANSWER")).toBe("no_answer");
-    expect(lineSignalFromDialStatus("ANSWER")).toBeNull();
+    expect(lineSignalFromDialStatus("ANSWER")).toBe("answered");
     expect(lineSignalFromDialStatus("CANCEL")).toBeNull();
     expect(lineSignalFromDialStatus(undefined)).toBeNull();
   });
