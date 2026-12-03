@@ -9,6 +9,7 @@ import { formatTalk, talkSeconds } from "@/lib/stats";
 import { initialDeskFlow, reduceDeskFlow, selectActiveCall, selectCallStage } from "@/lib/desk-flow";
 import { ApiError, api, type CallRecord, type Channel, type Customer } from "./api";
 import { Dialpad } from "./dialpad";
+import { SimLamp } from "./sim-lamp";
 import { useAgent } from "./providers";
 import { useCallAudio } from "./use-call-audio";
 
@@ -453,12 +454,12 @@ export function Desk() {
         <p className="rack-summary">{flow.channels.filter((channel) => channel.state === "idle").length} of {flow.channels.length} lines free</p>
         <div className="rack">
           {flow.channels.map((channel) => (
-            <article className={`lamp ${channel.state}${channel.slot === me.simSlot ? " mine" : ""}`} key={channel.slot} aria-current={channel.slot === me.simSlot ? "true" : undefined}>
+            <SimLamp key={channel.slot} state={channel.state} mine={channel.slot === me.simSlot} slot={channel.slot}>
               <strong><span className="status-dot" />Line {channel.slot}{channel.isPrimary ? <span className="primary-mark">Primary</span> : null}</strong>
               <small>{channel.e164 || "Number not set"}</small>
               <small className="line-state">{channel.state === "idle" ? "Free" : channel.state === "ringing" ? (channel.direction === "inbound" ? "Incoming" : "Calling") : "On call"}</small>
               {channel.slot === me.simSlot ? <small>Your line · {me.displayName}</small> : channel.agentName ? <small>{channel.agentName}</small> : null}
-            </article>
+            </SimLamp>
           ))}
           {flow.channels.length === 0 ? <p className="hint">Loading SIM lines…</p> : null}
         </div>
@@ -466,10 +467,15 @@ export function Desk() {
           <p><span className={`connection-dot ${stream}`} />Live updates: {stream === "live" ? "Connected" : stream === "connecting" ? "Connecting" : "Reconnecting"}</p>
           <p><span className={`connection-dot ${pbx}`} />Asterisk: {pbx === "up" ? "Connected" : pbx === "connecting" ? "Checking" : "Offline"}</p>
         </div>
-        <Link href="/history">Recent calls</Link>
+        <Link className="button-link btn-quiet" href="/history">Recent calls</Link>
       </aside>
 
-      <section className={`ticket stack ${incoming ? "ticket-ringing" : stage === "active" ? "ticket-live" : ""}`} aria-live="polite">
+      <motion.section
+        className={`ticket stack ${incoming ? "ticket-ringing" : stage === "active" ? "ticket-live" : ""}`}
+        aria-live="polite"
+        layout
+        transition={{ duration: reduce ? 0 : 0.25, ease: [0.22, 1, 0.36, 1] }}
+      >
         <div className="call-heading">
           <div>
             <p className="eyebrow">{incoming ? "Incoming call" : stage === "active" ? "Live call" : "Calling desk"}</p>
@@ -523,7 +529,7 @@ export function Desk() {
               </ul>
             </details>
             {needsConfirm ? (
-              <button className="primary" type="button" disabled={flow.operation !== null} onClick={() => void dial(true)}>
+              <button className="primary btn-lg" type="button" disabled={flow.operation !== null} onClick={() => void dial(true)}>
                 Confirm international call
               </button>
             ) : null}
@@ -535,10 +541,10 @@ export function Desk() {
             <p className="call-number">{activeNumber}</p>
             <p className="hint">Incoming on {me.simNumber}</p>
             <div className="row call-actions">
-              <button className="answer" type="button" disabled={stage === "answering" || flow.operation !== null} onClick={() => void answerIncoming()}>
+              <button className="answer btn-lg" type="button" disabled={stage === "answering" || flow.operation !== null} onClick={() => void answerIncoming()}>
                 {stage === "answering" ? "Connecting…" : "Answer"}
               </button>
-              <button className="danger" type="button" disabled={flow.operation !== null} onClick={() => void finish(true)}>
+              <button className="danger btn-lg" type="button" disabled={flow.operation !== null} onClick={() => void finish(true)}>
                 Decline
               </button>
             </div>
@@ -549,7 +555,7 @@ export function Desk() {
           <>
             <p className="call-number">{activeNumber || digits}</p>
             <p className="hint">Waiting for the customer’s phone to answer on {me.simNumber}.</p>
-            <button className="danger" type="button" disabled={flow.operation?.kind === "dialing" || flow.operation !== null} onClick={() => void finish(true)}>
+            <button className="danger btn-lg" type="button" disabled={flow.operation?.kind === "dialing" || flow.operation !== null} onClick={() => void finish(true)}>
               Cancel call
             </button>
           </>
@@ -561,9 +567,9 @@ export function Desk() {
             <p className="hint">{stage === "active" ? `Connected through ${me.simNumber}` : statusText[stage]}</p>
             <div className="audio-status" aria-live="polite">
               <span>{browserAudio.status || "Call audio is available in this browser."}</span>
-              <button type="button" onClick={() => primeCallAudio()}>Enable sound</button>
+              <button type="button" className="btn-quiet" onClick={() => primeCallAudio()}>Enable sound</button>
             </div>
-            <button className="danger hangup" type="button" disabled={(stage !== "active" && stage !== "reconciling") || flow.operation !== null} onClick={() => void finish(true)}>
+            <button className="danger hangup btn-lg" type="button" disabled={(stage !== "active" && stage !== "reconciling") || flow.operation !== null} onClick={() => void finish(true)}>
               {stage === "ending" ? "Hanging up…" : stage === "reconciling" ? "Retry Hang up" : "Hang up"}
             </button>
             {stage === "active" && live ? (
@@ -574,7 +580,7 @@ export function Desk() {
                     {dispositions.map(([value, label]) => (
                       <button
                         key={value}
-                        className={disposition === value ? "primary" : ""}
+                        className={disposition === value ? "primary choice-chip is-selected" : "choice-chip"}
                         type="button"
                         aria-pressed={disposition === value}
                         onClick={() => setDisposition(value)}
@@ -588,7 +594,7 @@ export function Desk() {
                   Call note
                   <textarea value={note} placeholder="Order, delivery, or follow-up details" onChange={(event) => setNote(event.target.value)} />
                 </label>
-                <button type="button" disabled={flow.operation !== null} onClick={() => void finish(false)}>
+                <button type="button" className="btn-quiet" disabled={flow.operation !== null} onClick={() => void finish(false)}>
                   {flow.operation?.kind === "saving" ? "Saving…" : "Save call details"}
                 </button>
               </div>
@@ -598,7 +604,7 @@ export function Desk() {
 
         {message ? <p className={message === "Call ended." || message === "Call details saved." ? "success-message" : "error"} role="status">{message}</p> : null}
         {stream === "reconnecting" ? <p className="error" role="status">Live line updates are reconnecting. Existing call state is being kept safe.</p> : null}
-      </section>
+      </motion.section>
 
       <motion.aside
         className="docket stack"

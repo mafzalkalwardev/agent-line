@@ -40,9 +40,9 @@ export function LoginScreen({ onSuccess }: { onSuccess: (user: AgentUser) => voi
         ))}
       </div>
       <div className="login-column">
-      <p className="row" style={{ justifyContent: "flex-end", margin: 0 }}>
+      <div className="login-toolbar">
         <ThemeToggle />
-      </p>
+      </div>
       <form
         className="login-card stack"
         onSubmit={(event) => {
@@ -78,7 +78,7 @@ export function LoginScreen({ onSuccess }: { onSuccess: (user: AgentUser) => voi
           />
         </label>
         {error ? <p className="error" role="alert">{error}</p> : null}
-        <button className="primary" type="submit" disabled={submitting}>
+        <button className="primary btn-lg login-submit" type="submit" disabled={submitting}>
           {submitting ? "Signing in…" : "Sign in"}
         </button>
       </form>

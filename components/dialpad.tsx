@@ -45,13 +45,18 @@ export const Dialpad = forwardRef(function Dialpad(
           onKeyDown={onKeyDown}
           onChange={(event) => onChange(event.target.value.replace(/[^\d*#+]/g, "").slice(0, 16))}
         />
-        {value ? <button type="button" className="dial-clear" disabled={disabled} aria-label="Clear number" onClick={() => onChange("")}>Clear</button> : null}
+        {value ? (
+          <button type="button" className="dial-clear btn-quiet" disabled={disabled} aria-label="Clear number" onClick={() => onChange("")}>
+            Clear
+          </button>
+        ) : null}
       </div>
       <div className="pad" role="group" aria-label="Dial pad">
         {keys.map((key) => (
           <button
             key={key}
             type="button"
+            className="dial-key"
             disabled={disabled}
             aria-label={key === "*" ? "Star" : key === "#" ? "Hash" : key}
             onClick={() => onChange(`${value}${key}`.slice(0, 16))}
@@ -63,13 +68,13 @@ export const Dialpad = forwardRef(function Dialpad(
       <div className="dialer-actions">
         <button
           type="button"
-          className="dial-backspace"
+          className="dial-backspace btn-quiet"
           disabled={disabled || !value}
           onClick={() => onChange(value.slice(0, -1))}
         >
           Backspace
         </button>
-        <button className="answer dial-call" type="button" disabled={disabled || value.length < 3} onClick={onCall}>
+        <button className="primary answer dial-call btn-lg" type="button" disabled={disabled || value.length < 3} onClick={onCall}>
           {callLabel}
         </button>
       </div>

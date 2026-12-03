@@ -10,21 +10,30 @@ export function ThemeToggle() {
     setTheme(readTheme());
   }, []);
 
-  function toggle() {
-    const next: ThemeMode = theme === "dark" ? "light" : "dark";
+  function pick(next: ThemeMode) {
+    if (next === theme) return;
     applyTheme(next);
     setTheme(next);
   }
 
   return (
-    <button
-      type="button"
-      className="text-button theme-toggle"
-      aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-      title={theme === "dark" ? "Light mode" : "Dark mode"}
-      onClick={toggle}
-    >
-      {theme === "dark" ? "Light" : "Dark"}
-    </button>
+    <div className="theme-switch" role="group" aria-label="Color theme">
+      <button
+        type="button"
+        className="theme-switch-option"
+        aria-pressed={theme === "light"}
+        onClick={() => pick("light")}
+      >
+        Light
+      </button>
+      <button
+        type="button"
+        className="theme-switch-option"
+        aria-pressed={theme === "dark"}
+        onClick={() => pick("dark")}
+      >
+        Dark
+      </button>
+    </div>
   );
 }

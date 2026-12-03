@@ -35,6 +35,7 @@ Collapse order: at 768 the docket moves under the ticket and the rack becomes on
 
 ## Motion
 
+- Buttons, links, lamps, and cards use CSS transitions (about 140–200ms, ease-out). Hover brightens primary actions and lifts tactile dial keys. Active state scales to 0.98. `prefers-reduced-motion`: transitions collapse to instant.
 - SIM row, Framer Motion on the left edge, about 250ms. Reason: the agent has to see which SIM just seized without reading a status word. `prefers-reduced-motion`: the edge changes instantly.
 - Ringing ticket, a fixed amber left edge. Reason: a ringing call must read differently from a connected call across a desk. There is no opacity pulse.
 - Customer docket enter, Framer Motion slide from the right, about 240ms. Reason: the record arrives after the call is identified, and the motion matches that arrival. `prefers-reduced-motion`: the docket appears in place.

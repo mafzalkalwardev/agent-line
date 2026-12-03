@@ -24,7 +24,7 @@ export function Nav({ user, onSignOut }: { user: AgentUser; onSignOut: () => voi
           <span>Order desk</span>
         </p>
       </div>
-      <nav>
+      <nav className="topbar-nav" aria-label="Main">
         {links.map((link) => (
           <Link key={link.href} href={link.href} aria-current={pathname === link.href ? "page" : undefined}>
             {link.label}
