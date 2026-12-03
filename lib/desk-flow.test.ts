@@ -33,7 +33,7 @@ const call = (patch: Partial<CallRecord> = {}): CallRecord => ({
 
 describe("desk call state machine", () => {
   it("moves from outbound dialing to active only when the assigned line is busy", () => {
-    let state = reduceDeskFlow(initialDeskFlow, { type: "channels.sync", channels: [] });
+    let state = reduceDeskFlow(initialDeskFlow, { type: "channels.sync", channels: [channel()] });
     state = reduceDeskFlow(state, { type: "operation.start", kind: "dialing", callId: null });
     expect(selectCallStage(state, 1)).toBe("dialing");
     state = reduceDeskFlow(state, { type: "call.started", call: call() });
@@ -67,6 +67,15 @@ describe("desk call state machine", () => {
     expect(selectCallStage(state, 1)).toBe("active");
     state = reduceDeskFlow(state, { type: "operation.start", kind: "ending", callId: 10 });
     expect(selectCallStage(state, 1)).toBe("ending");
+  });
+
+  it("stays loading until channel data arrives even after calls sync", () => {
+    let state = reduceDeskFlow(initialDeskFlow, { type: "calls.sync", calls: [call()], simSlot: 1 });
+    expect(state.ready).toBe(false);
+    expect(selectCallStage(state, 1)).toBe("loading");
+    state = reduceDeskFlow(state, { type: "channels.sync", channels: [channel()] });
+    expect(state.ready).toBe(true);
+    expect(selectCallStage(state, 1)).toBe("ready");
   });
 
   it("does not let an out-of-order active poll resurrect an ended call", () => {

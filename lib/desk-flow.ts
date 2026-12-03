@@ -37,7 +37,7 @@ export function reduceDeskFlow(state: DeskFlowState, action: DeskFlowAction): De
         : undefined;
       const activeCall = state.calls.find((call) => call.id === state.activeCallId);
       const activeCallId = nextOwn?.callId ?? (activeCall && !activeCall.endedAt ? state.activeCallId : null);
-      return { ...state, channels: action.channels, activeCallId, ready: true };
+      return { ...state, channels: action.channels, activeCallId, ready: state.ready || action.channels.length > 0 };
     }
     case "calls.sync": {
       const merged = new Map(state.calls.map((call) => [call.id, call]));
@@ -46,8 +46,9 @@ export function reduceDeskFlow(state: DeskFlowState, action: DeskFlowAction): De
       const own = action.simSlot ? state.channels.find((channel) => channel.slot === action.simSlot) : undefined;
       const channelCallId = own?.state !== "idle" ? own?.callId : null;
       const previous = calls.find((call) => call.id === state.activeCallId);
-      const nextId = channelCallId ?? (previous && !previous.endedAt ? previous.id : null);
-      return { ...state, calls, activeCallId: nextId, ready: true };
+      const staleOpen = previous && !previous.endedAt ? previous.id : null;
+      const nextId = channelCallId ?? (own && own.state === "idle" ? null : staleOpen);
+      return { ...state, calls, activeCallId: nextId, ready: state.ready || state.channels.length > 0 };
     }
     case "operation.start":
       return { ...state, operation: { kind: action.kind, callId: action.callId } };

@@ -67,6 +67,25 @@ export function Desk() {
     readyRef.current = flow.ready;
   }, [flow.ready]);
 
+  const refreshChannels = () =>
+    api<{ channels: Channel[]; ami: "up" | "down" }>("/api/channels")
+      .then((result) => {
+        dispatch({ type: "channels.sync", channels: result.channels });
+        setPbx(result.ami);
+        setStream((current) => (current === "connecting" ? "live" : current));
+      })
+      .catch(() => undefined);
+
+  useEffect(() => {
+    void refreshChannels();
+  }, []);
+
+  useEffect(() => {
+    if (me.role !== "agent" || flow.channels.length > 0) return;
+    const timer = window.setInterval(() => void refreshChannels(), 3500);
+    return () => window.clearInterval(timer);
+  }, [me.role, flow.channels.length]);
+
   useEffect(() => {
     let mounted = true;
     let receivedSnapshot = false;
@@ -80,6 +99,10 @@ export function Desk() {
           receivedSnapshot = true;
           dispatch({ type: "channels.sync", channels: payload.channels });
           setStream("live");
+          if (fallbackTimer !== undefined) {
+            window.clearInterval(fallbackTimer);
+            fallbackTimer = undefined;
+          }
         }
         if (payload.ami) setPbx(payload.ami);
       } catch {
@@ -90,20 +113,15 @@ export function Desk() {
       if (!mounted) return;
       setStream("reconnecting");
       if (!receivedSnapshot && fallbackTimer === undefined) {
-        fallbackTimer = window.setTimeout(() => {
-          void api<{ channels: Channel[]; ami: "up" | "down" }>("/api/channels")
-            .then((result) => {
-              if (!mounted) return;
-              dispatch({ type: "channels.sync", channels: result.channels });
-              setPbx(result.ami);
-            })
-            .catch(() => undefined);
-        }, 1200);
+        fallbackTimer = window.setInterval(() => {
+          if (!mounted) return;
+          void refreshChannels();
+        }, 2000);
       }
     };
     return () => {
       mounted = false;
-      if (fallbackTimer !== undefined) window.clearTimeout(fallbackTimer);
+      if (fallbackTimer !== undefined) window.clearInterval(fallbackTimer);
       source.close();
     };
   }, []);
@@ -139,7 +157,8 @@ export function Desk() {
   const activeNumber = live?.remoteNumber || own?.remoteNumber || "";
   const incoming = stage === "incoming" || stage === "answering";
   const onCall = stage !== "loading" && stage !== "ready" && stage !== "incoming";
-  const lineFree = own?.state === "idle";
+  const lineBoardReady = flow.channels.length > 0 && own !== undefined;
+  const lineFree = lineBoardReady && own.state === "idle";
   const linesFull = flow.channels.length > 0 && flow.channels.every((channel) => channel.state !== "idle");
   const callStartedAt = live?.startedAt;
 
@@ -332,7 +351,7 @@ export function Desk() {
     }
   }
 
-  const dialDisabled = !lineFree || flow.operation !== null || linesFull || stream === "reconnecting";
+  const dialDisabled = !lineBoardReady || !lineFree || flow.operation !== null || linesFull || stream === "reconnecting";
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -508,7 +527,15 @@ export function Desk() {
               }}
               onCall={() => void dial(false)}
               disabled={dialDisabled}
-              callLabel={linesFull ? "All lines are busy" : !lineFree ? "Line in use" : "Call customer"}
+              callLabel={
+                !lineBoardReady
+                  ? "Loading lines…"
+                  : linesFull
+                    ? "All lines are busy"
+                    : !lineFree
+                      ? "Line in use"
+                      : "Call customer"
+              }
             />
             <details
               className="keyboard-help"
