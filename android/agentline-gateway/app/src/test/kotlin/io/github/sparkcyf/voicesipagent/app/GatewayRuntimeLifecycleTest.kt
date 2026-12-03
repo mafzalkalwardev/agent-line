@@ -399,6 +399,17 @@ class GatewayRuntimeLifecycleTest {
         assertEquals(1, f.endpoints.constructed().size)
     }
 
+    @Test fun shizukuDownStillRegistersSipAndLeavesCaptureDegraded(): Unit =
+        Fixture(enabled = true, holdSip = true, holder = "gateway").use { f ->
+            f.promote()
+            assertFalse(f.endpoints.constructed().isEmpty())
+            verify(f.endpoints.constructed().single()).start()
+            val health = f.runtime.health.value
+            assertFalse(health.audioReady)
+            assertTrue(health.readinessDetail, health.readinessDetail.startsWith("Capture degraded:"))
+            assertFalse(health.sip.detail.startsWith("held unregistered:"))
+        }
+
     @Test fun sipStaysUnregisteredUntilCellularReady(): Unit = Fixture(enabled = true, holdSip = true).use { f ->
         f.connect()
         // The fixture's helper never reports call access or audio, so the cellular side is not ready.

@@ -51,7 +51,7 @@ fun LineHealthCard(runtime: GatewayRuntime) {
         Text("$lineName · ${line.label.ifBlank { settings.username.ifBlank { "waiting for setup" } }}")
         if (line.simNumber.isNotBlank()) Text(line.simNumber)
         Text("SIP ${if (health.sip.ready) "registered" else "down"} · ${health.sip.detail}")
-        Text("Capture ${if (capture) "ok" else "off"} · helper ${health.shizuku.name.lowercase()}")
+        Text("Capture ${if (capture) "ok" else "degraded"} · ${health.shizuku} ${health.shizukuDetail}")
         Text(sims)
         Text(if (settings.defaultSimSlot >= 0) "Outbound SIM ${settings.defaultSimSlot}" else "Outbound SIM follows Android")
         Text(last?.let { "Last call ${it.second}" } ?: "No call yet")

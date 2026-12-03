@@ -3,6 +3,7 @@ package io.github.sparkcyf.voicesipagent.app
 import com.induswebagency.agentline.HealthWatchdog
 import com.induswebagency.agentline.WatchInput
 import com.induswebagency.agentline.WatchdogAction
+import com.induswebagency.agentline.cellularProblemBlockingSip
 import io.github.sparkcyf.voicesipagent.privileged.shell.InProcessCallAudio
 
 import android.content.Context
@@ -186,6 +187,7 @@ class GatewayRuntime private constructor(context: Context) {
     private var pjsuaTls: TlsPolicy? = null
     @Volatile private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var captureLostSince: Long? = null
+    private var lastWatchdogLog: String? = null
     private val dialerHandoffStore = DialerHandoffStore(app)
     private val dialerHandoff = DialerHandoff(app.packageName, dialerHandoffStore, object : DialerHandoff.Backend {
         private fun service() = shizuku.service ?: error("Shizuku not connected. Use system dialer selection.")
@@ -475,15 +477,15 @@ class GatewayRuntime private constructor(context: Context) {
             AudioMethod.LEGACY -> p?.get(HealthKeys.DIRECT_AUDIO) == true
             else -> p?.get(HealthKeys.DIRECT_AUDIO) == true || p?.get(HealthKeys.REDIRECT_AUDIO) == true
         }
-        val problem = when {
-            h.dialerChangeRunning -> "Changing the default dialer"
-            !gatewayEnabled -> "Gateway service not running"
-            // Without Shizuku, privileged call-access health is unknown; report the root cause.
-            h.shizuku != ShizukuConnector.State.CONNECTED -> shizukuProblem(h.shizuku)
-            !access -> requirements.problem!!
-            !audio -> "Selected call audio unavailable: ${h.privilegedDetail}"
-            else -> null
-        }
+        val helperDown = h.shizuku != ShizukuConnector.State.CONNECTED
+        val problem = cellularProblemBlockingSip(
+            gatewayRunning = gatewayEnabled,
+            dialerChangeRunning = h.dialerChangeRunning,
+            helperDown = helperDown,
+            accessProblem = if (access) null else requirements.problem,
+            audioReady = audio,
+            audioDetail = h.privilegedDetail,
+        )
         return CellularCheck(access, audio, requirements.problem, problem)
     }
 
@@ -504,9 +506,19 @@ class GatewayRuntime private constructor(context: Context) {
 
     // A restarted Shizuku server may not push its binder to this running app until an activity
     // comes to the foreground (see AGENT.md), so tell the user how to reconnect.
-    private fun shizukuProblem(state: ShizukuConnector.State) =
-        if (state == ShizukuConnector.State.SHIZUKU_NOT_RUNNING) "Shizuku not running. After starting it, open this app to reconnect"
-        else "Shizuku not connected"
+    private fun shizukuProblem(state: ShizukuConnector.State) = when (state) {
+        ShizukuConnector.State.SHIZUKU_NOT_RUNNING ->
+            "Shizuku is not running. Start it with Wireless debugging, then tap Retry Shizuku."
+        ShizukuConnector.State.PERMISSION_REQUIRED ->
+            "Shizuku is running but this app is not allowed. Tap Grant Shizuku."
+        ShizukuConnector.State.PERMISSION_DENIED ->
+            "Shizuku denied access. In the Shizuku app, allow Agent Line Gateway, then tap Retry Shizuku."
+        ShizukuConnector.State.BINDING ->
+            "Starting the Shizuku helper. Call audio waits; SIP can still register."
+        ShizukuConnector.State.ERROR ->
+            _health.value.shizukuDetail.ifBlank { "Shizuku helper failed. Tap Retry Shizuku." }
+        else -> "Shizuku not connected"
+    }
 
     private fun updateReadiness() {
         val c = checkCellular()
@@ -521,7 +533,7 @@ class GatewayRuntime private constructor(context: Context) {
                 "Waiting to become the default dialer" else "Waiting to restore the previous dialer"
             !h.takeover -> if (h.holdsDialer) "Gateway off; this app still holds the dialer role" else "Gateway off"
             !gatewayEnabled -> "Gateway service not running"
-            h.shizuku != ShizukuConnector.State.CONNECTED -> shizukuProblem(h.shizuku)
+            h.shizuku != ShizukuConnector.State.CONNECTED -> "Capture degraded: ${shizukuProblem(h.shizuku)}"
             !access -> c.accessProblem!!
             !audio -> "Selected call audio unavailable: ${h.privilegedDetail}"
             !h.loopbackTest && !h.sip.ready -> "SIP unavailable: ${h.sip.detail}"
@@ -1207,9 +1219,17 @@ class GatewayRuntime private constructor(context: Context) {
                 lastRestartMs = lastRestart,
             ),
         )
+        if (decision.action == WatchdogAction.NONE) {
+            lastWatchdogLog = null
+            return
+        }
+        if (decision.reason != lastWatchdogLog) {
+            lastWatchdogLog = decision.reason
+            AppLog.w("capture watchdog: ${decision.reason}")
+        }
         when (decision.action) {
             WatchdogAction.NONE -> Unit
-            WatchdogAction.RESTART_HELPER -> AppLog.w("capture watchdog: ${decision.reason}")
+            WatchdogAction.RESTART_HELPER -> Unit
             WatchdogAction.RESTART_CAPTURE -> {
                 val svc = shizuku.service ?: return
                 AppLog.i("capture watchdog: ${decision.reason}")

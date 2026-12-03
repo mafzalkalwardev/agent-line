@@ -304,7 +304,8 @@ The APK job also compiles pjsua2 for `arm64-v8a`. That step downloads pjproject,
 
 | What you see | What to do |
 | --- | --- |
-| SIP stays down | Confirm 5060/udp is open, `ASTERISK_EXTERNAL_IP` is the public address, and `pjsip show contacts` lists `gwNN`. On the phone, the status line should say registered. Switching Wi-Fi and mobile data should re-register within a minute. |
+| SIP stays down | Confirm 5060/udp is open, `ASTERISK_EXTERNAL_IP` is the public address, and `pjsip show contacts` lists `gwNN`. On the phone, the status line should say registered. Switching Wi-Fi and mobile data should re-register within a minute. Shizuku does not have to be connected for registration. Capture can stay degraded and the line can still ring. |
+| Health stays on BINDING | Shizuku is running, but its helper never called back. Version 1.0.1 times that out after 12 seconds and shows Retry Shizuku. Tap it. In the Shizuku app, allow Agent Line Gateway. On Infinix, Wireless debugging must stay on. |
 | `app_capture=off` or calls drop about 3 seconds after answer | Transsion only records while this app holds the microphone. The watchdog restarts the capture delegation when Shizuku is up and no call is active. If the helper is down, open Shizuku and start it from Wireless debugging. The status card should return to `Capture ok`. |
 | `Cannot create AudioRecord` | The tap is running in the shell instead of the app. Start the capture delegation from the permissions screen after Shizuku connects. Do not use the upstream package for this phone. |
 | QR says the link is not valid | The token was used or it expired. Issue a new one from `POST /api/admin/gateway-phones/<slot>/provision`. |
