@@ -11,12 +11,14 @@ export const Dialpad = forwardRef(function Dialpad(
     onCall,
     disabled,
     callLabel,
+    showShortcutHint = false,
   }: {
     value: string;
     onChange: (value: string) => void;
     onCall: () => void;
     disabled: boolean;
     callLabel: string;
+    showShortcutHint?: boolean;
   },
   ref: Ref<HTMLInputElement>,
 ) {
@@ -78,7 +80,11 @@ export const Dialpad = forwardRef(function Dialpad(
           {callLabel}
         </button>
       </div>
-      <p className="hint dial-hint">Type or tap a number, then press <kbd>Enter</kbd> to call. Press <kbd>?</kbd> for more shortcuts.</p>
+      {showShortcutHint ? (
+        <p className="hint dial-hint">
+          Type or tap a number, then press <kbd>Enter</kbd> to call. Press <kbd>?</kbd> for more shortcuts.
+        </p>
+      ) : null}
     </div>
   );
 });

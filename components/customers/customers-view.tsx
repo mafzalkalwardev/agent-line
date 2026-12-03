@@ -122,7 +122,15 @@ export function CustomersView({
 
   return (
     <div className="admin-page stack customers-page">
-      <PageHeader title={title} description="Search records and keep contact details ready for the desk." />
+      <PageHeader
+        title={title}
+        description="Search records and keep contact details ready for the desk."
+        actions={
+          <button type="button" className="primary" onClick={openAdd}>
+            Add
+          </button>
+        }
+      />
       <label className="stack search-label">Search<input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Name or phone" /></label>
       {error ? <p className="error" role="alert">{error}</p> : null}
       <div className="panel table-wrap">
@@ -150,7 +158,9 @@ export function CustomersView({
         {!loading && !error && customers.length === 0 ? (
           <div className="empty-state stack">
             <p>{query ? "No customers match that search." : "No customers yet."}</p>
-            <button type="button" className="btn-quiet" onClick={openAdd}>Add customer</button>
+            <button type="button" className="btn-quiet" onClick={openAdd}>
+              Add
+            </button>
           </div>
         ) : null}
       </div>

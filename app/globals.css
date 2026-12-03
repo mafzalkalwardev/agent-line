@@ -1079,8 +1079,9 @@ th { font-size: 12px; font-weight: 600; color: var(--muted); }
 .agent-status-bar {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
+  min-height: 44px;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
@@ -1241,8 +1242,79 @@ th { font-size: 12px; font-weight: 600; color: var(--muted); }
 }
 .agent-status-state { font-weight: var(--font-weight-semibold); }
 .agent-status-detail { flex: 1 1 100%; margin: 0; font-size: var(--text-sm); color: var(--warn-text); }
-.call-heading-row { display: flex; gap: var(--space-3); align-items: flex-start; }
-.call-heading-actions { display: flex; gap: var(--space-2); align-items: center; }
+.call-heading-row { display: flex; gap: var(--space-3); align-items: center; min-width: 0; }
+.call-heading-actions { display: flex; gap: var(--space-2); align-items: center; flex: 0 0 auto; }
+.agent-status-bar { min-width: 0; }
+.crm-docket-title { margin: 0 0 var(--space-2); font-size: var(--text-xl); overflow-wrap: anywhere; }
+.recent-call-item {
+  display: grid;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: default;
+}
+button.recent-call-item { cursor: pointer; }
+button.recent-call-item:hover { background: var(--paper-deep); }
+.recent-call-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.recent-call-number {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--font-weight-semibold);
+}
+.recent-call-duration {
+  flex: 0 0 auto;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.recent-call-time {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.recent-call-badge {
+  flex: 0 0 auto;
+}
+.rack-connection {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+}
+.user-menu-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.user-menu-chevron {
+  font-size: 0.75rem;
+  color: var(--muted);
+  line-height: 1;
+}
+.history-filters-agent {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+  width: 100%;
+}
+.table-actions-nowrap {
+  flex-wrap: nowrap;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
 .shortcut-trigger { width: 44px; font-weight: 700; }
 .keyboard-help-popover { padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .history-item-button {

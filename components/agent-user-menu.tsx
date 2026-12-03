@@ -20,7 +20,10 @@ export function AgentUserMenu({ user, onSignOut }: { user: AgentUser; onSignOut:
   return (
     <div className="user-menu" ref={root}>
       <button type="button" className="user-menu-trigger" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        Shop desk · {user.displayName}
+        <span className="user-menu-name">{user.displayName}</span>
+        <span className="user-menu-chevron" aria-hidden>
+          ▾
+        </span>
       </button>
       {open ? (
         <div className="user-menu-panel stack">

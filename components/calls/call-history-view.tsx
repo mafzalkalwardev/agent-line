@@ -106,7 +106,7 @@ export function CallHistoryView({
             : null}
         </p>
       ) : null}
-      <div className="history-filters history-filters-row">
+      <div className={`history-filters history-filters-row ${adminScope ? "" : "history-filters-agent"}`}>
         <label className="stack">Search<input type="search" value={query} onChange={(e) => { setQuery(e.target.value); setPage(0); }} placeholder="Name, number, agent, or note" /></label>
         <label className="stack">Direction<select value={direction} onChange={(e) => { setDirection(e.target.value); setPage(0); }}><option value="all">All</option><option value="outbound">Outgoing</option><option value="inbound">Incoming</option></select></label>
         <label className="stack">Result<select value={resultFilter} onChange={(e) => { setResultFilter(e.target.value); setPage(0); }}><option value="all">Any</option><option value="answered">Answered</option><option value="no_answer">No answer</option><option value="callback">Call back</option><option value="order_confirmed">Order confirmed</option><option value="open">In progress</option></select></label>
@@ -179,9 +179,9 @@ function AdminRowActions({ call }: { call: CallRecord }) {
 function AgentRowActions({ call }: { call: CallRecord }) {
   const dial = encodeURIComponent(call.remoteNumber);
   return (
-    <div className="row table-actions">
+    <div className="table-actions table-actions-nowrap">
       <Link href={`/?dial=${dial}`}>Call again</Link>
-      <Link href={call.customer ? `/customers?edit=${call.customer.id}` : `/customers?mobile=${dial}`}>Customer</Link>
+      <Link href={call.customer ? `/customers?edit=${call.customer.id}` : `/customers?mobile=${dial}`}>Open record</Link>
     </div>
   );
 }

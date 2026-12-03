@@ -16,19 +16,8 @@ import { CallResultBadge } from "./ui/call-result-badge";
 import { formatFriendlyDateTime } from "@/lib/format-call-time";
 import type { PbxState, StreamState } from "./desk-types";
 import { LineRack } from "./line-rack";
+import { RecentCallRow } from "./ui/recent-call-row";
 
-function clock(seconds: number): string {
-  const safe = Math.max(0, seconds);
-  return `${String(Math.floor(safe / 60)).padStart(2, "0")}:${String(safe % 60).padStart(2, "0")}`;
-}
-
-function outcomeLabel(value: string | null): string {
-  if (value === "answered") return "Answered";
-  if (value === "no_answer") return "No answer";
-  if (value === "callback") return "Call back";
-  if (value === "order_confirmed") return "Order confirmed";
-  return "Open";
-}
 
 const dispositions = [
   ["answered", "Answered"],
@@ -506,8 +495,18 @@ export function Desk() {
             connectionIssue={connectionIssue}
           />
           <div className="call-heading-actions">
-            {stage === "active" && callStartedAt ? <time className="call-clock">{clock(talkSeconds(callStartedAt, null, now))}</time> : null}
-            <button type="button" className="btn-quiet shortcut-trigger" aria-expanded={showShortcutHelp} aria-label="Keyboard shortcuts" onClick={() => setShowShortcutHelp((open) => !open)}>?</button>
+            {stage === "active" && callStartedAt ? (
+              <time className="call-clock text-nowrap">{formatTalk(talkSeconds(callStartedAt, null, now))}</time>
+            ) : null}
+            <button
+              type="button"
+              className="btn-quiet shortcut-trigger"
+              aria-expanded={showShortcutHelp}
+              aria-label="Keyboard shortcuts"
+              onClick={() => setShowShortcutHelp((open) => !open)}
+            >
+              ?
+            </button>
           </div>
         </motion.div>
         {showShortcutHelp ? (
@@ -646,13 +645,9 @@ export function Desk() {
         transition={{ duration: reduce ? 0 : 0.2 }}
         key={customer?.id ?? activeNumber ?? "empty"}
       >
-        <div className="crm-heading">
-          <div>
-            <p className="eyebrow">Customer record</p>
-            <h2 className="display">{customer ? customer.name : activeNumber ? "New customer" : "Call workspace"}</h2>
-          </div>
-          <Link href="/customers">CRM</Link>
-        </div>
+        <h2 className="display crm-docket-title">
+          {customer ? customer.name : activeNumber ? "New customer" : "Call workspace"}
+        </h2>
         {customer ? (
           <>
             <p className="crm-phone">{customer.mobile}</p>
@@ -670,10 +665,13 @@ export function Desk() {
             {customerError ? <p className="error" role="status">{customerError}</p> : null}
             {!customerLoading && customerHistory.length === 0 ? <p className="hint">No previous calls.</p> : null}
             {customerHistory.slice(0, 5).map((call) => (
-              <div className="history-item" key={call.id}>
-                <span>{call.direction === "inbound" ? "Incoming" : "Outgoing"} · {outcomeLabel(call.disposition)}</span>
-                <strong>{formatTalk(talkSeconds(call.startedAt, call.endedAt, now))}</strong>
-              </div>
+              <RecentCallRow
+                key={call.id}
+                number={call.remoteNumber}
+                duration={formatTalk(talkSeconds(call.startedAt, call.endedAt, now))}
+                time={formatFriendlyDateTime(call.startedAt, now)}
+                badge={<CallResultBadge disposition={call.disposition} endedAt={call.endedAt} />}
+              />
             ))}
           </>
         ) : activeNumber && currentCallId ? (
@@ -695,16 +693,14 @@ export function Desk() {
             <h3 className="display section-heading">Recent calls</h3>
             {flow.calls.length === 0 ? <p className="hint">No calls yet.</p> : null}
             {flow.calls.slice(0, 7).map((call) => (
-              <button
-                type="button"
-                className="history-item history-item-button"
+              <RecentCallRow
                 key={call.id}
+                number={call.customer?.name || call.remoteNumber}
+                duration={formatTalk(talkSeconds(call.startedAt, call.endedAt, now))}
+                time={formatFriendlyDateTime(call.startedAt, now)}
+                badge={<CallResultBadge disposition={call.disposition} endedAt={call.endedAt} />}
                 onClick={() => setDigits(call.remoteNumber.replace(/\s/g, ""))}
-              >
-                <span className="text-nowrap">{call.customer?.name || call.remoteNumber}</span>
-                <small className="history-item-meta">{formatFriendlyDateTime(call.startedAt, now)} · <CallResultBadge disposition={call.disposition} endedAt={call.endedAt} /></small>
-                <strong>{formatTalk(talkSeconds(call.startedAt, call.endedAt, now))}</strong>
-              </button>
+              />
             ))}
           </>
         )}
