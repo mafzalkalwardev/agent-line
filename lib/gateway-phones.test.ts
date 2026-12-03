@@ -3,7 +3,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { renderGateway, renderInfinix } from "./asterisk-files";
-import { GatewayPhoneBook, buildProvisionUri, renderGatewayPhones } from "./gateway-phones";
+import { GatewayPhoneBook, buildProvisionUri, parseGatewayContacts, renderGatewayPhones } from "./gateway-phones";
 
 describe("renderGatewayPhones", () => {
   it("keeps the laptop endpoint and adds NAT-friendly phone accounts", () => {
@@ -31,31 +31,65 @@ describe("renderGatewayPhones", () => {
   });
 });
 
-describe("gateway phone provisioning", () => {
-  it("issues a token QR and redeems the SIP password once", () => {
+describe("gateway phone accounts", () => {
+  it("creates a line, shows the password once, and keeps a disabled line off Asterisk", () => {
     const db = new Database(path.join(os.tmpdir(), `gw-${process.pid}-${Date.now()}.db`));
     const book = new GatewayPhoneBook(db, () => new Date("2026-12-03T12:00:00.000Z"));
-    const ticket = book.issue({ slot: 4, transport: "udp", host: "agentline.example", port: 5060 });
-    expect(ticket.username).toBe("gw04");
+    const created = book.create({ slot: 2 });
+    expect(created.phone.username).toBe("gw02");
+    expect(created.phone.registration).toBe("unregistered");
+    expect(created.password.length).toBeGreaterThan(16);
+    expect(JSON.stringify(book.list())).not.toContain(created.password);
+    expect(book.activeSlots()).toEqual([2]);
+    expect(() => book.create({ slot: 2 })).toThrow(/already has/);
+
+    const rotated = book.rotate(2);
+    expect(rotated.password).not.toBe(created.password);
+    expect(JSON.stringify(book.list())).not.toContain(rotated.password);
+    expect(JSON.stringify(rotated)).not.toContain(created.password);
+
+    const ticket = book.provision({ slot: 2, host: "agentline.example", port: 5060 });
     expect(ticket.uri).toBe(ticket.qrPayload);
-    expect(ticket.uri).toContain("token=");
     expect(ticket.uri).not.toContain("password");
-    expect(ticket.uri.startsWith("agentline://provision?")).toBe(true);
-    expect(JSON.stringify(ticket)).not.toMatch(/phone|secret/i);
-    const first = book.redeem(ticket.token, "agentline.example", 5060, "+923001112233", false);
-    expect(first.password.length).toBeGreaterThan(8);
-    expect(first.slot).toBe(4);
-    expect(first.lineLabel).toBe("Line 4");
-    expect(first.simNumber).toBe("+923001112233");
-    expect(book.activeSlots()).toEqual([4]);
+    expect(ticket.uri).not.toContain(rotated.password);
+    const redeemed = book.redeem(ticket.token, "agentline.example", 5060, "+923001112233", false);
+    expect(redeemed.password).toBe(rotated.password);
+    expect(redeemed.slot).toBe(2);
     expect(() => book.redeem(ticket.token, "agentline.example", 5060)).toThrow(/not valid/);
-    const again = book.issue({ slot: 4, transport: "tcp", host: "agentline.example", port: 5060 });
-    expect(again.uri).not.toContain(first.password);
-    const second = book.redeem(again.token, "agentline.example", 5060);
-    expect(second.password).toBe(first.password);
-    expect(second.transport).toBe("tcp");
-    expect(book.list()[0]?.passwordSet).toBe(true);
-    expect(book.list()[0]?.activated).toBe(true);
+
+    expect(book.setEnabled(2, false).enabled).toBe(false);
+    expect(book.activeSlots()).toEqual([]);
+    expect(renderGatewayPhones(book.accounts())).not.toContain("gw02");
+    expect(book.setEnabled(2, true).enabled).toBe(true);
+    book.remove(2);
+    expect(book.list()).toEqual([]);
+    expect(() => book.remove(2)).toThrow(/no gateway phone/);
+  });
+
+  it("reads registration, address, and keeps the last sighting", () => {
+    const listing = [
+      "Contact:  <Aor/ContactUri> <Hash> <Status> <RTT(ms)>",
+      "Contact:  gw02/sip:gw02@203.0.113.8:5060                 abcdef0123 Avail         32.501",
+      "Contact:  gw03/sip:gw03@198.51.100.20:5061;transport=tcp 0123456789 Unavail       nan",
+      "Contact:  infinix/sip:infinix@192.168.1.20:5060          aabbccddee Avail         1.000",
+    ].join("\n");
+    const contacts = parseGatewayContacts(listing);
+    expect(contacts).toEqual([
+      { username: "gw02", address: "203.0.113.8", registered: true },
+      { username: "gw03", address: "198.51.100.20", registered: false },
+    ]);
+    const db = new Database(path.join(os.tmpdir(), `gw-seen-${process.pid}-${Date.now()}.db`));
+    const book = new GatewayPhoneBook(db, () => new Date("2026-12-03T12:00:00.000Z"));
+    book.create({ slot: 2 });
+    book.observe([{ username: "gw02", address: "203.0.113.8", seenAt: "2026-12-03T12:05:00.000Z" }]);
+    const seen = book.list(contacts)[0];
+    expect(seen?.registration).toBe("registered");
+    expect(seen?.address).toBe("203.0.113.8");
+    expect(seen?.lastSeen).toBe("2026-12-03T12:05:00.000Z");
+    const gone = book.list([])[0];
+    expect(gone?.registration).toBe("unregistered");
+    expect(gone?.address).toBeNull();
+    expect(gone?.lastSeen).toBe("2026-12-03T12:05:00.000Z");
   });
 
   it("builds a link the phone parser can read", () => {

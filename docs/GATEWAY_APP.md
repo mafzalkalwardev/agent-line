@@ -2,7 +2,7 @@
 
 Agent Line Gateway is the Android app in `android/agentline-gateway/`. A shop phone with a SIM registers to Asterisk over the internet. The owner enters the server, a username, and a password, or scans a QR. The app installs beside Voice SIP Agent (`com.induswebagency.agentline.gateway`).
 
-Asterisk remains the only SIP server. The laptop bridge (`asterisk/sip-bridge/laptop-client.py`) and the `infinix` endpoint stay in place. A desk line uses `PJSIP/gwNN` only after that phone has redeemed its provisioning token. Until then the line still dials `PJSIP/infinix`.
+Asterisk remains the only SIP server. The laptop bridge (`asterisk/sip-bridge/laptop-client.py`) and the `infinix` endpoint stay in place. A desk line uses `PJSIP/gwNN` while that line has an enabled gateway phone. A line with no enabled phone still dials `PJSIP/infinix`.
 
 ## Install on a fresh phone, on mobile data
 
@@ -72,57 +72,100 @@ Optional environment, all non-secret:
 - `ASTERISK_SIP_PORT` — defaults to 5060.
 - `ASTERISK_TLS_VERIFY` — set to `1` only after the phone trusts the server certificate. Otherwise the redeem response tells the app not to verify the runtime self-signed certificate.
 
-## Provisioning API
+## Admin: Gateway phones
 
-The desk UI is unchanged. These routes are for a later frontend to render the QR. Admin routes use the existing session cookie. The phone route does not.
+A shop admin creates these accounts from the desk. No SSH and no Asterisk CLI. Every create, rotate, disable, enable, and delete rewrites gitignored `asterisk/generated/pjsip_gateway.conf` and runs `pjsip reload` (AMI `Command` when the manager connection is up, and the same reload on the Asterisk CLI). The laptop `infinix` endpoint is left in that file. An enabled phone is dialed for its SIM line. A line with no enabled phone stays on the laptop path.
 
-### `GET /api/admin/gateway-phones`
+Admin routes need the existing session cookie. Passwords are returned only from create and rotate. They are not in the list, the QR, or the server log.
 
-Admin only. Lists lines 1–10 that have an account. Passwords and tokens are not included.
+The phone object used by the table:
 
 ```json
 {
-  "phones": [
-    { "slot": 1, "username": "gw01", "transport": "udp", "activated": true, "passwordSet": true, "tokenExpiresAt": null }
-  ]
+  "slot": 2,
+  "username": "gw02",
+  "transport": "udp",
+  "enabled": true,
+  "activated": false,
+  "passwordSet": true,
+  "tokenExpiresAt": null,
+  "registration": "unregistered",
+  "address": null,
+  "lastSeen": null,
+  "simNumber": "+923001112233"
 }
 ```
 
-`activated` is true after the phone has redeemed a token. Outbound calls for that SIM line then use `PJSIP/gw01`. Other lines keep the laptop `infinix` route.
+`registration` is `registered` or `unregistered`, from `pjsip show contacts`. `address` is the current contact IP. `lastSeen` is the last time that contact was observed, and it stays after the phone drops. `activated` is true after the Gateway app redeems a token. `simNumber` is the portal SIM for that line, or `""`.
 
-### `POST /api/admin/gateway-phones/:slot/provision`
+### `GET /api/admin/gateway-phones`
 
-Admin only. `:slot` is 1–10. Body:
+The table. No passwords.
 
 ```json
-{ "transport": "udp", "rotatePassword": false }
+{ "phones": [ { "slot": 2, "username": "gw02", "registration": "registered", "address": "203.0.113.8", "lastSeen": "2026-12-03T12:05:00.000Z" } ] }
 ```
 
-`transport` is `udp`, `tcp`, or `tls`. Omitted means `udp`. `rotatePassword: true` issues a new SIP password; otherwise the same password is kept so a phone that already registered does not break.
+### `POST /api/admin/gateway-phones`
 
-Response `201`:
+Add phone. Body `{ "slot": 2, "transport": "udp" }`. `slot` is an integer 1–10. `transport` is optional (`udp`, `tcp`, or `tls`; default `udp`). The username is `gw` plus the slot (`gw02`). The password is random and is in this response only.
+
+`201`:
 
 ```json
 {
-  "slot": 1,
-  "username": "gw01",
+  "phone": { "slot": 2, "username": "gw02", "transport": "udp", "enabled": true, "registration": "unregistered", "passwordSet": true },
+  "password": "shown-once"
+}
+```
+
+`409` if that line already has a phone. Show `password` in a dialog the admin can copy once, then drop it from UI state.
+
+### `POST /api/admin/gateway-phones/:slot/password`
+
+Rotate. No body. `200`:
+
+```json
+{ "slot": 2, "username": "gw02", "password": "shown-once" }
+```
+
+Any unused QR for that line stops working. Asterisk reloads with the new password. `404` if the line has no phone.
+
+### `POST /api/admin/gateway-phones/:slot/disable`
+
+Stops registration and outbound use. The row stays, so the table can show it and offer Enable. `200` `{ "phone": { "slot": 2, "enabled": false, "registration": "unregistered" } }`.
+
+### `POST /api/admin/gateway-phones/:slot/enable`
+
+Puts the phone back into the generated PJSIP file and reloads. `200` `{ "phone": { ... } }`.
+
+### `DELETE /api/admin/gateway-phones/:slot`
+
+Deletes the account. The desk line falls back to the laptop path. `200` `{ "ok": true }`. `404` if it was already gone.
+
+### `POST /api/admin/gateway-phones/:slot/provision`
+
+QR for the Gateway app. Body `{ "transport": "udp" }` is optional. Does not return the SIP password.
+
+`201`:
+
+```json
+{
+  "slot": 2,
+  "username": "gw02",
   "transport": "udp",
   "host": "agentline.example",
   "port": 5060,
   "expiresAt": "2026-12-03T12:30:00.000Z",
   "token": "one-time-token",
-  "uri": "agentline://provision?host=agentline.example&port=5060&username=gw01&transport=udp&token=one-time-token",
-  "qrPayload": "agentline://provision?host=agentline.example&port=5060&username=gw01&transport=udp&token=one-time-token"
+  "uri": "agentline://provision?host=agentline.example&port=5060&username=gw02&transport=udp&token=one-time-token",
+  "qrPayload": "agentline://provision?host=agentline.example&port=5060&username=gw02&transport=udp&token=one-time-token"
 }
 ```
 
-Render a QR from `qrPayload`. The same string is `uri`. There is no `password` field. The token expires in 30 minutes and works once.
+Render the QR from `qrPayload` (the same string as `uri`). The token expires in 30 minutes and works once. `409` if the line is disabled. `404` if it was not created.
 
-The SIP account is written to gitignored `asterisk/generated/pjsip_gateway.conf` with `rewrite_contact`, `force_rport`, `rtp_symmetric`, `direct_media=no`, and `qualify_frequency=30`.
-
-### `DELETE /api/admin/gateway-phones/:slot`
-
-Admin only. Removes that phone account. The desk line falls back to the laptop `infinix` path.
+Suggested page: a table of `phones`, an Add phone button that posts a free slot and shows `password` once, a QR button per row, and row actions for rotate, disable, and delete.
 
 ### `POST /api/gateway/provision`
 
@@ -177,7 +220,7 @@ The APK job also compiles pjsua2 for `arm64-v8a`. That step downloads pjproject,
 | `Cannot create AudioRecord` | The tap is running in the shell instead of the app. Start the capture delegation from the permissions screen after Shizuku connects. Do not use the upstream package for this phone. |
 | QR says the link is not valid | The token was used or it expired. Issue a new one from `POST /api/admin/gateway-phones/<slot>/provision`. |
 | Phone cannot fetch the password | The portal URL in the QR must be HTTPS. A cleartext link is rejected. |
-| One line still rings the laptop | That slot is not `activated`. Redeem the QR on the phone, or check `GET /api/admin/gateway-phones`. |
+| One line still rings the laptop | That slot has no enabled gateway phone. Create or enable it from `GET /api/admin/gateway-phones`, then confirm `pjsip show contacts` lists `gwNN`. |
 | Desktop Hang up leaves the gateway phone up | The channel should be `PJSIP/gwNN` in context `gw-media`. `core show channels concise` during a call shows whether the dialplan took `gw-out`. |
 | TLS registration fails | Use `udp` until TCP 5061 is open. The container certificate is self-signed. Leave `ASTERISK_TLS_VERIFY` unset so the app does not require a public CA. |
 | OEM kills the app overnight | Use the brand autostart tap above, and confirm Shizuku start-on-boot is on. The foreground notification should still be visible. |

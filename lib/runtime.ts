@@ -5,7 +5,7 @@ import { eq, isNull } from "drizzle-orm";
 import { audioExten, audioUuid, callIdFromUuid } from "./audio-id";
 import { AmiClient, type AmiFrame } from "./ami";
 import { writeAsteriskGenerated } from "./asterisk-files";
-import { GatewayPhoneBook, renderGatewayPhones, sqliteClient } from "./gateway-phones";
+import { GatewayPhoneBook, parseGatewayContacts, renderGatewayPhones, sqliteClient } from "./gateway-phones";
 import { hangupCallAudio, startCallAudio, stopCallAudio } from "./call-audio-server";
 import { hashPassword, readSession, signSession, sipPassword, verifyPassword } from "./auth";
 import { initialBoard, reduceBoard, toHuntChannels, type BoardChannel } from "./board";
@@ -1170,12 +1170,42 @@ export class Runtime {
     return this.phoneBook;
   }
 
-  listGatewayPhones() {
-    return { phones: this.gatewayPhones().list() };
+  async listGatewayPhones() {
+    const listing = await asteriskText("pjsip show contacts");
+    const live = parseGatewayContacts(listing);
+    const seenAt = new Date().toISOString();
+    this.gatewayPhones().observe(
+      live.filter((contact) => contact.registered).map((contact) => ({ ...contact, seenAt })),
+    );
+    const numbers = new Map(this.db.select().from(sims).all().map((sim) => [sim.slot, sim.e164]));
+    return {
+      phones: this.gatewayPhones().list(live).map((phone) => ({ ...phone, simNumber: numbers.get(phone.slot) ?? "" })),
+    };
   }
 
-  issueGatewayPhone(slot: number, input: { transport: string; host: string; port: number; httpsPort?: number; rotatePassword?: boolean }) {
-    const ticket = this.gatewayPhones().issue({ slot, ...input });
+  createGatewayPhone(slot: number, transport: string) {
+    const created = this.gatewayPhones().create({ slot, transport: transport || "udp" });
+    this.syncAsteriskFiles();
+    void this.reloadPjsip();
+    return created;
+  }
+
+  rotateGatewayPhone(slot: number) {
+    const rotated = this.gatewayPhones().rotate(slot);
+    this.syncAsteriskFiles();
+    void this.reloadPjsip();
+    return rotated;
+  }
+
+  setGatewayPhoneEnabled(slot: number, enabled: boolean) {
+    const phone = this.gatewayPhones().setEnabled(slot, enabled);
+    this.syncAsteriskFiles();
+    void this.reloadPjsip();
+    return { phone };
+  }
+
+  issueGatewayPhone(slot: number, input: { transport: string; host: string; port: number; httpsPort?: number }) {
+    const ticket = this.gatewayPhones().provision({ slot, ...input });
     this.syncAsteriskFiles();
     void this.reloadPjsip();
     return ticket;
@@ -1575,7 +1605,10 @@ export class Runtime {
   }
 
   private async reloadPjsip(): Promise<void> {
-    await asteriskCli("module reload res_pjsip.so");
+    if (this.ami && this.amiState === "up") {
+      await this.ami.action({ Action: "Command", Command: "pjsip reload" }).catch(() => undefined);
+    }
+    await asteriskCli("pjsip reload");
   }
 }
 

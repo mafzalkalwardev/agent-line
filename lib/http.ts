@@ -1,4 +1,5 @@
 import { clearCookie, sessionCookie, tokenFromRequest } from "./auth";
+import { GatewayPhoneError } from "./gateway-phones";
 import { HttpError, getRuntime } from "./runtime";
 import type { UserRow } from "./schema";
 
@@ -252,7 +253,18 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
     }
     if (path === "admin/gateway-phones" && method === "GET") {
       requireAdmin(user);
-      return json(runtime.listGatewayPhones());
+      return json(await runtime.listGatewayPhones());
+    }
+    if (path === "admin/gateway-phones" && method === "POST") {
+      requireAdmin(user);
+      const body = await readJson(request);
+      const slot = num(body, "slot");
+      if (!slot) throw new HttpError(400, "invalid", "Choose a line from 1 to 10.");
+      try {
+        return json(runtime.createGatewayPhone(slot, str(body, "transport") || "udp"), 201);
+      } catch (error) {
+        return gatewayPhoneFailure(error, "That line cannot be created.");
+      }
     }
     const gatewayPhoneProvision = path.match(/^admin\/gateway-phones\/(\d+)\/provision$/);
     if (gatewayPhoneProvision && method === "POST") {
@@ -261,15 +273,40 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       const slot = Number(gatewayPhoneProvision[1]);
       try {
         return json(runtime.issueGatewayPhone(slot, {
-          transport: str(body, "transport") || "udp",
+          transport: str(body, "transport"),
           host: portalHost(request),
           port: sipPort(),
           httpsPort: httpsPort(request),
-          rotatePassword: body.rotatePassword === true,
         }), 201);
       } catch (error) {
-        const message = error instanceof Error ? error.message : "That line cannot be provisioned.";
-        return json({ error: "invalid", message }, 400);
+        return gatewayPhoneFailure(error, "That line cannot be provisioned.");
+      }
+    }
+    const gatewayPhonePassword = path.match(/^admin\/gateway-phones\/(\d+)\/password$/);
+    if (gatewayPhonePassword && method === "POST") {
+      requireAdmin(user);
+      try {
+        return json(runtime.rotateGatewayPhone(Number(gatewayPhonePassword[1])));
+      } catch (error) {
+        return gatewayPhoneFailure(error, "That password cannot be rotated.");
+      }
+    }
+    const gatewayPhoneDisable = path.match(/^admin\/gateway-phones\/(\d+)\/disable$/);
+    if (gatewayPhoneDisable && method === "POST") {
+      requireAdmin(user);
+      try {
+        return json(runtime.setGatewayPhoneEnabled(Number(gatewayPhoneDisable[1]), false));
+      } catch (error) {
+        return gatewayPhoneFailure(error, "That line cannot be disabled.");
+      }
+    }
+    const gatewayPhoneEnable = path.match(/^admin\/gateway-phones\/(\d+)\/enable$/);
+    if (gatewayPhoneEnable && method === "POST") {
+      requireAdmin(user);
+      try {
+        return json(runtime.setGatewayPhoneEnabled(Number(gatewayPhoneEnable[1]), true));
+      } catch (error) {
+        return gatewayPhoneFailure(error, "That line cannot be enabled.");
       }
     }
     const gatewayPhoneRemove = path.match(/^admin\/gateway-phones\/(\d+)$/);
@@ -278,8 +315,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       try {
         return json(runtime.removeGatewayPhone(Number(gatewayPhoneRemove[1])));
       } catch (error) {
-        const message = error instanceof Error ? error.message : "That line cannot be removed.";
-        return json({ error: "invalid", message }, 400);
+        return gatewayPhoneFailure(error, "That line cannot be removed.");
       }
     }
     if (path === "admin/gateway" && method === "GET") {
@@ -361,6 +397,13 @@ function events(runtime: ReturnType<typeof getRuntime>, _user: UserRow): Respons
       Connection: "keep-alive",
     },
   });
+}
+
+function gatewayPhoneFailure(error: unknown, fallback: string): Response {
+  if (error instanceof GatewayPhoneError) return json({ error: "invalid", message: error.message }, error.status);
+  if (error instanceof HttpError) return json({ error: error.code, message: error.message }, error.status);
+  console.error(fallback);
+  return json({ error: "invalid", message: fallback }, 400);
 }
 
 function requireAdmin(user: UserRow): void {

@@ -18,9 +18,22 @@ export interface GatewayPhoneView {
   slot: number;
   username: string;
   transport: GatewayTransport;
+  enabled: boolean;
   activated: boolean;
   passwordSet: boolean;
   tokenExpiresAt: string | null;
+  /** From `pjsip show contacts`. Disabled accounts are reported unregistered. */
+  registration: "registered" | "unregistered";
+  /** Current contact address, such as `203.0.113.8`. Empty when Asterisk has no usable contact. */
+  address: string | null;
+  /** Last time a usable contact was observed. Stays set after the phone unregisters. */
+  lastSeen: string | null;
+}
+
+export interface GatewayContact {
+  username: string;
+  address: string | null;
+  registered: boolean;
 }
 
 export interface ProvisionTicket {
@@ -49,6 +62,16 @@ export interface RedeemedLine {
 }
 
 const TRANSPORTS = new Set<GatewayTransport>(["udp", "tcp", "tls"]);
+const REGISTERED_STATES = new Set(["avail", "nonqual", "unknown", "created"]);
+
+export class GatewayPhoneError extends Error {
+  constructor(
+    message: string,
+    readonly status = 400,
+  ) {
+    super(message);
+  }
+}
 
 export function gatewayUsername(slot: number): string {
   return `gw${String(slot).padStart(2, "0")}`;
@@ -56,7 +79,7 @@ export function gatewayUsername(slot: number): string {
 
 export function assertGatewaySlot(slot: number): number {
   if (!Number.isInteger(slot) || slot < 1 || slot > 10) {
-    throw new Error("Choose a line from 1 to 10.");
+    throw new GatewayPhoneError("Choose a line from 1 to 10.");
   }
   return slot;
 }
@@ -64,7 +87,7 @@ export function assertGatewaySlot(slot: number): number {
 export function assertTransport(value: string): GatewayTransport {
   const transport = value.trim().toLowerCase();
   if (!TRANSPORTS.has(transport as GatewayTransport)) {
-    throw new Error("Transport must be udp, tcp, or tls.");
+    throw new GatewayPhoneError("Transport must be udp, tcp, or tls.");
   }
   return transport as GatewayTransport;
 }
@@ -72,7 +95,7 @@ export function assertTransport(value: string): GatewayTransport {
 export function assertPublicHost(host: string): string {
   const name = host.trim();
   if (!/^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/.test(name) || name.includes("..")) {
-    throw new Error("That server address cannot be used.");
+    throw new GatewayPhoneError("That server address cannot be used.");
   }
   return name;
 }
@@ -143,6 +166,50 @@ maximum_expiration=3600
     .join("\n");
 }
 
+function sipAddress(uri: string): string | null {
+  const body = uri.replace(/^sips?:/i, "").split(";")[0] ?? "";
+  const at = body.lastIndexOf("@");
+  const hostport = at >= 0 ? body.slice(at + 1) : body;
+  if (hostport.startsWith("[")) {
+    const end = hostport.indexOf("]");
+    return end > 1 ? hostport.slice(1, end) : null;
+  }
+  const host = hostport.split(":")[0] ?? "";
+  return host || null;
+}
+
+/** Reads `pjsip show contacts` (and the multi-line `pjsip show contact` form). */
+export function parseGatewayContacts(listing: string): GatewayContact[] {
+  const lines = listing.split(/\r?\n/);
+  const byUser = new Map<string, GatewayContact>();
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]?.trim() ?? "";
+    const match = line.match(/^Contact:\s+(\S+?)\/(\S+)/i);
+    if (!match) continue;
+    const username = match[1] ?? "";
+    const uri = match[2] ?? "";
+    if (!/^gw\d{2}$/.test(username)) continue;
+    const tail = line.slice(line.indexOf(uri) + uri.length).trim();
+    let status = tail.split(/\s+/).find((word) => /^(Avail|Unavail|NonQual|Unknown|Created|Removed)$/i.test(word)) ?? "";
+    if (!status) {
+      for (let follow = index + 1; follow < lines.length && follow < index + 12; follow += 1) {
+        const next = lines[follow] ?? "";
+        if (/^\s*Contact:/i.test(next)) break;
+        const named = next.match(/^\s*Status:\s*(\w+)/i);
+        if (named?.[1]) {
+          status = named[1];
+          break;
+        }
+      }
+    }
+    const registered = status ? REGISTERED_STATES.has(status.toLowerCase()) : true;
+    const contact = { username, address: sipAddress(uri), registered };
+    const previous = byUser.get(username);
+    if (!previous || (registered && !previous.registered)) byUser.set(username, contact);
+  }
+  return [...byUser.values()];
+}
+
 function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
@@ -162,6 +229,9 @@ interface PhoneRow {
   token_hash: string | null;
   token_expires_at: string | null;
   activated_at: string | null;
+  enabled: number;
+  last_seen_at: string | null;
+  last_address: string | null;
 }
 
 export class GatewayPhoneBook {
@@ -178,96 +248,148 @@ export class GatewayPhoneBook {
         token_hash TEXT,
         token_expires_at TEXT,
         activated_at TEXT,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        last_seen_at TEXT,
+        last_address TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
     `);
+    const names = new Set(
+      (this.db.prepare("PRAGMA table_info(gateway_phones)").all() as { name: string }[]).map((column) => column.name),
+    );
+    if (!names.has("enabled")) this.db.exec("ALTER TABLE gateway_phones ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1");
+    if (!names.has("last_seen_at")) this.db.exec("ALTER TABLE gateway_phones ADD COLUMN last_seen_at TEXT");
+    if (!names.has("last_address")) this.db.exec("ALTER TABLE gateway_phones ADD COLUMN last_address TEXT");
   }
 
-  list(): GatewayPhoneView[] {
-    const rows = this.db.prepare("SELECT slot, username, transport, token_expires_at, activated_at, password FROM gateway_phones ORDER BY slot").all() as PhoneRow[];
-    return rows.map((row) => ({
-      slot: row.slot,
-      username: row.username,
-      transport: assertTransport(row.transport),
-      activated: Boolean(row.activated_at),
-      passwordSet: Boolean(row.password),
-      tokenExpiresAt: row.token_expires_at,
-    }));
+  list(live: GatewayContact[] = []): GatewayPhoneView[] {
+    const contacts = new Map(live.map((contact) => [contact.username, contact]));
+    return this.rows().map((row) => this.present(row, contacts.get(row.username)));
   }
 
+  /** Lines whose phone should take outbound calls. Disabled rows stay on the laptop path. */
   activeSlots(): number[] {
-    const rows = this.db.prepare("SELECT slot FROM gateway_phones WHERE activated_at IS NOT NULL ORDER BY slot").all() as { slot: number }[];
-    return rows.map((row) => row.slot);
+    return this.rows().filter((row) => row.enabled).map((row) => row.slot);
   }
 
   accounts(): GatewayPhoneAccount[] {
-    const rows = this.db.prepare("SELECT slot, username, password, transport FROM gateway_phones ORDER BY slot").all() as PhoneRow[];
-    return rows.map((row) => ({
-      slot: row.slot,
-      username: row.username,
-      password: row.password,
-      transport: assertTransport(row.transport),
-    }));
+    return this.rows()
+      .filter((row) => row.enabled)
+      .map((row) => ({
+        slot: row.slot,
+        username: row.username,
+        password: row.password,
+        transport: assertTransport(row.transport),
+      }));
   }
 
-  issue(input: {
+  /** Remember phones Asterisk currently lists, so lastSeen survives the next unregistered poll. */
+  observe(contacts: { username: string; address: string | null; seenAt: string }[]): void {
+    const update = this.db.prepare(
+      "UPDATE gateway_phones SET last_seen_at = ?, last_address = COALESCE(?, last_address) WHERE username = ?",
+    );
+    for (const contact of contacts) {
+      if (!/^gw\d{2}$/.test(contact.username)) continue;
+      update.run(contact.seenAt, contact.address, contact.username);
+    }
+  }
+
+  create(input: { slot: number; transport?: string }): { phone: GatewayPhoneView; password: string } {
+    const slot = assertGatewaySlot(input.slot);
+    const transport = assertTransport(input.transport ?? "udp");
+    if (this.row(slot)) throw new GatewayPhoneError(`Line ${slot} already has a gateway phone.`, 409);
+    const password = sipPassword();
+    const stamp = this.now().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO gateway_phones (slot, username, password, transport, enabled, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 1, ?, ?)`,
+      )
+      .run(slot, gatewayUsername(slot), password, transport, stamp, stamp);
+    const phone = this.present(this.requireRow(slot));
+    return { phone, password };
+  }
+
+  rotate(slot: number): { slot: number; username: string; password: string } {
+    const row = this.requireRow(assertGatewaySlot(slot));
+    const password = sipPassword();
+    const stamp = this.now().toISOString();
+    this.db
+      .prepare(
+        `UPDATE gateway_phones
+         SET password = ?, token_hash = NULL, token_expires_at = NULL, updated_at = ?
+         WHERE slot = ?`,
+      )
+      .run(password, stamp, row.slot);
+    return { slot: row.slot, username: row.username, password };
+  }
+
+  setEnabled(slot: number, enabled: boolean): GatewayPhoneView {
+    this.requireRow(assertGatewaySlot(slot));
+    this.db
+      .prepare("UPDATE gateway_phones SET enabled = ?, updated_at = ? WHERE slot = ?")
+      .run(enabled ? 1 : 0, this.now().toISOString(), slot);
+    return this.present(this.requireRow(slot));
+  }
+
+  provision(input: {
     slot: number;
-    transport: string;
+    transport?: string;
     host: string;
     port: number;
     httpsPort?: number;
     ttlMs?: number;
-    rotatePassword?: boolean;
   }): ProvisionTicket {
     const slot = assertGatewaySlot(input.slot);
-    const transport = assertTransport(input.transport);
+    const row = this.requireRow(slot);
+    if (!row.enabled) throw new GatewayPhoneError(`Line ${slot} is disabled.`, 409);
+    const transport = input.transport ? assertTransport(input.transport) : assertTransport(row.transport);
     const host = assertPublicHost(input.host);
     if (!Number.isInteger(input.port) || input.port < 1 || input.port > 65535) {
-      throw new Error("That SIP port cannot be used.");
+      throw new GatewayPhoneError("That SIP port cannot be used.");
     }
-    const username = gatewayUsername(slot);
-    const existing = this.db.prepare("SELECT password FROM gateway_phones WHERE slot = ?").get(slot) as { password: string } | undefined;
-    const password = !existing || input.rotatePassword ? sipPassword() : existing.password;
     const token = randomBytes(24).toString("base64url");
     const now = this.now();
     const ttl = Math.min(Math.max(input.ttlMs ?? 30 * 60 * 1000, 60_000), 24 * 60 * 60 * 1000);
     const expires = new Date(now.getTime() + ttl).toISOString();
-    const stamp = now.toISOString();
     this.db
       .prepare(
-        `INSERT INTO gateway_phones (slot, username, password, transport, token_hash, token_expires_at, activated_at, created_at, updated_at)
-         VALUES (@slot, @username, @password, @transport, @token_hash, @token_expires_at, NULL, @created_at, @updated_at)
-         ON CONFLICT(slot) DO UPDATE SET
-           username = excluded.username,
-           password = excluded.password,
-           transport = excluded.transport,
-           token_hash = excluded.token_hash,
-           token_expires_at = excluded.token_expires_at,
-           updated_at = excluded.updated_at`,
+        `UPDATE gateway_phones
+         SET transport = ?, token_hash = ?, token_expires_at = ?, updated_at = ?
+         WHERE slot = ?`,
       )
-      .run({
-        slot,
-        username,
-        password,
-        transport,
-        token_hash: hashToken(token),
-        token_expires_at: expires,
-        created_at: stamp,
-        updated_at: stamp,
-      });
-    const uri = buildProvisionUri({ host, port: input.port, username, transport, token, httpsPort: input.httpsPort });
-    return { slot, username, transport, host, port: input.port, httpsPort: input.httpsPort, expiresAt: expires, token, uri, qrPayload: uri };
+      .run(transport, hashToken(token), expires, now.toISOString(), slot);
+    const uri = buildProvisionUri({
+      host,
+      port: input.port,
+      username: row.username,
+      transport,
+      token,
+      httpsPort: input.httpsPort,
+    });
+    return {
+      slot,
+      username: row.username,
+      transport,
+      host,
+      port: input.port,
+      httpsPort: input.httpsPort,
+      expiresAt: expires,
+      token,
+      uri,
+      qrPayload: uri,
+    };
   }
 
   redeem(token: string, host: string, port: number, simNumber = "", tlsVerify = false): RedeemedLine {
     const raw = token.trim();
-    if (!/^[A-Za-z0-9_-]{16,128}$/.test(raw)) throw new Error("That provisioning link is not valid.");
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(raw)) throw new GatewayPhoneError("That provisioning link is not valid.");
     const hashed = hashToken(raw);
     const rows = this.db.prepare("SELECT * FROM gateway_phones WHERE token_hash IS NOT NULL").all() as PhoneRow[];
     const row = rows.find((item) => item.token_hash && hashesMatch(item.token_hash, hashed));
-    if (!row || !row.token_expires_at || row.token_expires_at < this.now().toISOString()) {
-      throw new Error("That provisioning link is not valid.");
+    if (!row || !row.enabled || !row.token_expires_at || row.token_expires_at < this.now().toISOString()) {
+      throw new GatewayPhoneError("That provisioning link is not valid.");
     }
     const activated = row.activated_at ?? this.now().toISOString();
     this.db
@@ -287,7 +409,39 @@ export class GatewayPhoneBook {
   }
 
   remove(slot: number): void {
-    this.db.prepare("DELETE FROM gateway_phones WHERE slot = ?").run(assertGatewaySlot(slot));
+    const target = assertGatewaySlot(slot);
+    const result = this.db.prepare("DELETE FROM gateway_phones WHERE slot = ?").run(target);
+    if (result.changes === 0) throw new GatewayPhoneError(`Line ${target} has no gateway phone.`, 404);
+  }
+
+  private rows(): PhoneRow[] {
+    return this.db.prepare("SELECT * FROM gateway_phones ORDER BY slot").all() as PhoneRow[];
+  }
+
+  private row(slot: number): PhoneRow | undefined {
+    return this.db.prepare("SELECT * FROM gateway_phones WHERE slot = ?").get(slot) as PhoneRow | undefined;
+  }
+
+  private requireRow(slot: number): PhoneRow {
+    const row = this.row(slot);
+    if (!row) throw new GatewayPhoneError(`Line ${slot} has no gateway phone.`, 404);
+    return row;
+  }
+
+  private present(row: PhoneRow, contact?: GatewayContact): GatewayPhoneView {
+    const registered = Boolean(row.enabled) && contact?.registered === true;
+    return {
+      slot: row.slot,
+      username: row.username,
+      transport: assertTransport(row.transport),
+      enabled: Boolean(row.enabled),
+      activated: Boolean(row.activated_at),
+      passwordSet: Boolean(row.password),
+      tokenExpiresAt: row.token_expires_at,
+      registration: registered ? "registered" : "unregistered",
+      address: registered ? contact?.address ?? row.last_address : null,
+      lastSeen: row.last_seen_at,
+    };
   }
 }
 
