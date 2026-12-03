@@ -93,7 +93,8 @@ object Provisioning {
     }
 
     private fun decode(value: String): String = try {
-        java.net.URLDecoder.decode(value, Charsets.UTF_8)
+        // String charset, not Charset. decode(String, Charset) is API 33 and missing on Android 11.
+        java.net.URLDecoder.decode(value, "UTF-8")
     } catch (_: IllegalArgumentException) {
         throw ProvisionException("That provisioning link cannot be read.")
     }

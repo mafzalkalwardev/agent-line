@@ -15,8 +15,8 @@ android {
             ?: "com.induswebagency.agentline.gateway"
         minSdk = 30
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.0.2"
+        versionCode = 12
+        versionName = "1.0.3"
         // Filter all transitive JNI libraries as well as PJSIP's own module outputs.
         ndk {
             //abiFilters += listOf("arm64-v8a", "x86_64")

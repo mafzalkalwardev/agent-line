@@ -54,6 +54,8 @@ jobs:
           bash sip-pjsua2/native/build-pjsua2.sh
       - name: Assemble the debug APK
         run: ./gradlew :app:assembleDebug --stacktrace || ./gradlew :app:assembleDebug --stacktrace --refresh-dependencies
+      - name: Lint NewApi against minSdk 30
+        run: ./gradlew :agentline:lint :voice-api:lint :gateway:lint :sip:lint :telephony:lintDebug :privileged:lintDebug :sip-pjsua2:lintDebug :app:lintDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: agentline-gateway-debug
