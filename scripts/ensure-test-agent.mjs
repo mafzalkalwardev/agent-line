@@ -14,16 +14,22 @@ const dbPath = process.env.AGENT_LINE_DB ?? path.join(root, "data", "agent-line.
 const USERNAME = process.env.TEST_AGENT_USERNAME ?? "testagent";
 const DISPLAY = process.env.TEST_AGENT_DISPLAY_NAME ?? "Test agent";
 const PASSWORD = process.env.TEST_AGENT_PASSWORD;
+function releaseSlotHolder(db, slot, username) {
+  if (slot == null) return;
+  const holder = db
+    .prepare("SELECT username FROM users WHERE sim_slot = ? AND username != ?")
+    .get(slot, username);
+  if (holder) {
+    db.prepare("UPDATE users SET sim_slot = NULL WHERE username = ?").run(holder.username);
+    console.log(`Cleared line ${slot} from ${holder.username} for test agent.`);
+  }
+}
+
 function pickSimSlot(db, username) {
   const wanted = Number(process.env.TEST_AGENT_SIM_SLOT ?? "0");
   if (wanted >= 1 && wanted <= 10) {
     const sim = db.prepare("SELECT slot, e164 FROM sims WHERE slot = ?").get(wanted);
     if (!sim?.e164) return { slot: wanted, warn: `SIM slot ${wanted} has no number yet.` };
-    const holder = db.prepare("SELECT username FROM users WHERE sim_slot = ? AND username != ?").get(wanted, username);
-    if (holder) {
-      db.prepare("UPDATE users SET sim_slot = NULL WHERE username = ?").run(holder.username);
-      console.log(`Cleared line ${wanted} from ${holder.username} for test agent.`);
-    }
     return { slot: wanted };
   }
   const row = db
@@ -56,15 +62,9 @@ const existing = db.prepare("SELECT id, username FROM users WHERE username = ?")
 const hash = hashPassword(PASSWORD);
 const sipPassword = randomBytes(12).toString("hex");
 const { slot: SIM_SLOT, warn: slotWarn } = pickSimSlot(db, USERNAME);
+releaseSlotHolder(db, SIM_SLOT, USERNAME);
 
 if (existing) {
-  if (SIM_SLOT !== null) {
-    const holder = db.prepare("SELECT username FROM users WHERE sim_slot = ? AND id != ?").get(SIM_SLOT, existing.id);
-    if (holder) {
-      db.prepare("UPDATE users SET sim_slot = NULL WHERE username = ?").run(holder.username);
-      console.log(`Cleared line ${SIM_SLOT} from ${holder.username} for test agent.`);
-    }
-  }
   db.prepare("UPDATE users SET display_name = ?, password_hash = ?, role = 'agent', sim_slot = ? WHERE id = ?").run(
     DISPLAY,
     hash,

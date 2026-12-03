@@ -10,6 +10,7 @@
     "lint": "tsc --noEmit",
     "build": "next build",
     "fetch-setup-downloads": "node scripts/fetch-setup-downloads.mjs",
+    "ensure-test-agent": "node scripts/ensure-test-agent.mjs",
     "start": "next start"
   },
   "dependencies": {
