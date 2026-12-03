@@ -16,6 +16,18 @@ type GatewayForm = {
 
 const blankGateway: GatewayForm = { host: "", port: "5060", username: "", passwordSet: false, trunkMode: "gateway" };
 
+type RecordingStatus = {
+  bytes: number;
+  bytesFormatted: string;
+  freeBytes: number | null;
+  freeBytesFormatted: string | null;
+  retentionDays: number;
+  agentRecordingsAllowed: boolean;
+  recordingDisclaimerEnabled: boolean;
+  diskWarning: boolean;
+  diskWarningMessage: string;
+};
+
 function snapshot(gateway: GatewayForm, password: string) {
   return JSON.stringify({
     trunkMode: gateway.trunkMode,
@@ -33,6 +45,8 @@ export function ConnectionPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [recordings, setRecordings] = useState<RecordingStatus | null>(null);
+  const [recordingBusy, setRecordingBusy] = useState(false);
   const actionLock = useRef(false);
 
   const dirty = useMemo(() => savedSnap.length > 0 && snapshot(gateway, password) !== savedSnap, [gateway, password, savedSnap]);
@@ -40,8 +54,12 @@ export function ConnectionPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await api<GatewayForm>("/api/admin/gateway");
+      const [data, recording] = await Promise.all([
+        api<GatewayForm>("/api/admin/gateway"),
+        api<RecordingStatus>("/api/admin/recording-status"),
+      ]);
       setGateway(data);
+      setRecordings(recording);
       setPassword("");
       setSavedSnap(snapshot(data, ""));
     } finally {
@@ -80,8 +98,33 @@ export function ConnectionPage() {
     setGateway((prev) => ({ ...prev, trunkMode: mode }));
   }
 
+  async function saveRecordingSettings(patch: {
+    agentRecordingsAllowed?: boolean;
+    recordingDisclaimerEnabled?: boolean;
+  }) {
+    setRecordingBusy(true);
+    try {
+      const updated = await api<RecordingStatus>("/api/admin/recording-settings", {
+        method: "PUT",
+        body: JSON.stringify(patch),
+      });
+      setRecordings(updated);
+      setMessage("Recording settings saved.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Recording settings could not be saved.");
+    } finally {
+      setRecordingBusy(false);
+    }
+  }
+
   return (
     <div className="admin-page stack">
+      {recordings?.diskWarning ? (
+        <div className="panel error" role="alert">
+          <strong>Recording storage warning</strong>
+          <p>{recordings.diskWarningMessage}</p>
+        </div>
+      ) : null}
       <PageHeader
         title="Connection"
         description="Where Asterisk sends outbound calls."
@@ -175,6 +218,45 @@ export function ConnectionPage() {
             </div>
           </section>
         ) : null}
+        <section className="panel stack" aria-labelledby="recording-settings-title">
+          <h2 id="recording-settings-title" className="display">
+            Call recordings
+          </h2>
+          <p className="hint">
+            Answered calls can be stored under <code>data/recordings</code>. Files are never public; play and download go
+            through signed-in API routes only.
+          </p>
+          {recordings ? (
+            <>
+              <p className="hint">
+                Storage: {recordings.bytesFormatted} used
+                {recordings.freeBytesFormatted ? ` · ${recordings.freeBytesFormatted} free on disk` : null} · retention{" "}
+                {recordings.retentionDays} days
+              </p>
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={recordings.agentRecordingsAllowed}
+                  disabled={recordingBusy || loading}
+                  onChange={(e) => void saveRecordingSettings({ agentRecordingsAllowed: e.target.checked })}
+                />
+                Allow agents to play and download their own recordings
+              </label>
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={recordings.recordingDisclaimerEnabled}
+                  disabled={recordingBusy || loading}
+                  onChange={(e) => void saveRecordingSettings({ recordingDisclaimerEnabled: e.target.checked })}
+                />
+                Play “this call may be recorded” on answered Infinix calls (requires{" "}
+                <code>custom/call-recording-notice</code> on Asterisk)
+              </label>
+            </>
+          ) : (
+            <p className="empty-state">Loading recording status…</p>
+          )}
+        </section>
       </div>
     </div>
   );

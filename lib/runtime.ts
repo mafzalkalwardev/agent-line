@@ -31,11 +31,16 @@ import { isCallOutcome } from "./outcome";
 import {
   agentRecordingsAllowed,
   diskUsageBytes,
+  formatBytes,
   getRecordingRow,
   logRecordingAccess,
+  partitionFreeBytes,
   recordingDir,
+  recordingDisclaimerEnabled,
+  recordingDiskWarning,
   recordingFileForCall,
   retentionDays,
+  setSetting,
 } from "./recordings";
 import { buildCallReport, reportToCsv } from "./reports";
 import { resolveReportRange, type ReportRangeKey } from "./report-ranges";
@@ -793,12 +798,31 @@ export class Runtime {
 
   recordingAdminStatus() {
     const dir = recordingDir(this.db);
+    const bytes = diskUsageBytes(dir);
+    const freeBytes = partitionFreeBytes(dir);
+    const warning = recordingDiskWarning(dir, bytes);
     return {
-      bytes: diskUsageBytes(dir),
+      bytes,
+      bytesFormatted: formatBytes(bytes),
+      freeBytes,
+      freeBytesFormatted: freeBytes === null ? null : formatBytes(freeBytes),
       retentionDays: retentionDays(this.db),
       agentRecordingsAllowed: agentRecordingsAllowed(this.db),
+      recordingDisclaimerEnabled: recordingDisclaimerEnabled(this.db),
       dir,
+      diskWarning: warning.warn,
+      diskWarningMessage: warning.message,
     };
+  }
+
+  updateRecordingSettings(patch: { agentRecordingsAllowed?: boolean; recordingDisclaimerEnabled?: boolean }) {
+    if (patch.agentRecordingsAllowed !== undefined) {
+      setSetting(this.db, "agent_recordings_allowed", patch.agentRecordingsAllowed ? "1" : "0");
+    }
+    if (patch.recordingDisclaimerEnabled !== undefined) {
+      setSetting(this.db, "recording_disclaimer_enabled", patch.recordingDisclaimerEnabled ? "1" : "0");
+    }
+    return this.recordingAdminStatus();
   }
 
   resetAgentPassword(id: number) {

@@ -151,6 +151,20 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       requireAdmin(user);
       return json(runtime.recordingAdminStatus());
     }
+    if (path === "admin/recording-settings" && method === "PUT") {
+      requireAdmin(user);
+      const body = await readJson(request);
+      return json(
+        runtime.updateRecordingSettings({
+          agentRecordingsAllowed:
+            body.agentRecordingsAllowed === undefined ? undefined : body.agentRecordingsAllowed === true,
+          recordingDisclaimerEnabled:
+            body.recordingDisclaimerEnabled === undefined
+              ? undefined
+              : body.recordingDisclaimerEnabled === true,
+        }),
+      );
+    }
     if (path === "admin/agents" && method === "GET") {
       requireAdmin(user);
       return json({

@@ -31,6 +31,50 @@ export function recordingFileForCall(callId: number, dir: string): string {
   return path.join(dir, `call-${callId}-${Date.now()}.wav`);
 }
 
+/** Warn when recordings exceed this or partition free space falls below the floor. */
+export const RECORDING_WARN_USAGE_BYTES = 5 * 1024 ** 3;
+export const RECORDING_WARN_FREE_BYTES = 1024 ** 3;
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+}
+
+export function partitionFreeBytes(dir: string): number | null {
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const stat = fs.statfsSync(dir);
+    return stat.bfree * stat.bsize;
+  } catch {
+    return null;
+  }
+}
+
+export function recordingDiskWarning(dir: string, usageBytes: number): { warn: boolean; message: string } {
+  const free = partitionFreeBytes(dir);
+  if (free !== null && free < RECORDING_WARN_FREE_BYTES) {
+    return {
+      warn: true,
+      message: `Low disk space on the server (${formatBytes(free)} free). Prune or expand storage before recordings fail.`,
+    };
+  }
+  if (usageBytes >= RECORDING_WARN_USAGE_BYTES) {
+    return {
+      warn: true,
+      message: `Call recordings use ${formatBytes(usageBytes)} (over ${formatBytes(RECORDING_WARN_USAGE_BYTES)}). Check retention or free disk.`,
+    };
+  }
+  return { warn: false, message: "" };
+}
+
+export function setSetting(db: AppDb, key: string, value: string): void {
+  const existing = db.select().from(settings).where(eq(settings.key, key)).get();
+  if (existing) db.update(settings).set({ value }).where(eq(settings.key, key)).run();
+  else db.insert(settings).values({ key, value }).run();
+}
+
 export function diskUsageBytes(dir: string): number {
   if (!fs.existsSync(dir)) return 0;
   let total = 0;
