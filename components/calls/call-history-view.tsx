@@ -7,7 +7,7 @@ import { CallResultBadge } from "@/components/ui/call-result-badge";
 import { callDirectionLabel } from "@/lib/call-result";
 import { formatFriendlyDateTime } from "@/lib/format-call-time";
 import { ZERO_ANSWERED_DURATION_HELP, zeroAnsweredDurationReason } from "@/lib/call-duration";
-import { formatTalk } from "@/lib/stats";
+import { formatTalk, talkSeconds } from "@/lib/stats";
 import { verifiedTalkSeconds } from "@/lib/talk-time";
 import { CallOutcomeEditor, RecordingActions } from "@/components/calls/call-outcome-editor";
 import { PageHeader } from "@/components/ui/page-header";
