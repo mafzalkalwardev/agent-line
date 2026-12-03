@@ -23,6 +23,11 @@ describe("Asterisk channel selection", () => {
     await expect(asteriskHasChannel(execute, "PJSIP/infinix-00000099")).resolves.toBe(false);
   });
 
+  it("hangs up infinix-media-only leg after Local legs are gone", () => {
+    const listed = "PJSIP/infinix-00000005!infinix-media!s!1!Up!AudioSocket!!";
+    expect(hangupChannelsForCall(listed, "outbound", "infinix", ["03001234567"])).toEqual(["PJSIP/infinix-00000005"]);
+  });
+
   it("hangs up every infinix outbound leg including unmatched PJSIP caller ID", () => {
     const listed = [
       "Local/01-923033172969@infinix-out-00000002;1!line-hold!s!1!Up!Playback!",

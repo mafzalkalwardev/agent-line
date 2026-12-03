@@ -5,7 +5,7 @@ import { eq, isNull } from "drizzle-orm";
 import { audioExten, audioUuid, callIdFromUuid } from "./audio-id";
 import { AmiClient, type AmiFrame } from "./ami";
 import { writeAsteriskGenerated } from "./asterisk-files";
-import { startCallAudio, stopCallAudio } from "./call-audio-server";
+import { hangupCallAudio, startCallAudio, stopCallAudio } from "./call-audio-server";
 import { hashPassword, readSession, signSession, sipPassword, verifyPassword } from "./auth";
 import { initialBoard, reduceBoard, toHuntChannels, type BoardChannel } from "./board";
 import { findCustomerByCaller } from "./customers";
@@ -19,6 +19,7 @@ import { parseNumber } from "./numbers";
 import { originateFields, planOutbound, simulateExtension, type TrunkMode } from "./outbound";
 import {
   asteriskHasChannel,
+  everyInfinixOutboundChannel,
   listedHasLineChannel,
   hangupChannelsForCall,
   matchingLineChannels,
@@ -454,8 +455,21 @@ export class Runtime {
         for (const channel of channels) {
           await this.dropLine(channel);
         }
+        if (this.trunkMode() === "infinix" && call.direction === "outbound") {
+          for (let pass = 0; pass < 3; pass += 1) {
+            const snapshot = await asteriskQuery("core show channels concise");
+            const extra = everyInfinixOutboundChannel(snapshot ?? "");
+            if (extra.length === 0) break;
+            console.log(`call ${id} hangup pass ${pass + 1} infinix legs ${extra.join(", ")}`);
+            for (const channel of extra) await this.dropLine(channel);
+          }
+        }
+        hangupCallAudio(audioUuid(id));
         const after = await asteriskQuery("core show channels concise");
-        const stillMatched = hangupChannelsForCall(after ?? "", call.direction, this.trunkMode(), targets);
+        const stillMatched =
+          this.trunkMode() === "infinix" && call.direction === "outbound"
+            ? everyInfinixOutboundChannel(after ?? "")
+            : hangupChannelsForCall(after ?? "", call.direction, this.trunkMode(), targets);
         if (stillMatched.length > 0) {
           throw new HttpError(503, "hangup_pending", "Asterisk has not confirmed the call ended. You can retry Hang up.");
         }
@@ -818,6 +832,7 @@ export class Runtime {
       })();
       return;
     }
+    hangupCallAudio(audioUuid(id));
     const resolvedDisposition = this.resolveFinishDisposition(id, disposition, call);
     this.db
       .update(calls)

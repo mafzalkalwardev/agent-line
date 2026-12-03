@@ -83,19 +83,16 @@ export function matchingLineChannels(
   ];
 }
 
-/** Channels that must hang up for desk Hang up on an Infinix outbound call (GSM leg is PJSIP/infinix). */
-/** Local ;1/;2 pair plus every PJSIP/infinix leg while an outbound dial is up. */
-export function infinixOutboundHangupLegs(listed: string, matched: string[]): string[] {
-  if (matched.length === 0) return [];
+/** Every Asterisk channel involved in an Infinix outbound dial (GSM + Local legs). */
+export function everyInfinixOutboundChannel(listed: string): string[] {
   const legs = new Set<string>();
-  const localBases = new Set(
-    matched.filter((name) => name.startsWith("Local/")).map((name) => name.replace(/;\d$/, "")),
-  );
   for (const line of listed.split("\n")) {
-    const name = line.split("!")[0]?.trim() || "";
+    const fields = line.split("!");
+    const name = fields[0]?.trim() || "";
+    const context = fields[1] || "";
     if (!name) continue;
     if (name.startsWith("PJSIP/infinix")) legs.add(name);
-    if (name.startsWith("Local/") && localBases.has(name.replace(/;\d$/, ""))) legs.add(name);
+    if (name.startsWith("Local/") && OUTBOUND_INFINIX_CONTEXTS.has(context)) legs.add(name);
   }
   return [...legs];
 }
@@ -112,21 +109,7 @@ export function hangupChannelsForCall(
   const matched = matchingLineChannels(listed, direction, mode, targetNumbers);
   for (const name of matched) channels.add(name);
   if (mode === "infinix" && direction === "outbound") {
-    const normalizedTargets = new Set(targetNumbers.map((number) => number.replace(/\D/g, "")).filter(Boolean));
-    const pjsip = listed
-      .split("\n")
-      .map((line) => line.split("!"))
-      .filter((fields) => (fields[0]?.trim() || "").startsWith("PJSIP/infinix"))
-      .filter((fields) => {
-        const callerDigits = (fields[7] || "").replace(/\D/g, "");
-        return normalizedTargets.has(callerDigits) || [...normalizedTargets].some((n) => (fields[0] || "").includes(n));
-      })
-      .map((fields) => fields[0]?.trim())
-      .filter((name): name is string => Boolean(name));
-    for (const name of pjsip) channels.add(name);
-    if (matched.length > 0) {
-      for (const name of infinixOutboundHangupLegs(listed, matched)) channels.add(name);
-    }
+    for (const name of everyInfinixOutboundChannel(listed)) channels.add(name);
   }
   return [...channels];
 }

@@ -21,6 +21,8 @@ interface Room {
   pump?: NodeJS.Timeout;
   frames: number;
   peak: number;
+  upFrames: number;
+  upPeak: number;
 }
 
 const rooms = new Map<string, Room>();
@@ -30,7 +32,7 @@ let web: http.Server | null = null;
 function roomFor(uuid: string): Room {
   const existing = rooms.get(uuid);
   if (existing) return existing;
-  const created: Room = { browsers: new Set(), mic: Buffer.alloc(0), frames: 0, peak: 0 };
+  const created: Room = { browsers: new Set(), mic: Buffer.alloc(0), frames: 0, peak: 0, upFrames: 0, upPeak: 0 };
   rooms.set(uuid, created);
   return created;
 }
@@ -42,10 +44,29 @@ function pump(room: Room): void {
   if (room.mic.length >= FRAME_BYTES) {
     frame = room.mic.subarray(0, FRAME_BYTES);
     room.mic = Buffer.from(room.mic.subarray(FRAME_BYTES));
+    room.upFrames += 1;
+    for (let i = 0; i + 1 < frame.length; i += 32) {
+      const sample = Math.abs(frame.readInt16LE(i));
+      if (sample > room.upPeak) room.upPeak = sample;
+    }
+    if (room.upFrames === 25 || room.upFrames % 250 === 0) {
+      console.log(`audio upstream frames ${room.upFrames} peak ${room.upPeak}`);
+    }
   } else {
     frame = quiet;
   }
   if (socket.writableLength < 65536) socket.write(encodePacket(AUDIO_KIND, frame));
+}
+
+/** Tell Asterisk to leave AudioSocket when the desk ends a call. */
+export function hangupCallAudio(callUuid: string): void {
+  const room = rooms.get(callUuid);
+  if (!room) return;
+  if (room.asterisk) releaseAsterisk(room.asterisk);
+  if (room.pump) clearInterval(room.pump);
+  room.pump = undefined;
+  room.asterisk = undefined;
+  rooms.delete(callUuid);
 }
 
 function startPump(room: Room): void {
