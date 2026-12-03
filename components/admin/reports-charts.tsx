@@ -98,11 +98,15 @@ function BarChart({
   rows: { label: string; value: number; tip: string }[];
   unit?: string;
 }) {
+  const total = rows.reduce((sum, row) => sum + row.value, 0);
   const max = Math.max(1, ...rows.map((row) => row.value));
   const width = Math.max(rows.length * 32, 32);
   return (
     <figure className="chart-card">
       <figcaption className="display">{title}</figcaption>
+      {total === 0 ? (
+        <p className="empty-state chart-empty">No activity in this period yet. Charts fill in after the first calls today.</p>
+      ) : (
       <svg role="img" aria-label={title} viewBox={`0 0 ${width} 140`} className="chart">
         {rows.map((row, index) => {
           const height = row.value === 0 ? 0 : Math.max(4, (row.value / max) * 96);
@@ -124,6 +128,7 @@ function BarChart({
           );
         })}
       </svg>
+      )}
     </figure>
   );
 }

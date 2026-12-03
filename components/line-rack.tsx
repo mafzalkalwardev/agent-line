@@ -22,10 +22,15 @@ export function LineRack({
   const configured = useMemo(() => channels.filter((c) => c.e164), [channels]);
   const unconfigured = useMemo(() => channels.filter((c) => !c.e164), [channels]);
   const freeCount = configured.filter((c) => c.state === "idle").length;
+  const manyLines = configured.length > 6;
   const visible =
-    showAll || unconfigured.length === 0
+    showAll
       ? channels
-      : channels.filter((c) => c.e164 && (c.slot === mySlot || c.state !== "idle"));
+      : unconfigured.length > 0
+        ? channels.filter((c) => c.e164 && (c.slot === mySlot || c.state !== "idle"))
+        : manyLines
+          ? channels.filter((c) => c.slot === mySlot || c.state !== "idle")
+          : channels;
 
   return (
     <aside className="rack-panel panel stack agent-rail" aria-label="Team phone lines">
@@ -53,9 +58,15 @@ export function LineRack({
         ))}
         {channels.length === 0 ? <p className="hint">Waiting for line board…</p> : null}
       </div>
-      {unconfigured.length > 0 ? (
+      {unconfigured.length > 0 || manyLines ? (
         <button type="button" className="btn-quiet rack-toggle" onClick={() => setShowAll((open) => !open)}>
-          {showAll ? "Hide empty slots" : `Show ${unconfigured.length} empty slot${unconfigured.length === 1 ? "" : "s"}`}
+          {showAll
+            ? manyLines && unconfigured.length === 0
+              ? "Show fewer lines"
+              : "Hide empty slots"
+            : unconfigured.length > 0
+              ? `Show ${unconfigured.length} empty slot${unconfigured.length === 1 ? "" : "s"}`
+              : `Show all ${configured.length} lines`}
         </button>
       ) : null}
       <p className="rack-connection hint">
