@@ -41,7 +41,8 @@ function CopyButton({ text, label }: { text: string; label: string }) {
     <button
       type="button"
       className="setup-copy"
-      onClick={() => {
+      onClick={(event) => {
+        event.stopPropagation();
         void navigator.clipboard?.writeText(text).then(() => {
           setCopied(true);
           window.setTimeout(() => setCopied(false), 1600);
@@ -57,30 +58,59 @@ function StepCard({
   step,
   index,
   checked,
-  expanded,
+  open,
+  onOpen,
   onToggleCheck,
 }: {
   step: GuideStep;
   index: number;
   checked: boolean;
-  expanded: boolean;
+  open: boolean;
+  onOpen: () => void;
   onToggleCheck: () => void;
 }) {
   return (
-    <article className={`panel setup-step ${checked ? "is-done" : ""}`}>
+    <article className={`panel setup-step ${checked ? "is-done" : ""} ${open ? "is-open" : ""}`}>
       <div className="setup-step-head">
-        <label className="setup-check">
-          <input type="checkbox" checked={checked} onChange={onToggleCheck} aria-label={`Mark step ${index + 1} done`} />
-          <span className="setup-step-num">{index + 1}</span>
+        <label
+          className="setup-check"
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <input
+            type="checkbox"
+            checked={checked}
+            onChange={(event) => {
+              event.stopPropagation();
+              onToggleCheck();
+            }}
+            aria-label={`Mark step ${index + 1} done`}
+          />
         </label>
-        <div className="setup-step-toggle" aria-expanded={expanded}>
-          <strong>{step.title}</strong>
-          <span className="hint">{step.summary}</span>
-        </div>
+        <button type="button" className="setup-step-toggle" onClick={onOpen} aria-expanded={open}>
+          <span className="setup-step-num" aria-hidden>
+            {index + 1}
+          </span>
+          <span className="setup-step-text">
+            <strong>{step.title}</strong>
+            <span className="hint">{step.summary}</span>
+          </span>
+        </button>
       </div>
-      {expanded ? (
+      {open ? (
         <div className="setup-step-body stack">
           <p>{step.do}</p>
+          {step.links?.length ? (
+            <ul className="setup-links">
+              {step.links.map((link) => (
+                <li key={link.href}>
+                  <a href={link.href} target="_blank" rel="noopener noreferrer">
+                    {link.label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {step.values.length > 0 ? (
             <ul className="setup-values">
               {step.values.map((line) => (
@@ -88,10 +118,7 @@ function StepCard({
               ))}
             </ul>
           ) : null}
-          <p className="setup-success">
-            <span className="setup-label">You are done when</span>
-            {step.success}
-          </p>
+          <DoneWhen text={step.success} />
           {step.copies?.map((block) => (
             <div key={block.label} className="setup-code-block">
               <p className="setup-label">{block.label}</p>
@@ -105,9 +132,18 @@ function StepCard({
   );
 }
 
+function DoneWhen({ text }: { text: string }) {
+  return (
+    <div className="setup-success">
+      <span className="setup-label setup-label-block">You are done when</span>
+      <span className="setup-success-text">{text}</span>
+    </div>
+  );
+}
+
 function FaqList({ items }: { items: { question: string; answer: string }[] }) {
   return (
-    <header className="stack setup-faq">
+    <section className="stack setup-faq">
       <h2 className="display setup-section-title">Common problems</h2>
       {items.map((item) => (
         <details key={item.question} className="panel setup-faq-item">
@@ -115,8 +151,17 @@ function FaqList({ items }: { items: { question: string; answer: string }[] }) {
           <p>{item.answer}</p>
         </details>
       ))}
-    </header>
+    </section>
   );
+}
+
+function sectionDone(steps: GuideStep[], checks: Record<string, boolean>) {
+  const done = steps.filter((s) => checks[s.id]).length;
+  return { done, total: steps.length };
+}
+
+function defaultOpenId(steps: GuideStep[], checks: Record<string, boolean>): string | undefined {
+  return steps.find((s) => !checks[s.id])?.id ?? steps[steps.length - 1]?.id;
 }
 
 export function SetupGuidePage() {
@@ -129,7 +174,8 @@ export function SetupGuidePage() {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [loading, setLoading] = useState(true);
   const [checks, setChecks] = useState<Record<string, boolean>>({});
-  const [techOpen, setTechOpen] = useState(true);
+  const [openTechId, setOpenTechId] = useState<string | null>(null);
+  const [openShopId, setOpenShopId] = useState<string | null>(null);
 
   const loadStatus = useCallback(async () => {
     setLoading(true);
@@ -154,20 +200,18 @@ export function SetupGuidePage() {
 
   useEffect(() => {
     setChecks(loadChecks(tab));
+    setOpenTechId(null);
+    setOpenShopId(null);
   }, [tab]);
 
   const configuredLines = channels.filter((c) => c.e164).length;
   const primaryConfigured = channels.some((c) => c.isPrimary && c.e164);
 
-  const firstOpenId = useMemo(() => {
-    const next = ordered.find((s) => !checks[s.id]);
-    return next?.id ?? ordered[ordered.length - 1]?.id;
-  }, [ordered, checks]);
+  const techProgress = useMemo(() => sectionDone(track.techSteps, checks), [track.techSteps, checks]);
+  const shopProgress = useMemo(() => sectionDone(track.shopSteps, checks), [track.shopSteps, checks]);
 
-  useEffect(() => {
-    const unfinished = ordered.find((s) => !checks[s.id]);
-    if (unfinished?.section === "tech") setTechOpen(true);
-  }, [tab, ordered, checks]);
+  const techOpenId = openTechId ?? defaultOpenId(track.techSteps, checks);
+  const shopOpenId = openShopId ?? defaultOpenId(track.shopSteps, checks);
 
   const doneCount = ordered.filter((s) => checks[s.id]).length;
   const progress = ordered.length ? Math.round((doneCount / ordered.length) * 100) : 0;
@@ -216,14 +260,20 @@ export function SetupGuidePage() {
     });
   }
 
-  function renderSteps(steps: GuideStep[], offset: number) {
+  function renderSteps(
+    steps: GuideStep[],
+    offset: number,
+    openId: string | undefined,
+    onOpen: (id: string) => void,
+  ) {
     return steps.map((step, i) => (
       <StepCard
         key={step.id}
         step={step}
         index={offset + i}
         checked={Boolean(checks[step.id])}
-        expanded={step.id === firstOpenId}
+        open={step.id === openId}
+        onOpen={() => onOpen(step.id)}
         onToggleCheck={() => toggleCheck(step.id)}
       />
     ));
@@ -258,10 +308,8 @@ export function SetupGuidePage() {
       </div>
 
       <section className="panel setup-status" aria-live="polite">
-        <p className="setup-status-main">
-          <strong>{statusLine.label}</strong>
-          {statusLine.next ? <span className="hint"> {statusLine.next}</span> : null}
-        </p>
+        <p className="setup-status-label">{statusLine.label}</p>
+        {statusLine.next ? <p className="setup-status-next">{statusLine.next}</p> : null}
         <p className="hint setup-quick-links">
           <Link href="/admin/connection">Connection</Link>
           {" · "}
@@ -273,8 +321,10 @@ export function SetupGuidePage() {
 
       <div className="setup-progress-wrap">
         <div className="setup-progress-label">
-          <span>Progress on this device</span>
-          <span>{doneCount} of {ordered.length} steps</span>
+          <span>Overall progress on this device</span>
+          <span>
+            {doneCount} of {ordered.length} steps
+          </span>
         </div>
         <div className="setup-progress-track" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
           <div className="setup-progress-fill" style={{ width: `${progress}%` }} />
@@ -292,13 +342,14 @@ export function SetupGuidePage() {
         </ul>
       </section>
 
-      <details
-        className="panel setup-tech-block"
-        open={techOpen}
-        onToggle={(event) => setTechOpen((event.currentTarget as HTMLDetailsElement).open)}
-      >
+      <details className="panel setup-tech-block">
         <summary className="setup-tech-summary">
-          <strong>Technician setup</strong>
+          <span className="setup-tech-summary-row">
+            <strong>Technician setup</strong>
+            <span className="setup-section-progress">
+              {techProgress.done} of {techProgress.total} done
+            </span>
+          </span>
           <span className="hint">Do this first. Server, link, and firewall.</span>
         </summary>
         <div className="stack setup-tech-inner">
@@ -307,13 +358,18 @@ export function SetupGuidePage() {
               <li key={item}>{item}</li>
             ))}
           </ul>
-          {renderSteps(track.techSteps, 0)}
+          {renderSteps(track.techSteps, 0, techOpenId, setOpenTechId)}
         </div>
       </details>
 
       <section className="stack">
-        <h2 className="display setup-section-title">Shop setup</h2>
-        {renderSteps(track.shopSteps, track.techSteps.length)}
+        <div className="setup-section-head">
+          <h2 className="display setup-section-title">Shop setup</h2>
+          <span className="setup-section-progress">
+            {shopProgress.done} of {shopProgress.total} done
+          </span>
+        </div>
+        {renderSteps(track.shopSteps, track.techSteps.length, shopOpenId, setOpenShopId)}
       </section>
 
       <FaqList items={track.faq} />

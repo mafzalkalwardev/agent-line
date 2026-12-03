@@ -8,8 +8,13 @@ export type GuideStep = {
   values: string[];
   success: string;
   copies?: { label: string; text: string }[];
+  links?: { label: string; href: string }[];
   section: "shop" | "tech";
 };
+
+/** Documented in upstream Voice SIP Agent README; not on Google Play. */
+export const VOICE_SIP_AGENT_RELEASES = "https://github.com/sparkcyf/android-voice-sip-agent/releases";
+export const SHIZUKU_RELEASES = "https://github.com/RikkaApps/Shizuku/releases";
 
 export type FaqItem = {
   question: string;
@@ -34,12 +39,12 @@ const androidTrack: SetupTrack = {
   pageDescription:
     "Connect your shop Android phone to Agent Line. Your technician must finish the server and laptop link first. Then you can finish the steps below.",
   beforeYouStart:
-    "Ask your technician to complete the Technician setup block before you rely on calls. Shop steps use the portal only. Progress is saved in this browser.",
+    "Your technician must finish Technician setup before calls will work. Shop setup mixes the portal, the phone, and shop Wi-Fi. Progress is saved in this browser only.",
   shopRequirements: [
     "An Android phone with one or two working SIM cards.",
     "The phone and the office laptop on the same shop Wi-Fi.",
-    "Voice SIP Agent installed on the phone (from the app store).",
-    "An admin login to this portal.",
+    "Voice SIP Agent and Shizuku installed on the phone (APK from the project’s GitHub releases, not Google Play).",
+    "An admin login to this portal for Connection, SIM lines, and Agents.",
   ],
   techRequirements: [
     "The hosted Agent Line server (VPS) with Asterisk running.",
@@ -57,6 +62,12 @@ const androidTrack: SetupTrack = {
       do: "On the hosted server, set the environment variable for the Infinix phone password. Use a long random value. Do not put it in the portal or in chat.",
       values: ["Login name the phone will use: infinix", "Password: only on the server environment"],
       success: "In Connection, the Infinix card shows that the account is configured on the server.",
+      copies: [
+        {
+          label: "Server environment line",
+          text: "INFINIX_SIP_PASSWORD=YOUR_LONG_RANDOM_PASSWORD",
+        },
+      ],
     },
     {
       id: "tech-relay-server",
@@ -66,6 +77,10 @@ const androidTrack: SetupTrack = {
       do: "Confirm the sip-bridge service on the server is running and left up during shop hours. Restart only when the technician says so.",
       values: ["Service name on the server: sip-bridge"],
       success: "Technician sees relay activity in server logs during a test.",
+      copies: [
+        { label: "Check relay service", text: "sudo systemctl status sip-bridge" },
+        { label: "Follow relay logs", text: "sudo journalctl -u sip-bridge -f" },
+      ],
     },
     {
       id: "tech-laptop-bridge",
@@ -100,6 +115,12 @@ const androidTrack: SetupTrack = {
         "If your shop router uses a different range, the bridge tool must be updated before calls will work",
       ],
       success: "No firewall error in the bridge window after you approve access.",
+      copies: [
+        {
+          label: "Run bridge without auto-firewall (technician only)",
+          text: "python sip-bridge.py --key siprelay.key --no-firewall",
+        },
+      ],
     },
     {
       id: "tech-cert",
@@ -109,6 +130,12 @@ const androidTrack: SetupTrack = {
       do: "On each computer agents use, open the secure status page on your phone system port once and accept the browser warning.",
       values: ["Ask your technician for the exact status page URL for your server"],
       success: "Agents no longer see Phone system offline when the server is healthy.",
+      copies: [
+        {
+          label: "Open in agent browser once",
+          text: "https://YOUR_SERVER_HOST:8089/httpstatus",
+        },
+      ],
     },
     {
       id: "tech-vsa-provision",
@@ -120,8 +147,16 @@ const androidTrack: SetupTrack = {
       success: "Voice SIP Agent status shows SIP ready and direct telephone audio.",
       copies: [
         {
-          label: "Manual audio tune (technician)",
+          label: "Set direct telephone audio",
           text: "adb shell am broadcast -n io.github.sparkcyf.voicesipagent/io.github.sparkcyf.voicesipagent.app.AdbControlReceiver --es op provision --ei audio_method 2",
+        },
+        {
+          label: "Unmute earpiece",
+          text: "adb shell am broadcast -n io.github.sparkcyf.voicesipagent/io.github.sparkcyf.voicesipagent.app.AdbControlReceiver --es op earpiece-mute --ez on false",
+        },
+        {
+          label: "Read app status",
+          text: "adb shell am broadcast -n io.github.sparkcyf.voicesipagent/io.github.sparkcyf.voicesipagent.app.AdbControlReceiver --es op status",
         },
       ],
     },
@@ -150,12 +185,16 @@ const androidTrack: SetupTrack = {
     {
       id: "shop-vsa",
       section: "shop",
-      title: "Install and open Voice SIP Agent",
-      summary: "This app carries calls on the phone.",
-      do: "Install Voice SIP Agent from the app store. Open it. After the technician starts the laptop link, check that the app shows registered or ready.",
+      title: "Install Shizuku and Voice SIP Agent",
+      summary: "Download APKs from GitHub. This app is not on Google Play.",
+      do: "On the phone, install and start Shizuku using wireless debugging or USB, as its instructions explain. Download the latest Voice SIP Agent APK from the project releases page and install it. Open Voice SIP Agent, grant Shizuku in Health, and wait until the technician’s laptop link is running. Check that the app shows registered or ready.",
       values: [
         "Do not change takeover or audio settings during an active call",
         "If audio fails, ask the technician to rerun the phone tune step",
+      ],
+      links: [
+        { label: "Shizuku releases", href: SHIZUKU_RELEASES },
+        { label: "Voice SIP Agent releases", href: VOICE_SIP_AGENT_RELEASES },
       ],
       success: "The app shows it is registered and idle.",
     },
@@ -254,6 +293,7 @@ const gatewayTrack: SetupTrack = {
       do: "Give the gateway a fixed LAN address. Place Asterisk on the same LAN or on a VPN that can see that address.",
       values: ["Typical gateway address pattern: 192.168.x.x on office routers"],
       success: "Technician can ping or open the gateway admin page from the Asterisk host.",
+      copies: [{ label: "Example ping", text: "ping YOUR_GATEWAY_LAN_IP" }],
     },
     {
       id: "tech-gw-ports",
@@ -273,6 +313,12 @@ const gatewayTrack: SetupTrack = {
       do: "In the gateway admin, set SIP server to your Asterisk host, port 5060 unless your manual says otherwise, and the username and password you will save in the portal.",
       values: ["Use G.711 voice codecs if offered"],
       success: "Gateway status shows linked or registered toward your server.",
+      copies: [
+        {
+          label: "Typical gateway SIP fields",
+          text: "SIP server: YOUR_ASTERISK_HOST\nSIP port: 5060\nUsername: YOUR_GATEWAY_SIP_USER\nPassword: YOUR_GATEWAY_SIP_PASSWORD",
+        },
+      ],
     },
   ],
   shopSteps: [
@@ -358,5 +404,5 @@ export function allSteps(track: SetupTrack): GuideStep[] {
 }
 
 export function stepStorageKey(tab: SetupTab): string {
-  return `agent-line-setup-guide-v2-${tab}`;
+  return `agent-line-setup-guide-v3-${tab}`;
 }
