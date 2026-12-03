@@ -1,6 +1,6 @@
 # Infinix X697 call-audio capture fix (in-app tap + shell delegation)
 
-Status 2026-12-02 7:20pm ET: installed on the handset, idle, **not yet proven on an answered call**.
+Status 2026-12-02 7:07pm ET: installed on the handset, idle, **not yet proven on an answered call**.
 #7/#8 stay open until an answered call holds 60 s with phone RTP > 250.
 
 ## Device
