@@ -97,6 +97,37 @@ describe("planOutbound", () => {
     expect(originateFields("gateway", "shop", "PJSIP/1*03009998877@gateway", "03001111111").Channel).toBe("PJSIP/shop");
   });
 
+  it("dials a redeemed gateway phone on its own line and leaves the laptop path for the others", () => {
+    const plan = planOutbound({
+      rawNumber: "+923009998877",
+      confirmInternational: false,
+      channels: [
+        ...channels(),
+        { slot: 3, e164: "+923003333333", dialPrefix: "", isPrimary: false, busy: false },
+      ],
+      mode: "infinix",
+      ownSlot: 3,
+      gatewayPhoneSlots: [3],
+    });
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(plan.dial.target).toBe("Local/03-03009998877@gw-out");
+    expect(originateFields("infinix", "shop", plan.dial.target, plan.dial.callerId).Channel).toBe(
+      "Local/03-03009998877@gw-out/n",
+    );
+    const laptop = planOutbound({
+      rawNumber: "+923009998877",
+      confirmInternational: false,
+      channels: channels(),
+      mode: "infinix",
+      ownSlot: 2,
+      gatewayPhoneSlots: [3],
+    });
+    expect(laptop.ok).toBe(true);
+    if (!laptop.ok) return;
+    expect(laptop.dial.target).toBe("Local/02-03009998877@infinix-out");
+  });
+
   it("keeps the second Infinix SIM idle while the phone is already bridging", () => {
     const plan = planOutbound({
       rawNumber: "03009998877",

@@ -11,6 +11,7 @@ describe("Asterisk channel selection", () => {
   it("accepts only known Agent Line channels", () => {
     expect(isLineChannel("PJSIP/infinix-00000001")).toBe(true);
     expect(isLineChannel("Local/01-03001234567@infinix-out-00000002;1")).toBe(true);
+    expect(isLineChannel("PJSIP/gw03-00000005")).toBe(true);
     expect(isLineChannel("PJSIP/alice-00000003")).toBe(false);
     expect(isLineChannel("Local/100@default-00000004;1")).toBe(false);
   });
@@ -21,6 +22,20 @@ describe("Asterisk channel selection", () => {
     );
     await expect(asteriskHasChannel(execute, "PJSIP/infinix-00000001")).resolves.toBe(true);
     await expect(asteriskHasChannel(execute, "PJSIP/infinix-00000099")).resolves.toBe(false);
+  });
+
+  it("hangs up only the gateway phone for that number", () => {
+    const listed = [
+      "Local/03-03001234567@gw-out-00000002;2!gw-out!03001234567!1!Up!Dial!",
+      "PJSIP/gw03-00000005!gw-media!s!1!Up!AudioSocket!!",
+      "PJSIP/infinix-00000009!infinix-media!s!1!Up!AudioSocket!!",
+      "Local/01-03009998877@infinix-out-00000008;2!infinix-out!0103009998877!1!Up!Dial!",
+    ].join("\n");
+    const hangup = hangupChannelsForCall(listed, "outbound", "infinix", ["03001234567"]);
+    expect(hangup).toEqual(["Local/03-03001234567@gw-out-00000002;2", "PJSIP/gw03-00000005"]);
+    expect(matchingLineChannels(listed, "inbound", "infinix", ["03001112222"])).toEqual([]);
+    const inbound = "PJSIP/gw04-00000001!gw-in!s!1!Up!Wait!!03001112222";
+    expect(matchingLineChannels(inbound, "inbound", "infinix", ["03001112222"])).toEqual(["PJSIP/gw04-00000001"]);
   });
 
   it("hangs up infinix-media-only leg after Local legs are gone", () => {

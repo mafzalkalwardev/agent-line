@@ -14,6 +14,19 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       return json({ user: result.user }, 200, { "Set-Cookie": sessionCookie(result.token) });
     }
     if (path === "logout" && method === "POST") return json({ ok: true }, 200, { "Set-Cookie": clearCookie() });
+    if (path === "gateway/provision" && method === "POST") {
+      if (tooManyProvisionAttempts(request)) {
+        return json({ error: "limited", message: "Wait a minute, then try that provisioning link again." }, 429);
+      }
+      const body = await readJson(request);
+      try {
+        return json(runtime.redeemGatewayPhone(str(body, "token"), portalHost(request), sipPort()));
+      } catch (error) {
+        noteProvisionFailure(request);
+        const message = error instanceof Error ? error.message : "That provisioning link is not valid.";
+        return json({ error: "invalid", message }, 400);
+      }
+    }
 
     const user = runtime.userFromToken(tokenFromRequest(request));
     if (!user) throw new HttpError(401, "unauthorized", "Sign in again.");
@@ -237,6 +250,38 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       });
       return json({ channels: runtime.saveSims(sims) });
     }
+    if (path === "admin/gateway-phones" && method === "GET") {
+      requireAdmin(user);
+      return json(runtime.listGatewayPhones());
+    }
+    const gatewayPhoneProvision = path.match(/^admin\/gateway-phones\/(\d+)\/provision$/);
+    if (gatewayPhoneProvision && method === "POST") {
+      requireAdmin(user);
+      const body = await readJson(request);
+      const slot = Number(gatewayPhoneProvision[1]);
+      try {
+        return json(runtime.issueGatewayPhone(slot, {
+          transport: str(body, "transport") || "udp",
+          host: portalHost(request),
+          port: sipPort(),
+          httpsPort: httpsPort(request),
+          rotatePassword: body.rotatePassword === true,
+        }), 201);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "That line cannot be provisioned.";
+        return json({ error: "invalid", message }, 400);
+      }
+    }
+    const gatewayPhoneRemove = path.match(/^admin\/gateway-phones\/(\d+)$/);
+    if (gatewayPhoneRemove && method === "DELETE") {
+      requireAdmin(user);
+      try {
+        return json(runtime.removeGatewayPhone(Number(gatewayPhoneRemove[1])));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "That line cannot be removed.";
+        return json({ error: "invalid", message }, 400);
+      }
+    }
     if (path === "admin/gateway" && method === "GET") {
       requireAdmin(user);
       return json(runtime.gatewayStatus());
@@ -346,6 +391,63 @@ function str(body: Record<string, unknown>, key: string): string {
 function num(body: Record<string, unknown>, key: string): number | undefined {
   const value = body[key];
   return typeof value === "number" && Number.isInteger(value) ? value : undefined;
+}
+
+const provisionFailures = new Map<string, { count: number; reset: number }>();
+
+function clientKey(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  return forwarded || "local";
+}
+
+function tooManyProvisionAttempts(request: Request): boolean {
+  const entry = provisionFailures.get(clientKey(request));
+  if (!entry || entry.reset < Date.now()) return false;
+  return entry.count >= 20;
+}
+
+function noteProvisionFailure(request: Request): void {
+  const key = clientKey(request);
+  const current = provisionFailures.get(key);
+  const now = Date.now();
+  if (!current || current.reset < now) {
+    provisionFailures.set(key, { count: 1, reset: now + 10 * 60 * 1000 });
+    return;
+  }
+  current.count += 1;
+}
+
+function portalHost(request: Request): string {
+  const explicit = process.env.PORTAL_PUBLIC_ORIGIN;
+  if (explicit) {
+    try {
+      return new URL(explicit).hostname;
+    } catch {
+      // Fall through to the request host.
+    }
+  }
+  const configured = process.env.ASTERISK_PUBLIC_HOST;
+  if (configured && configured !== "0.0.0.0") return configured;
+  return new URL(request.url).hostname || "127.0.0.1";
+}
+
+function httpsPort(request: Request): number | undefined {
+  const explicit = process.env.PORTAL_PUBLIC_ORIGIN;
+  if (explicit) {
+    try {
+      const url = new URL(explicit);
+      const port = url.port ? Number(url.port) : undefined;
+      return port && port !== 443 ? port : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+function sipPort(): number {
+  const port = Number(process.env.ASTERISK_SIP_PORT || 5060);
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : 5060;
 }
 
 function wssUrl(request: Request): string {

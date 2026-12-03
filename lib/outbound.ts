@@ -14,12 +14,19 @@ export function nationalCallerId(e164: string): string {
   return parsed.gateway;
 }
 
-export function buildDial(mode: TrunkMode, sim: HuntChannel, gatewayNumber: string): DialPlan {
+export function buildDial(
+  mode: TrunkMode,
+  sim: HuntChannel,
+  gatewayNumber: string,
+  gatewayPhoneSlots: number[] = [],
+): DialPlan {
   const callerId = nationalCallerId(sim.e164);
   if (mode === "simulate") return { target: "Local/s@simulate-trunk", callerId };
   if (mode === "infinix") {
     const slot = String(sim.slot).padStart(2, "0");
-    return { target: `Local/${slot}-${gatewayNumber}@infinix-out`, callerId };
+    // A redeemed Agent Line Gateway phone owns this desk line. Other lines stay on the laptop.
+    const context = gatewayPhoneSlots.includes(sim.slot) ? "gw-out" : "infinix-out";
+    return { target: `Local/${slot}-${gatewayNumber}@${context}`, callerId };
   }
   return { target: `PJSIP/${sim.dialPrefix}${gatewayNumber}@gateway`, callerId };
 }
@@ -73,6 +80,7 @@ export function planOutbound(input: {
   channels: HuntChannel[];
   mode: TrunkMode;
   ownSlot?: number;
+  gatewayPhoneSlots?: number[];
 }): OutboundFailure | OutboundSuccess {
   const parsed = parseNumber(input.rawNumber);
   if (parsed.kind === "invalid") {
@@ -95,12 +103,14 @@ export function planOutbound(input: {
     sim = huntSim(input.channels);
     if (!sim) return { ok: false, reason: "lines_full", message: "All lines are full." };
   }
+  const dedicated = input.gatewayPhoneSlots?.includes(sim.slot) === true;
   if (
     input.mode === "infinix" &&
+    !dedicated &&
     sim.slot <= 2 &&
     input.channels.some((channel) => channel.slot <= 2 && channel.slot !== sim.slot && channel.busy)
   ) {
     return { ok: false, reason: "lines_full", message: "The Infinix is already on a call." };
   }
-  return { ok: true, sim, parsed, dial: buildDial(input.mode, sim, parsed.gateway) };
+  return { ok: true, sim, parsed, dial: buildDial(input.mode, sim, parsed.gateway, input.gatewayPhoneSlots ?? []) };
 }

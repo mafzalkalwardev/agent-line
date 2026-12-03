@@ -1,0 +1,183 @@
+# Agent Line Gateway
+
+Agent Line Gateway is the Android app in `android/agentline-gateway/`. A shop phone with a SIM registers to Asterisk over the internet. The owner enters the server, a username, and a password, or scans a QR. The app installs beside Voice SIP Agent (`com.induswebagency.agentline.gateway`).
+
+Asterisk remains the only SIP server. The laptop bridge (`asterisk/sip-bridge/laptop-client.py`) and the `infinix` endpoint stay in place. A desk line uses `PJSIP/gwNN` only after that phone has redeemed its provisioning token. Until then the line still dials `PJSIP/infinix`.
+
+## Install on a fresh phone, on mobile data
+
+1. Install the debug APK from the GitHub Actions artifact `agentline-gateway-debug`, or build it with the workflow below. Install Shizuku from its GitHub releases as well. Both are sideloaded, so allow install from the browser or file manager once.
+2. Open Agent Line Gateway. On the first screen, scan the desk QR, paste the `agentline://provision?...` link, or type the server, SIP port, username, and password.
+3. The QR contains `host`, `port`, `username`, `transport`, and a one-time `token`. It does not contain the SIP password. The phone sends the token to `https://<host>/api/gateway/provision` and stores the password in the Android keystore.
+4. Leave the phone on mobile data. It registers to Asterisk (UDP by default, or TCP/TLS when the QR says so), sends registration keepalives, and re-registers when the network changes between Wi-Fi and mobile data. The gateway service is a foreground service and starts again after reboot.
+5. Complete the permission steps on the next screen. The list at the bottom of that screen is the set of taps for this phone's brand.
+
+The phone must reach the portal on HTTPS and Asterisk on the SIP and RTP ports below. It does not need to be on the same LAN as a laptop.
+
+## What a person still taps
+
+Android will not grant the dialer role, the wireless-debugging pairing code, or an OEM autostart switch without a person. After Shizuku is connected, the app itself grants the microphone and phone permissions, adds the battery whitelist, and starts `CaptureDelegationInstrumentation` so call audio is recorded in the app process.
+
+| Tap | Every brand |
+| --- | --- |
+| Default phone app | One system dialog. Choose Agent Line Gateway. |
+| Notifications | One system dialog on Android 13 and later. |
+| Wireless debugging | Developer options, Wireless debugging, Pair device with pairing code. In Shizuku, enter the 6-digit code and the pairing port shown on the phone. No PC and no USB cable. |
+| Shizuku start on boot | One switch inside Shizuku, once. Wireless debugging stays on. |
+
+Brand screens that were checked:
+
+| Brand | Extra tap |
+| --- | --- |
+| Transsion (Infinix, Tecno, itel) | Phone Master, Auto-start, allow Agent Line Gateway. Lock the app in the recent-apps list if the firmware still stops it. |
+| Xiaomi, Redmi, POCO | Security, Autostart, allow the app. Battery saver, No restrictions. |
+| Oppo, Realme, OnePlus | Apps, Auto-launch, allow the app. Battery, Don't optimize. |
+| Samsung | Battery, Background usage limits, Never sleeping apps. One UI has no separate autostart list. |
+| Stock / Pixel | The system battery exemption only. |
+
+The wizard buttons open those screens when the firmware exposes them, and fall back to the app's system settings page.
+
+## Server ports
+
+Set `ASTERISK_EXTERNAL_IP` to the Oracle public address. Phones on mobile data use that address for SIP and RTP. Do not publish the AMI port.
+
+Oracle security list and `ufw`, inbound from the internet:
+
+| Port | Proto | Why |
+| --- | --- | --- |
+| 443 | TCP | Portal and `POST /api/gateway/provision` |
+| 5060 | UDP | SIP registration and calls |
+| 5060 | TCP | SIP when the phone's transport is `tcp` |
+| 5061 | TCP | SIP TLS, using the certificate generated at container start |
+| 10000–10100 | UDP | RTP, matching `asterisk/conf/rtp.conf` |
+
+Leave closed: 5038 (AMI), 8088 (Asterisk HTTP). 8089 is the agent WebRTC socket and is already part of the desk; it is not required for the gateway phones.
+
+Example:
+
+```sh
+ufw allow 443/tcp
+ufw allow 5060/udp
+ufw allow 5060/tcp
+ufw allow 5061/tcp
+ufw allow 10000:10100/udp
+```
+
+`docker-compose.yml` publishes 5060/udp, 5060/tcp, 5061/tcp, and 10000–10100/udp. AMI stays on `127.0.0.1`.
+
+Optional environment, all non-secret:
+
+- `PORTAL_PUBLIC_ORIGIN` — `https://host` written into the QR. Empty uses the host the admin request arrived on.
+- `ASTERISK_PUBLIC_HOST` — SIP host when it differs from the portal host.
+- `ASTERISK_SIP_PORT` — defaults to 5060.
+- `ASTERISK_TLS_VERIFY` — set to `1` only after the phone trusts the server certificate. Otherwise the redeem response tells the app not to verify the runtime self-signed certificate.
+
+## Provisioning API
+
+The desk UI is unchanged. These routes are for a later frontend to render the QR. Admin routes use the existing session cookie. The phone route does not.
+
+### `GET /api/admin/gateway-phones`
+
+Admin only. Lists lines 1–10 that have an account. Passwords and tokens are not included.
+
+```json
+{
+  "phones": [
+    { "slot": 1, "username": "gw01", "transport": "udp", "activated": true, "passwordSet": true, "tokenExpiresAt": null }
+  ]
+}
+```
+
+`activated` is true after the phone has redeemed a token. Outbound calls for that SIM line then use `PJSIP/gw01`. Other lines keep the laptop `infinix` route.
+
+### `POST /api/admin/gateway-phones/:slot/provision`
+
+Admin only. `:slot` is 1–10. Body:
+
+```json
+{ "transport": "udp", "rotatePassword": false }
+```
+
+`transport` is `udp`, `tcp`, or `tls`. Omitted means `udp`. `rotatePassword: true` issues a new SIP password; otherwise the same password is kept so a phone that already registered does not break.
+
+Response `201`:
+
+```json
+{
+  "slot": 1,
+  "username": "gw01",
+  "transport": "udp",
+  "host": "agentline.example",
+  "port": 5060,
+  "expiresAt": "2026-12-03T12:30:00.000Z",
+  "token": "one-time-token",
+  "uri": "agentline://provision?host=agentline.example&port=5060&username=gw01&transport=udp&token=one-time-token",
+  "qrPayload": "agentline://provision?host=agentline.example&port=5060&username=gw01&transport=udp&token=one-time-token"
+}
+```
+
+Render a QR from `qrPayload`. The same string is `uri`. There is no `password` field. The token expires in 30 minutes and works once.
+
+The SIP account is written to gitignored `asterisk/generated/pjsip_gateway.conf` with `rewrite_contact`, `force_rport`, `rtp_symmetric`, `direct_media=no`, and `qualify_frequency=30`.
+
+### `DELETE /api/admin/gateway-phones/:slot`
+
+Admin only. Removes that phone account. The desk line falls back to the laptop `infinix` path.
+
+### `POST /api/gateway/provision`
+
+No session. Body `{ "token": "<one-time token>" }`.
+
+Success:
+
+```json
+{
+  "username": "gw01",
+  "password": "<sip password>",
+  "host": "agentline.example",
+  "port": 5060,
+  "transport": "udp",
+  "slot": 1,
+  "lineLabel": "Line 1",
+  "simNumber": "+92300...",
+  "tlsVerify": false
+}
+```
+
+The password is returned only here. A second request with the same token is `400` with `That provisioning link is not valid.` Too many failed attempts from one address are `429`.
+
+## PJSIP accounts
+
+| Username | Desk line | Context |
+| --- | --- | --- |
+| `gw01` … `gw10` | SIM slots 1–10 | `from-gw` inbound, `gw-out` outbound |
+| `infinix` | Laptop bridge, unchanged | `from-infinix` / `infinix-out` |
+
+Outbound to a gateway phone sends `X-VSA-Dial` and `X-VSA-SIMSLOT: 0`. Each phone uses its own SIM. Media for an answered call runs `AudioSocket` on that phone's channel, the same shape as `infinix-media`.
+
+## Build
+
+The workflow `.github/workflows/android-gateway.yml` runs the JVM tests (provisioning parser and capture watchdog) and uploads a debug APK, signed with the Android debug key. A release signing key is read from Gradle properties on a machine (`vsa.signing.*`) and is never committed.
+
+Local tests that do not need the Android SDK or the pjsua2 native build:
+
+```sh
+cd android/agentline-gateway
+./gradlew :agentline:test
+```
+
+The APK job also compiles pjsua2 for `arm64-v8a`. That step downloads pjproject, OpenSSL, and Opus and needs the Android NDK.
+
+## Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| SIP stays down | Confirm 5060/udp is open, `ASTERISK_EXTERNAL_IP` is the public address, and `pjsip show contacts` lists `gwNN`. On the phone, the status line should say registered. Switching Wi-Fi and mobile data should re-register within a minute. |
+| `app_capture=off` or calls drop about 3 seconds after answer | Transsion only records while this app holds the microphone. The watchdog restarts the capture delegation when Shizuku is up and no call is active. If the helper is down, open Shizuku and start it from Wireless debugging. The status card should return to `Capture ok`. |
+| `Cannot create AudioRecord` | The tap is running in the shell instead of the app. Start the capture delegation from the permissions screen after Shizuku connects. Do not use the upstream package for this phone. |
+| QR says the link is not valid | The token was used or it expired. Issue a new one from `POST /api/admin/gateway-phones/<slot>/provision`. |
+| Phone cannot fetch the password | The portal URL in the QR must be HTTPS. A cleartext link is rejected. |
+| One line still rings the laptop | That slot is not `activated`. Redeem the QR on the phone, or check `GET /api/admin/gateway-phones`. |
+| Desktop Hang up leaves the gateway phone up | The channel should be `PJSIP/gwNN` in context `gw-media`. `core show channels concise` during a call shows whether the dialplan took `gw-out`. |
+| TLS registration fails | Use `udp` until TCP 5061 is open. The container certificate is self-signed. Leave `ASTERISK_TLS_VERIFY` unset so the app does not require a public CA. |
+| OEM kills the app overnight | Use the brand autostart tap above, and confirm Shizuku start-on-boot is on. The foreground notification should still be visible. |

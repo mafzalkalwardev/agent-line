@@ -8,5 +8,5 @@ COPY conf/ /usr/local/share/agent-line/
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
-EXPOSE 5038 5060/udp 8088 8089 10000-10100/udp
+EXPOSE 5038 5060/udp 5060/tcp 5061/tcp 8088 8089 10000-10100/udp
 ENTRYPOINT ["/entrypoint.sh"]

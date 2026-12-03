@@ -1,17 +1,51 @@
 export type AsteriskCommand = (command: string) => Promise<string | null>;
 
+export function isHandsetEndpoint(username: string | null | undefined): boolean {
+  if (!username) return false;
+  return username === "infinix" || /^gw\d{2}$/.test(username);
+}
+
 export function isLineChannel(name: string): boolean {
   return (
     name.startsWith("PJSIP/infinix") ||
     name.startsWith("PJSIP/gateway") ||
+    /^PJSIP\/gw\d{2}/.test(name) ||
     name.includes("infinix-out") ||
+    name.includes("gw-out") ||
     name.includes("gateway-out") ||
     name.includes("line-call") ||
     name.includes("line-hold") ||
     name.includes("infinix-media") ||
+    name.includes("gw-media") ||
+    name.includes("gw-in") ||
     name.includes("sim-inbound") ||
     name.includes("simulate-trunk")
   );
+}
+
+function gatewayPhoneChannels(listed: string, normalizedTargets: Set<string>): string[] {
+  const names: string[] = [];
+  const slots = new Set<string>();
+  for (const line of listed.split("\n")) {
+    const fields = line.split("!");
+    const name = fields[0]?.trim() || "";
+    const context = fields[1] || "";
+    if (!name) continue;
+    const caller = (fields[7] || "").replace(/\D/g, "");
+    const hit = [...normalizedTargets].some((number) => name.includes(number) || caller === number);
+    const phoneLeg = context === "gw-out" || context === "gw-media" || name.includes("@gw-out") || /^PJSIP\/gw\d{2}/.test(name);
+    if (!phoneLeg || !hit) continue;
+    names.push(name);
+    const slot = name.match(/Local\/(\d{2})-/)?.[1] || name.match(/^PJSIP\/gw(\d{2})/)?.[1];
+    if (slot) slots.add(slot);
+  }
+  if (slots.size === 0) return names;
+  for (const line of listed.split("\n")) {
+    const name = line.split("!")[0]?.trim() || "";
+    const slot = name.match(/^PJSIP\/gw(\d{2})/)?.[1];
+    if (slot && slots.has(slot)) names.push(name);
+  }
+  return [...new Set(names)];
 }
 
 const OUTBOUND_INFINIX_CONTEXTS = new Set(["line-hold", "infinix-out", "infinix-media"]);
@@ -50,11 +84,12 @@ export function matchingLineChannels(
         listed
           .split("\n")
           .map((line) => line.split("!"))
-          .filter((fields) => fields[1] === "from-infinix")
+          .filter((fields) => fields[1] === "from-infinix" || fields[1] === "from-gw" || fields[1] === "gw-in")
           .filter((fields) => {
             const name = fields[0]?.trim() || "";
             const callerDigits = (fields[7] || "").replace(/\D/g, "");
-            return name.startsWith("PJSIP/infinix") && normalizedTargets.has(callerDigits);
+            const handset = name.startsWith("PJSIP/infinix") || /^PJSIP\/gw\d{2}/.test(name);
+            return handset && normalizedTargets.has(callerDigits);
           })
           .map((fields) => fields[0]?.trim())
           .filter((name): name is string => Boolean(name)),
@@ -106,6 +141,14 @@ export function hangupChannelsForCall(
 ): string[] {
   const channels = new Set<string>();
   if (remembered) channels.add(remembered);
+  const normalizedTargets = new Set(targetNumbers.map((number) => number.replace(/\D/g, "")).filter(Boolean));
+  if (direction === "outbound") {
+    const phones = gatewayPhoneChannels(listed, normalizedTargets);
+    if (phones.length > 0) {
+      for (const name of phones) channels.add(name);
+      return [...channels];
+    }
+  }
   const matched = matchingLineChannels(listed, direction, mode, targetNumbers);
   for (const name of matched) channels.add(name);
   if (mode === "infinix" && direction === "outbound") {

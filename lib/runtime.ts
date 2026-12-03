@@ -5,6 +5,7 @@ import { eq, isNull } from "drizzle-orm";
 import { audioExten, audioUuid, callIdFromUuid } from "./audio-id";
 import { AmiClient, type AmiFrame } from "./ami";
 import { writeAsteriskGenerated } from "./asterisk-files";
+import { GatewayPhoneBook, renderGatewayPhones, sqliteClient } from "./gateway-phones";
 import { hangupCallAudio, startCallAudio, stopCallAudio } from "./call-audio-server";
 import { hashPassword, readSession, signSession, sipPassword, verifyPassword } from "./auth";
 import { initialBoard, reduceBoard, toHuntChannels, type BoardChannel } from "./board";
@@ -20,6 +21,7 @@ import { originateFields, planOutbound, simulateExtension, type TrunkMode } from
 import {
   asteriskHasChannel,
   everyInfinixOutboundChannel,
+  isHandsetEndpoint,
   listedHasLineChannel,
   hangupChannelsForCall,
   matchingLineChannels,
@@ -305,7 +307,7 @@ export class Runtime {
         throw new HttpError(409, "gateway_not_configured", "An admin must configure the GSM gateway before calls can be placed.");
       }
     }
-    if (mode === "infinix" && !process.env.INFINIX_SIP_PASSWORD) {
+    if (mode === "infinix" && !process.env.INFINIX_SIP_PASSWORD && !this.gatewayPhones().activeSlots().includes(user.simSlot)) {
       throw new HttpError(409, "phone_not_configured", "An admin must configure the Infinix SIP account before calls can be placed.");
     }
     const customer = input.customerId
@@ -318,6 +320,7 @@ export class Runtime {
       channels: toHuntChannels(this.board),
       mode: this.trunkMode(),
       ownSlot: user.simSlot ?? undefined,
+      gatewayPhoneSlots: this.gatewayPhones().activeSlots(),
     });
     if (!plan.ok) {
       const status = plan.reason === "lines_full" ? 409 : plan.reason === "confirm_international" ? 428 : 400;
@@ -1160,6 +1163,39 @@ export class Runtime {
     return asteriskHasChannel(asteriskQuery, channel);
   }
 
+  private phoneBook: GatewayPhoneBook | undefined;
+
+  private gatewayPhones(): GatewayPhoneBook {
+    if (!this.phoneBook) this.phoneBook = new GatewayPhoneBook(sqliteClient(this.db));
+    return this.phoneBook;
+  }
+
+  listGatewayPhones() {
+    return { phones: this.gatewayPhones().list() };
+  }
+
+  issueGatewayPhone(slot: number, input: { transport: string; host: string; port: number; httpsPort?: number; rotatePassword?: boolean }) {
+    const ticket = this.gatewayPhones().issue({ slot, ...input });
+    this.syncAsteriskFiles();
+    void this.reloadPjsip();
+    return ticket;
+  }
+
+  redeemGatewayPhone(token: string, host: string, port: number) {
+    const redeemed = this.gatewayPhones().redeem(token, host, port, "", process.env.ASTERISK_TLS_VERIFY === "1");
+    const sim = this.db.select().from(sims).where(eq(sims.slot, redeemed.slot)).get();
+    this.syncAsteriskFiles();
+    void this.reloadPjsip();
+    return { ...redeemed, simNumber: sim?.e164 ?? "" };
+  }
+
+  removeGatewayPhone(slot: number) {
+    this.gatewayPhones().remove(slot);
+    this.syncAsteriskFiles();
+    void this.reloadPjsip();
+    return { ok: true };
+  }
+
   private syncAsteriskFiles(): void {
     const people = this.db.select().from(users).all();
     const simRows = this.db.select().from(sims).all();
@@ -1171,7 +1207,15 @@ export class Runtime {
       if (!owner || !sim.e164) return [];
       return [{ slot: sim.slot, sipUsername: owner.sipUsername, dids: dialedNumbers(sim.e164) }];
     });
-    writeAsteriskGenerated(process.cwd(), agents, gatewayConfig(), routes, process.env.INFINIX_SIP_PASSWORD ?? "");
+    const phones = this.gatewayPhones().accounts();
+    writeAsteriskGenerated(
+      process.cwd(),
+      agents,
+      gatewayConfig(),
+      routes,
+      process.env.INFINIX_SIP_PASSWORD ?? "",
+      renderGatewayPhones(phones),
+    );
     void asteriskCli("dialplan reload");
     void asteriskCli("pjsip reload");
   }
@@ -1274,7 +1318,7 @@ export class Runtime {
       this.noteLineSignal(callId, signal);
       return;
     }
-    if (frame.Event === "Newstate" && frame.ChannelStateDesc === "Ringing" && sipUser(frame.Channel) === "infinix") {
+    if (frame.Event === "Newstate" && frame.ChannelStateDesc === "Ringing" && isHandsetEndpoint(sipUser(frame.Channel))) {
       // The phone sent SIP 180: the GSM callee is really ringing now.
       const slot = this.board.find(
         (channel) => channel.state === "ringing" && channel.direction === "outbound" && channel.callId,
@@ -1283,7 +1327,8 @@ export class Runtime {
       return;
     }
     if (frame.Event === "Newstate" && frame.ChannelStateDesc === "Up") {
-      if (sipUser(frame.Channel) !== "infinix") this.noteAgentAnswer(sipUser(frame.Channel));
+      const username = sipUser(frame.Channel);
+      if (!isHandsetEndpoint(username)) this.noteAgentAnswer(username);
       return;
     }
     if (frame.Event === "Hangup") {
@@ -1495,7 +1540,7 @@ export class Runtime {
   }
 
   private noteAgentAnswer(username: string | null): void {
-    if (!username || username === "infinix") return;
+    if (!username || isHandsetEndpoint(username)) return;
     const agent = this.db.select().from(users).where(eq(users.sipUsername, username)).get();
     const slot = this.board.find((channel) => channel.state === "ringing" && channel.callId);
     if (!agent || !slot) return;

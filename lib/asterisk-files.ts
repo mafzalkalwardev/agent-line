@@ -155,11 +155,15 @@ export function writeAsteriskGenerated(
   gateway: GatewayEndpoint,
   routes: SimRoute[] = [],
   infinixPassword = "",
+  gatewayPhones = "",
 ): void {
   const dir = path.join(root, "asterisk", "generated");
   fs.mkdirSync(dir, { recursive: true });
   const agentBody = agents.map((agent) => renderAgent(agent)).join("\n") || "; no agents\n";
   fs.writeFileSync(path.join(dir, "pjsip_agents.conf"), agentBody);
-  fs.writeFileSync(path.join(dir, "pjsip_gateway.conf"), `${renderGateway(gateway)}\n${renderInfinix(infinixPassword)}`);
+  fs.writeFileSync(
+    path.join(dir, "pjsip_gateway.conf"),
+    `${renderGateway(gateway)}\n${renderInfinix(infinixPassword)}\n${gatewayPhones}`,
+  );
   fs.writeFileSync(path.join(dir, "sim_routes.conf"), renderSimRoutes(routes));
 }

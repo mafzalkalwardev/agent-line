@@ -10,6 +10,8 @@ services:
       - "127.0.0.1:8088:8088"
       - "127.0.0.1:8089:8089"
       - "5060:5060/udp"
+      - "5060:5060/tcp"
+      - "5061:5061/tcp"
       - "10000-10100:10000-10100/udp"
     volumes:
       - ./asterisk/generated:/etc/asterisk/generated
