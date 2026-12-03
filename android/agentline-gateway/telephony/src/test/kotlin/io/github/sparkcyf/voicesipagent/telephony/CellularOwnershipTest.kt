@@ -297,6 +297,8 @@ class CellularOwnershipTest {
     }
 
     @Test fun cancelledPlacementDisconnectsItsLateCallWithoutOpeningAudio() {
+        doReturn("com.induswebagency.agentline.gateway").`when`(context).packageName
+        doReturn("com.induswebagency.agentline.gateway").`when`(telecom).defaultDialerPackage
         mockStatic(SystemClock::class.java).use {
             mockStatic(Uri::class.java).use { uris ->
                 mockConstruction(Bundle::class.java).use {
@@ -314,6 +316,9 @@ class CellularOwnershipTest {
                     doReturn(uri).`when`(details).handle
                     endpoint.onCallAdded(service, late)
                     verify(late).disconnect()
+                    val endCall = TelecomManager::class.java.methods.any { it.name == "endCall" && it.parameterCount == 0 } ||
+                        TelecomManager::class.java.declaredMethods.any { it.name == "endCall" && it.parameterCount == 0 }
+                    assertEquals(endCall, mockingDetails(telecom).invocations.any { it.method.name == "endCall" })
                     assertTrue(audioTasks.isEmpty())
                     verify(service, never()).setMuted(anyBoolean())
                 }
@@ -506,5 +511,15 @@ class CellularOwnershipTest {
             CellularEndpoint.detachManagedService(service)
             endpoint.setPreferredDialerService(false); drainMain()
         }
+    }
+
+    @Test fun answeredHangupDoesNotUseDialerEndCall() {
+        doReturn("com.induswebagency.agentline.gateway").`when`(context).packageName
+        doReturn("com.induswebagency.agentline.gateway").`when`(telecom).defaultDialerPackage
+        active()
+        leg.hangup(HangupCause.NORMAL)
+        drainMain()
+        verify(call).disconnect()
+        assertFalse(mockingDetails(telecom).invocations.any { it.method.name == "endCall" })
     }
 }

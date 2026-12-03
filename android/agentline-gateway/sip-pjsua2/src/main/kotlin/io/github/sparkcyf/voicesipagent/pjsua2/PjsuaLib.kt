@@ -9,6 +9,7 @@ import org.pjsip.pjsua2.TransportConfig
 import org.pjsip.pjsua2.pj_ssl_sock_proto
 import org.pjsip.pjsua2.pj_log_decoration
 import org.pjsip.pjsua2.pjsip_transport_type_e
+import io.github.sparkcyf.voicesipagent.voice.PjsuaGuard
 import java.security.KeyStore
 import java.security.cert.X509Certificate
 import java.util.concurrent.CopyOnWriteArraySet
@@ -191,14 +192,16 @@ internal object PjsuaLib {
         }
         logWriter = object : LogWriter() {
             override fun write(entry: LogEntry) {
-                // msgLogging is off, so no SIP message dumps; digit runs (numbers) are still masked.
-                val raw = entry.msg.trimEnd()
-                if (entry.level <= 2 && (raw.contains("ssl", true) || raw.contains("tls", true) || raw.contains("certificate", true) || raw.contains("handshake", true))) {
-                    noteTls(raw)
+                PjsuaGuard.guard({ t -> log.warn("pjsua callback onLog failed", t) }) {
+                    // msgLogging is off, so no SIP message dumps; digit runs (numbers) are still masked.
+                    val raw = entry.msg.trimEnd()
+                    if (entry.level <= 2 && (raw.contains("ssl", true) || raw.contains("tls", true) || raw.contains("certificate", true) || raw.contains("handshake", true))) {
+                        noteTls(raw)
+                    }
+                    if (entry.level > 2 && !verbose) return@guard
+                    val msg = "pj: " + redact(raw)
+                    if (entry.level <= 2) log.warn(msg) else log.info(msg)
                 }
-                if (entry.level > 2 && !verbose) return
-                val msg = "pj: " + redact(raw)
-                if (entry.level <= 2) log.warn(msg) else log.info(msg)
             }
         }
         cfg.logConfig.apply {

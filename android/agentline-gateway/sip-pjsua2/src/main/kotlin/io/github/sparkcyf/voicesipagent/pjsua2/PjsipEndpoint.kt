@@ -8,6 +8,7 @@ import io.github.sparkcyf.voicesipagent.voice.HangupCause
 import io.github.sparkcyf.voicesipagent.voice.IncomingCallHandler
 import io.github.sparkcyf.voicesipagent.voice.LegDirection
 import io.github.sparkcyf.voicesipagent.voice.Party
+import io.github.sparkcyf.voicesipagent.voice.PjsuaGuard
 import io.github.sparkcyf.voicesipagent.voice.redactNumber
 import org.pjsip.pjsua2.Account
 import org.pjsip.pjsua2.AccountConfig
@@ -17,6 +18,7 @@ import org.pjsip.pjsua2.OnIncomingCallParam
 import org.pjsip.pjsua2.OnRegStateParam
 import org.pjsip.pjsua2.pjmedia_srtp_use
 import java.net.InetAddress
+import java.util.ArrayDeque
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -47,6 +49,9 @@ class PjsipEndpoint(
     internal var account: GwAccount? = null
         private set
     internal val calls = HashMap<Int, PjsipCall>()
+    /** pjsua thread only. Director callbacks defer Call.delete until they return. */
+    internal var inPjsuaCallback = 0
+    private val nativeReleases = ArrayDeque<() -> Unit>()
     private var serverAddrs: Set<InetAddress> = emptySet()
     private var rtpCheck: ScheduledFuture<*>? = null
     @Volatile private var stopped = false
@@ -93,7 +98,13 @@ class PjsipEndpoint(
                     serverAddrs = addrs
                     try {
                         createAccount()
-                        rtpCheck = PjsuaLib.every(5000) { calls.values.toList().forEach { it.checkRtp(System.currentTimeMillis()) } }
+                        rtpCheck = PjsuaLib.every(5000) {
+                            calls.values.toList().forEach { leg ->
+                                PjsuaGuard.guard({ t -> log.warn("rtp check failed", t) }) {
+                                    leg.checkRtp(System.currentTimeMillis())
+                                }
+                            }
+                        }
                         log.info("pjsua2 endpoint started: $config")
                     } catch (e: Exception) {
                         log.warn("account setup failed", e)
@@ -124,15 +135,22 @@ class PjsipEndpoint(
                 calls.values.toList().forEach { leg ->
                     runCatching { leg.doHangup(HangupCause.NORMAL) }.onFailure { log.warn("call hangup failed", it) }
                 }
+                // Hangup callbacks only queue Call.delete. Free those wrappers before the account,
+                // including when provisioning replaces the account a few seconds after startup.
+                flushNativeReleases()
                 account?.let { acc ->
                     // Registration may still be pending. Wait for an accepted unregister before a
                     // successor reuses the same Contact, or a late unregister could remove its binding.
                     runCatching {
                         acc.setRegistration(false)
                         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1500)
-                        while (!unregistered && System.nanoTime() < deadline) PjsuaLib.ep.libHandleEvents(20)
+                        while (!unregistered && System.nanoTime() < deadline) {
+                            PjsuaLib.ep.libHandleEvents(20)
+                            flushNativeReleases()
+                        }
                         if (!unregistered) log.warn("SIP unregister wait timed out; continuing cleanup")
                     }.onFailure { log.warn("SIP unregister failed", it) }
+                    flushNativeReleases()
                     // shutdown() detaches from pjsua; the Java wrapper must be freed explicitly.
                     runCatching { acc.shutdown() }.onFailure { log.warn("account shutdown failed", it) }
                     try {
@@ -259,6 +277,18 @@ class PjsipEndpoint(
         return leg
     }
 
+    internal fun deferNativeRelease(block: () -> Unit) {
+        nativeReleases.addLast(block)
+    }
+
+    /** pjsua thread only. Deletes Call wrappers queued by [deferNativeRelease]. */
+    internal fun flushNativeReleases() {
+        while (nativeReleases.isNotEmpty()) {
+            val job = nativeReleases.removeFirst()
+            runCatching { job() }.onFailure { log.warn("call native release failed", it) }
+        }
+    }
+
     @Synchronized
     private fun setStatus(s: EndpointStatus) {
         if ((stopped && s != STOPPED) || (workerFailed.get() && s.ready) || s == status) return
@@ -357,8 +387,18 @@ class PjsipEndpoint(
     }
 
     internal inner class GwAccount : Account() {
-        override fun onRegState(prm: OnRegStateParam) = this@PjsipEndpoint.onRegState(prm)
-        override fun onIncomingCall(prm: OnIncomingCallParam) = onIncoming(this, prm)
+        override fun onRegState(prm: OnRegStateParam) {
+            PjsuaGuard.guard({ t ->
+                log.warn("pjsua callback onRegState failed", t)
+                setStatus(EndpointStatus(false, "registration status failed"))
+            }) { this@PjsipEndpoint.onRegState(prm) }
+        }
+
+        override fun onIncomingCall(prm: OnIncomingCallParam) {
+            PjsuaGuard.guard({ t -> log.warn("pjsua callback onIncomingCall failed", t) }) {
+                onIncoming(this, prm)
+            }
+        }
     }
 }
 

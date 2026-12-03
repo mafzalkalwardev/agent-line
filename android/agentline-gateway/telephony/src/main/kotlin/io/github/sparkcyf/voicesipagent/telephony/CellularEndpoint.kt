@@ -20,6 +20,7 @@ import io.github.sparkcyf.voicesipagent.voice.HangupCause
 import io.github.sparkcyf.voicesipagent.voice.IncomingCallHandler
 import io.github.sparkcyf.voicesipagent.voice.LegDirection
 import io.github.sparkcyf.voicesipagent.voice.Party
+import io.github.sparkcyf.voicesipagent.voice.PjsuaGuard
 import io.github.sparkcyf.voicesipagent.voice.redactNumber
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -86,6 +87,14 @@ class CellularEndpoint(
     }
 
     internal fun log(msg: String) = logger(msg)
+
+    internal fun holdsDialer(): Boolean = PjsuaGuard.holdsDialer(app.packageName, telecom.defaultDialerPackage)
+
+    /** Ends the foreground Telecom call. Used when Call.disconnect() does not stop an alerting GSM call. */
+    internal fun endForegroundCall() {
+        val ended = TelecomEndCall.endForeground(telecom)
+        log(if (ended) "TelecomManager.endCall" else "TelecomManager.endCall did not end the call")
+    }
 
     /** Readiness is decided by the privileged health check (companion override etc.). */
     fun setReadiness(ready: Boolean, detail: String) {

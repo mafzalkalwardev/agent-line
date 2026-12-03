@@ -49,6 +49,7 @@ import io.github.sparkcyf.voicesipagent.voice.EndpointStatus
 import io.github.sparkcyf.voicesipagent.voice.HangupCause
 import io.github.sparkcyf.voicesipagent.voice.LegState
 import io.github.sparkcyf.voicesipagent.voice.PcmFormat
+import io.github.sparkcyf.voicesipagent.voice.PjsuaGuard
 import io.github.sparkcyf.voicesipagent.voice.redactNumber
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -183,6 +184,9 @@ class GatewayRuntime private constructor(context: Context) {
     private var sipHoldCheckAt: Long? = null
     /** Why SIP is currently held unregistered by [startSip]; null while it may register. */
     @Volatile private var sipHeld: String? = null
+    /** Bumped on every SIP stop so a worker-failure restart cannot revive a stopped gateway. */
+    private var sipEpoch = 0
+    private var sipWorkerRecoveries = 0
     /** Certificate policy of the running pjsua2 library's TLS transport; worker thread only. */
     private var pjsuaTls: TlsPolicy? = null
     @Volatile private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -237,6 +241,11 @@ class GatewayRuntime private constructor(context: Context) {
             }
         }
         AppLog.i("runtime starting ($settings)")
+        val captureAttempt = settingsStore.captureRestartAttempt()
+        if (captureAttempt > 0) {
+            AppLog.w("capture delegation restarted the process (attempt $captureAttempt); " +
+                "SIP stays down until the new registration succeeds")
+        }
         shizuku.addListener { state, svc ->
             val detail = shizuku.detail
             worker.execute {
@@ -710,8 +719,38 @@ class GatewayRuntime private constructor(context: Context) {
 
     private fun sipStatus(endpoint: CallEndpoint, status: EndpointStatus) = worker.execute {
         if (sip !== endpoint) return@execute
-        _health.update { it.copy(sip = status) }
+        _health.update { it.copy(sip = status.copy(detail = PjsuaGuard.registrationText(status.ready, status.detail))) }
         updateReadiness()
+        if (status.ready) sipWorkerRecoveries = 0
+        if (!status.ready && status.detail.startsWith("SIP worker failed")) recoverSipWorker()
+    }
+
+    /**
+     * The pjsua thread is gone, so the account is not registered even if the last line said it was.
+     * Start a new endpoint (which registers) unless a call is still up or we already retried enough.
+     */
+    private fun recoverSipWorker() {
+        if (!gatewayEnabled || sipHeld != null) return
+        if (sipWorkerRecoveries >= 3) {
+            AppLog.w("SIP worker failed; left unregistered")
+            return
+        }
+        sipWorkerRecoveries++
+        if (hasActiveWork()) {
+            restartPending = true
+            _health.update { it.copy(settingsPending = true, sip = EndpointStatus(false, "not registered")) }
+            AppLog.w("SIP worker failed; re-register when the call ends")
+            return
+        }
+        val epoch = sipEpoch
+        AppLog.w("SIP worker failed; re-registering")
+        worker.execute {
+            if (epoch != sipEpoch || !gatewayEnabled || sipHeld != null) return@execute
+            if (sip?.status?.ready == true) return@execute
+            startSip()
+            rebuildBridge()
+            updateReadiness()
+        }
     }
 
     // ------------------------------------------------------------ SIP
@@ -787,7 +826,7 @@ class GatewayRuntime private constructor(context: Context) {
                 }
             }
             sip = ep
-            _health.update { it.copy(sip = ep.status) }
+            _health.update { it.copy(sip = EndpointStatus(false, "registering")) }
             AppLog.i("SIP stack: ${s.sipStack.id}")
             sipSocketRelease.whenComplete { _, failure -> worker.execute {
                 // A later restart, hold or switch-off may have replaced this endpoint while waiting.
@@ -813,8 +852,13 @@ class GatewayRuntime private constructor(context: Context) {
     private fun tlsPolicy(s: GatewaySettings) = TlsPolicy(verifyServer = s.tlsVerify, caPem = s.tlsCa.ifEmpty { null })
 
     private fun stopSip(releaseLibrary: Boolean = false) {
+        sipEpoch++
         val previous = sip
         sip = null
+        // Provisioning and every other endpoint restart pass through here. Ready stays false until
+        // the replacement account's registration callback, including the process start after capture delegation.
+        _health.update { it.copy(sip = EndpointStatus(false, "not registered")) }
+        if (previous != null) AppLog.i("SIP endpoint stopping; registration is down until the new account registers")
         // pjsip keeps TLS connections open after their listener closes and reuses them for new accounts,
         // so another certificate policy needs a new library; recreating the transport is not enough.
         val tlsChanged = settings.let { n ->
@@ -1107,7 +1151,7 @@ class GatewayRuntime private constructor(context: Context) {
         val audio = callAudioStatus.value
         return "ready=${h.cellularReady} (${h.readinessDetail}) takeover=${onOff(h.takeover)}" +
             (if (h.takeoverOffPending || h.takeoverOnPending) " pending" else "") +
-            " sip=${if (h.sip.ready) "ready" else "down"} (${h.sip.detail}) stack=${settings.sipStack.id}" +
+            " sip=${if (h.sip.ready) "ready" else "down"} (${PjsuaGuard.registrationText(h.sip.ready, h.sip.detail)}) stack=${settings.sipStack.id}" +
             " shizuku=${h.shizuku} audio_method=${settings.audioMethod}:${audioMethodName(settings.audioMethod)}" +
             " app_capture=${if (InProcessCallAudio.available(app)) "on" else "off(" + InProcessCallAudio.missing(app).joinToString("+") + ")"}" +
             " audioReady=${h.audioReady} tap=${if (audio.active) audio.backend else "idle"}" +
@@ -1199,29 +1243,48 @@ class GatewayRuntime private constructor(context: Context) {
 
     fun lastCall(): Pair<Long, String>? = settingsStore.loadLastCall()
 
+    /** Ringing, dialing, or an open bridge. `am instrument` would kill the process and drop the call. */
+    private fun callInProgress(): Boolean {
+        val h = _health.value
+        return cellular.hasCalls || h.calls.count > 0 || h.calls.owned > 0 || h.calls.incoming ||
+            h.session != null || bridge?.session != null
+    }
+
     /**
      * If in-app capture has been off long enough, and no call is up, restart the delegation
-     * through the privileged helper. A cooldown survives the process restart that `am instrument` causes.
+     * through the privileged helper. `am instrument` kills this process, so the backoff is committed
+     * first and a call always cancels the restart. The replacement process registers SIP before it
+     * reports ready. A process that already holds the delegation is left alone.
      */
     fun watchCapture() {
         val captureOn = InProcessCallAudio.available(app)
         val now = System.currentTimeMillis()
+        if (captureOn && settingsStore.captureRestartAttempt() != 0) settingsStore.clearCaptureRestarts()
         captureLostSince = HealthWatchdog.nextLossSince(captureOn, captureLostSince, now)
         val helper = shizuku.state == ShizukuConnector.State.CONNECTED && shizuku.service != null
-        val inCall = _health.value.calls.count > 0 || _health.value.session != null
         val lastRestart = settingsStore.lastCaptureRestartMs().takeIf { it > 0L }
         val decision = HealthWatchdog.evaluate(
             WatchInput(
                 captureOn = captureOn,
                 helperConnected = helper,
-                inCall = inCall,
+                inCall = callInProgress(),
                 nowMs = now,
                 captureLostSinceMs = captureLostSince,
                 lastRestartMs = lastRestart,
+                restartAttempt = settingsStore.captureRestartAttempt(),
+                alreadyDelegated = CaptureDelegationInstrumentation.running,
             ),
         )
         if (decision.action == WatchdogAction.NONE) {
-            lastWatchdogLog = null
+            if (decision.reason.startsWith("call ") || decision.reason.startsWith("restart backoff") ||
+                decision.reason.startsWith("capture delegation already")) {
+                if (decision.reason != lastWatchdogLog) {
+                    lastWatchdogLog = decision.reason
+                    AppLog.w("capture watchdog: ${decision.reason}")
+                }
+            } else {
+                lastWatchdogLog = null
+            }
             return
         }
         if (decision.reason != lastWatchdogLog) {
@@ -1232,10 +1295,18 @@ class GatewayRuntime private constructor(context: Context) {
             WatchdogAction.NONE -> Unit
             WatchdogAction.RESTART_HELPER -> Unit
             WatchdogAction.RESTART_CAPTURE -> {
+                if (callInProgress()) {
+                    AppLog.w("capture watchdog: call ringing or active; not restarting the process or SIP")
+                    return
+                }
                 val svc = shizuku.service ?: return
-                AppLog.i("capture watchdog: ${decision.reason}")
-                settingsStore.noteCaptureRestart(now)
+                val attempt = settingsStore.captureRestartAttempt() + 1
+                if (!settingsStore.noteCaptureRestart(now, attempt)) {
+                    AppLog.w("capture watchdog: not restarting; the backoff could not be saved")
+                    return
+                }
                 captureLostSince = now
+                AppLog.w("capture watchdog: ${decision.reason}")
                 runCatching { svc.startCaptureDelegation(app.packageName) }
                     .onFailure { AppLog.w("capture delegation restart failed", it) }
             }

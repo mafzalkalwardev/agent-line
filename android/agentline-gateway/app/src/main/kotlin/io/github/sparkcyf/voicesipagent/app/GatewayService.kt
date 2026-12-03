@@ -15,6 +15,7 @@ import android.os.Build
 import android.telecom.TelecomManager
 import androidx.core.content.ContextCompat
 import io.github.sparkcyf.voicesipagent.privileged.ShizukuConnector
+import io.github.sparkcyf.voicesipagent.voice.PjsuaGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -161,7 +162,7 @@ class GatewayService : Service() {
             // server may skip a running app, so opening the activity is the reconnect path.
             h.shizuku == ShizukuConnector.State.SHIZUKU_NOT_RUNNING -> "Shizuku is not running. Start Shizuku, then tap here to reconnect."
             !h.privilegedReady -> "Setup needed · Shizuku ${h.shizuku.name.lowercase()}"
-            !h.sip.ready -> "SIP: ${h.sip.detail}"
+            !h.sip.ready -> "SIP: ${PjsuaGuard.registrationText(false, h.sip.detail)}"
             else -> "Ready · ${h.sip.detail}"
         }
 
