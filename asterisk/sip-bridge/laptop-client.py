@@ -20,7 +20,12 @@ HEAD = struct.Struct("!BHHH")
 PBX_IPS = (b"89.168.127.135", b"10.0.0.22", b"127.0.0.1")
 PHONE = "192.168.1.9"
 UPDATE_URL = "https://agentline.89.168.127.135.nip.io/phone/sip-bridge.py"
-BRIDGE_BUILD = "2026-12-03-hold6"
+BRIDGE_BUILD = "2026-12-03-capture2"
+# Voice SIP Agent packages, preferred first. The ".agentline" build runs the call audio tap in the
+# app process (Infinix/Transsion Android 11 rejects RECORD_AUDIO for the Shizuku shell helper).
+VSA_PACKAGES = ("io.github.sparkcyf.voicesipagent.agentline", "io.github.sparkcyf.voicesipagent")
+VSA_RECEIVER = "io.github.sparkcyf.voicesipagent.app.AdbControlReceiver"
+VSA_INSTRUMENTATION = "io.github.sparkcyf.voicesipagent.app.CaptureDelegationInstrumentation"
 
 
 def lan_ip():
@@ -298,13 +303,57 @@ def start_ssh(key):
     raise SystemExit("ssh did not open the bridge port")
 
 
+def vsa_package(adb):
+    """The enabled Voice SIP Agent package on the phone (the .agentline build when present)."""
+    result = subprocess.run([adb, "shell", "pm", "list", "packages", "-e"], capture_output=True, text=True)
+    installed = {line.strip().removeprefix("package:") for line in (result.stdout or "").splitlines()}
+    for pkg in VSA_PACKAGES:
+        if pkg in installed:
+            return pkg
+    return VSA_PACKAGES[-1]
+
+
+def vsa_status(adb, pkg):
+    result = subprocess.run(
+        [adb, "shell", "am", "broadcast", "-n", f"{pkg}/{VSA_RECEIVER}", "--es", "op", "status"],
+        capture_output=True,
+        text=True,
+    )
+    return (result.stdout or result.stderr or "").strip()
+
+
+def ensure_capture_delegation(adb, pkg):
+    """Start the shell-permission instrumentation once per phone boot (it restarts the app)."""
+    if not pkg.endswith(".agentline"):
+        return
+    if "app_capture=on" in vsa_status(adb, pkg):
+        print("app capture already on", flush=True)
+        return
+    print("starting capture delegation (gateway app restarts)", flush=True)
+    subprocess.run(
+        [
+            adb, "shell",
+            f"setsid nohup am instrument -w {pkg}/{VSA_INSTRUMENTATION} >/dev/null 2>&1 </dev/null &",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    for _ in range(30):
+        time.sleep(1)
+        line = vsa_status(adb, pkg)
+        if "app_capture=on" in line:
+            print("app capture on", flush=True)
+            return
+    print("app capture still off; check: adb logcat -s VoiceSipAgent", flush=True)
+
+
 def adb_fix_audio():
     """Re-apply Direct telephony without restarting SIP or toggling takeover."""
     adb = shutil.which("adb")
     if not adb:
         print("adb not found; skip fix-audio", flush=True)
         return
-    receiver = "io.github.sparkcyf.voicesipagent/io.github.sparkcyf.voicesipagent.app.AdbControlReceiver"
+    receiver = f"{vsa_package(adb)}/{VSA_RECEIVER}"
 
     def broadcast(args):
         result = subprocess.run(
@@ -326,7 +375,10 @@ def adb_quote(password, lan):
     if not adb:
         print("adb not found; bridge is up but the phone was not reconfigured", flush=True)
         return
-    receiver = "io.github.sparkcyf.voicesipagent/io.github.sparkcyf.voicesipagent.app.AdbControlReceiver"
+    pkg = vsa_package(adb)
+    print(f"phone app {pkg}", flush=True)
+    ensure_capture_delegation(adb, pkg)
+    receiver = f"{pkg}/{VSA_RECEIVER}"
 
     def broadcast(args):
         result = subprocess.run(
@@ -378,9 +430,9 @@ def adb_quote(password, lan):
     broadcast(["--es", "op", "status"])
 
 
-VSA_PACKAGE = "io.github.sparkcyf.voicesipagent"
-VSA_RECEIVER = VSA_PACKAGE + "/" + VSA_PACKAGE + ".app.AdbControlReceiver"
 SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+# The .agentline setup starts Shizuku from this starter (its shizuku.json allows the .agentline uid).
+SHIZUKU_STARTER = "/data/local/tmp/shizuku_starter"
 SHIZUKU_START = "/storage/emulated/0/Android/data/moe.shizuku.privileged.api/start.sh"
 
 
@@ -392,8 +444,8 @@ def adb_run(adb, *args, timeout=25):
     return ((result.stdout or "") + (result.stderr or "")).strip()
 
 
-def vsa_op(adb, *args):
-    return adb_run(adb, "shell", "am", "broadcast", "-n", VSA_RECEIVER, "--es", "op", *args)
+def vsa_op(adb, pkg, *args):
+    return adb_run(adb, "shell", "am", "broadcast", "-n", f"{pkg}/{VSA_RECEIVER}", "--es", "op", *args)
 
 
 def package_version(adb, package):
@@ -405,22 +457,27 @@ def package_version(adb, package):
 
 
 def phone_reset(password, lan, restart_shizuku=False, sip_stack=None, report=None):
-    """Put the phone back into the state calls last stayed up in, then check it.
+    """Re-arm the phone after a reboot and check it. Only run when no call is up.
 
-    Voice SIP Agent hangs the GSM call up ~3 s after answer when it cannot open
-    the call-audio tap (4 retries: 300+600+900+1200 ms). The combination the app
-    README and our first fix (54b081b) found working: Shizuku running, Direct
-    telephony (audio_method 2), earpiece mute off, a fresh app process, and
-    takeover re-enabled. Only run this when no call is up: it restarts the app.
+    Infinix/Transsion (Android 11) only lets a uid with the foreground-microphone
+    capability record, so the Shizuku helper can never open the call tap and the
+    official app hangs up ~3 s after answer. The fix (PR #9) is the patched
+    `.agentline` app, which taps call audio in its own process, with shell
+    permissions lent by `am instrument -w`. For that app this re-arms it the way
+    docs/INFINIX_IN_APP_CAPTURE.md says: start Shizuku with shizuku_starter if it
+    is down, run the capture delegation when app_capture is off, provision,
+    Direct telephony, earpiece unmuted. It never force-stops the .agentline app
+    (that ends the delegation) and never toggles takeover. The old full reset
+    (force-stop, relaunch, takeover off/on) only runs for the official app.
     """
     adb = shutil.which("adb")
     if not adb:
         print("[phone] adb not found. Install Google platform-tools and add it to PATH,", flush=True)
-        print("[phone] then plug the phone in by USB with USB debugging allowed.", flush=True)
+        print("[phone] then connect the phone by USB or wireless debugging (adb connect).", flush=True)
         return False
     devices = [line for line in adb_run(adb, "devices").splitlines()[1:] if line.strip().endswith("device")]
     if not devices:
-        print("[phone] no phone on adb. Plug in USB, unlock it, and tap Allow USB debugging.", flush=True)
+        print("[phone] no phone on adb. Connect USB or wireless debugging and allow it on the phone.", flush=True)
         return False
     log = []
 
@@ -429,49 +486,61 @@ def phone_reset(password, lan, restart_shizuku=False, sip_stack=None, report=Non
         print(f"[phone] {label}: {text}", flush=True)
         log.append(f"{label}: {text}")
 
+    pkg = vsa_package(adb)
+    agentline = pkg.endswith(".agentline")
     note("android", adb_run(adb, "shell", "getprop", "ro.build.version.release"))
     note("model", adb_run(adb, "shell", "getprop", "ro.product.model"))
-    note("voice sip agent", package_version(adb, VSA_PACKAGE))
+    note("phone app", f"{pkg} {package_version(adb, pkg)}")
     note("shizuku", package_version(adb, SHIZUKU_PACKAGE))
-    before = vsa_op(adb, "status")
+    before = vsa_op(adb, pkg, "status")
     note("status before", before)
     if restart_shizuku or "shizuku=CONNECTED" not in before:
-        # Shizuku stops on every reboot. Over USB adb its own start script works.
-        note("shizuku start", adb_run(adb, "shell", "sh", SHIZUKU_START, timeout=60)[-400:])
-        time.sleep(2)
-    # A fresh app process drops a call-audio helper left stuck by an earlier call.
-    adb_run(adb, "shell", "am", "force-stop", VSA_PACKAGE)
-    time.sleep(1)
-    adb_run(adb, "shell", "monkey", "-p", VSA_PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
-    time.sleep(5)
+        starter = adb_run(adb, "shell", "ls", SHIZUKU_STARTER)
+        if "No such file" not in starter and "error" not in starter.lower():
+            note("shizuku start", adb_run(adb, "shell", SHIZUKU_STARTER, timeout=60)[-400:])
+        else:
+            note("shizuku start", adb_run(adb, "shell", "sh", SHIZUKU_START, timeout=60)[-400:])
+        time.sleep(3)
+    if agentline:
+        ensure_capture_delegation(adb, pkg)
+    else:
+        # Official app: a fresh process drops a call-audio helper stuck from an earlier call.
+        adb_run(adb, "shell", "am", "force-stop", pkg)
+        time.sleep(1)
+        adb_run(adb, "shell", "monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1")
+        time.sleep(5)
     if sip_stack:
-        note("sip stack", vsa_op(adb, "sip-stack", "--es", "stack", sip_stack))
+        note("sip stack", vsa_op(adb, pkg, "sip-stack", "--es", "stack", sip_stack))
     adb_quote(password, lan)
-    # The first build that kept calls up toggled takeover after provisioning so
-    # Telecom re-binds the gateway. Safe here because no call is up.
-    vsa_op(adb, "takeover", "--ez", "on", "false")
-    time.sleep(1)
-    vsa_op(adb, "takeover", "--ez", "on", "true")
+    if not agentline:
+        vsa_op(adb, pkg, "takeover", "--ez", "on", "false")
+        time.sleep(1)
+        vsa_op(adb, pkg, "takeover", "--ez", "on", "true")
     time.sleep(3)
-    after = vsa_op(adb, "status")
+    after = vsa_op(adb, pkg, "status")
     note("status after", after)
     problems = []
     if "shizuku=CONNECTED" not in after:
-        problems.append("Shizuku is not connected: open Shizuku on the phone and tap Start, then open Voice SIP Agent once.")
+        problems.append("Shizuku is not connected: start Shizuku on the phone, then open the Voice SIP Agent app once.")
+    if agentline and "app_capture=on" not in after:
+        problems.append("In-app call capture is off: run the capture delegation again (docs/INFINIX_IN_APP_CAPTURE.md).")
     if "audio_method=2" not in after:
         problems.append("Direct telephony did not stick: set Cellular audio = Direct telephony in Voice SIP Agent.")
     if "audioReady=true" not in after:
         problems.append("Call audio access is not ready: check Shizuku and the app's Phone/Microphone permissions.")
     if "sip=ready" not in after:
         problems.append("SIP is not registered yet: keep this window open and check again in a minute.")
-    # Wi-Fi calling sends the call over IMS (audio mode 3) and the app hangs up a few seconds after answer.
+    if not agentline:
+        problems.append(
+            "The patched .agentline app is not enabled. On Infinix/Transsion the official app cannot record "
+            "call audio, so calls drop ~3 s after answer (see docs/INFINIX_IN_APP_CAPTURE.md)."
+        )
     note("wifi calling (1 = on)", adb_run(adb, "shell", "settings", "get", "global", "wfc_ims_enabled"))
-    note("shell record permission", adb_run(adb, "shell", "appops", "get", "com.android.shell", "RECORD_AUDIO"))
     if problems:
         for problem in problems:
             print("[phone] FIX: " + problem, flush=True)
     else:
-        print("[phone] OK: Shizuku, Direct telephony, earpiece unmuted, SIP ready.", flush=True)
+        print("[phone] OK: Shizuku, in-app capture, Direct telephony, earpiece unmuted, SIP ready.", flush=True)
     if report:
         lines = adb_run(adb, "logcat", "-d", "-t", "600", "-s", "VoiceSipAgent:*", timeout=40)
         try:

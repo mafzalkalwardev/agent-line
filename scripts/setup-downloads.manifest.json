@@ -66,10 +66,10 @@
       "id": "laptop-link-py",
       "filename": "sip-bridge.py",
       "contentType": "text/x-python",
-      "version": "2026-12-03-hold6",
+      "version": "2026-12-03-capture2",
       "sourcePath": "asterisk/sip-bridge/laptop-client.py",
-      "sha256": "2423aba0b18c377ddb017cc0c3733748d2ea135108e8918700b8c0d4814aae61",
-      "sizeBytes": 25440
+      "sha256": "07fdcbbb68402fb8989499a2ebeaa99f227b31b9296fa2c0dfacc68bde791e30",
+      "sizeBytes": 28388
     },
     {
       "id": "laptop-link-bat",
@@ -86,8 +86,8 @@
       "contentType": "application/octet-stream",
       "version": "1",
       "sourcePath": "setup-packs/fix-phone-audio.bat",
-      "sha256": "00cffd20c864ebfa65f7f9a6897c44b1e682af867d1f47aa0065ae2eab27a37c",
-      "sizeBytes": 1097
+      "sha256": "73fcb0bf05fc1055fa7b66d49bc480ffd3f0e5e837eb50af8277bbee103ff2fd",
+      "sizeBytes": 1101
     }
   ]
 }
