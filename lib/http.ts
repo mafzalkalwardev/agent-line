@@ -1,5 +1,6 @@
 import { clearCookie, sessionCookie, tokenFromRequest } from "./auth";
 import { readGatewayAppManifest } from "./gateway-app";
+import { HealthBodyTooLarge, MAX_HEALTH_BYTES, healthUsernameKey, readCappedStream, rememberHealthPost } from "./gateway-health";
 import { GatewayPhoneError } from "./gateway-phones";
 import { HttpError, getRuntime } from "./runtime";
 import type { UserRow } from "./schema";
@@ -17,6 +18,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
     }
     if (path === "logout" && method === "POST") return json({ ok: true }, 200, { "Set-Cookie": clearCookie() });
     if (path === "gateway/app" && method === "GET") return json(await readGatewayAppManifest());
+    if (path === "gateway/health" && method === "POST") return postGatewayHealth(request, runtime);
     if (path === "gateway/provision" && method === "POST") {
       if (tooManyProvisionAttempts(request)) {
         return json({ error: "limited", message: "Wait a minute, then try that provisioning link again." }, 429);
@@ -340,6 +342,25 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
         return gatewayPhoneFailure(error, "That line cannot be enabled.");
       }
     }
+    const gatewayPhoneHealth = path.match(/^admin\/gateway-phones\/(\d+)\/health$/);
+    if (gatewayPhoneHealth && method === "GET") {
+      requireAdmin(user);
+      try {
+        return json(runtime.gatewayPhoneHealth(Number(gatewayPhoneHealth[1])));
+      } catch (error) {
+        return gatewayPhoneFailure(error, "That health report cannot be read.");
+      }
+    }
+    const gatewayPhoneCommand = path.match(/^admin\/gateway-phones\/(\d+)\/commands$/);
+    if (gatewayPhoneCommand && method === "POST") {
+      requireAdmin(user);
+      const body = await readJson(request);
+      try {
+        return json(runtime.enqueueGatewayCommand(Number(gatewayPhoneCommand[1]), str(body, "command")), 201);
+      } catch (error) {
+        return gatewayPhoneFailure(error, "That command cannot be queued.");
+      }
+    }
     const gatewayPhoneRemove = path.match(/^admin\/gateway-phones\/(\d+)$/);
     if (gatewayPhoneRemove && method === "DELETE") {
       requireAdmin(user);
@@ -468,6 +489,53 @@ function num(body: Record<string, unknown>, key: string): number | undefined {
 }
 
 const provisionFailures = new Map<string, { count: number; reset: number }>();
+const healthByIp = new Map<string, number[]>();
+const healthByPhone = new Map<string, number[]>();
+
+async function postGatewayHealth(request: Request, runtime: ReturnType<typeof getRuntime>): Promise<Response> {
+  let body: Record<string, unknown>;
+  try {
+    body = await readLimitedJson(request, MAX_HEALTH_BYTES);
+  } catch (error) {
+    if (error instanceof HttpError) return json({ error: error.code, message: error.message }, error.status);
+    return json({ error: "invalid", message: "Send a JSON object." }, 400);
+  }
+  const now = Date.now();
+  if (!rememberHealthPost(healthByIp, clientKey(request), now, { limit: 400, maxBuckets: 256 })) {
+    return json({ error: "limited", message: "Wait a minute, then send the health report again." }, 429);
+  }
+  const username = str(body, "username");
+  const phoneKey = healthUsernameKey(username);
+  if (phoneKey && !rememberHealthPost(healthByPhone, phoneKey, now)) {
+    return json({ error: "limited", message: "Wait a minute, then send the health report again." }, 429);
+  }
+  try {
+    const result = runtime.acceptGatewayHealth(username, str(body, "password"), body.report);
+    return json({ ok: true, commands: result.commands });
+  } catch (error) {
+    return gatewayPhoneFailure(error, "That health report was rejected.");
+  }
+}
+
+async function readLimitedJson(request: Request, max: number): Promise<Record<string, unknown>> {
+  const declared = Number(request.headers.get("content-length") || "0");
+  if (Number.isFinite(declared) && declared > max) throw new HttpError(413, "limited", "That report is too large.");
+  let raw: string;
+  try {
+    raw = await readCappedStream(request.body, max);
+  } catch (error) {
+    if (error instanceof HealthBodyTooLarge) throw new HttpError(413, "limited", "That report is too large.");
+    throw new HttpError(400, "invalid", "Send a JSON object.");
+  }
+  try {
+    const value = JSON.parse(raw) as unknown;
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("bad");
+    return value as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(400, "invalid", "Send a JSON object.");
+  }
+}
 
 function clientKey(request: Request): string {
   const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();

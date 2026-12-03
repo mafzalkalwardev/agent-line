@@ -59,3 +59,5 @@ jobs:
           name: agentline-gateway-debug
           path: android/agentline-gateway/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+      - name: App unit tests
+        run: ./gradlew :app:testDebugUnitTest --stacktrace

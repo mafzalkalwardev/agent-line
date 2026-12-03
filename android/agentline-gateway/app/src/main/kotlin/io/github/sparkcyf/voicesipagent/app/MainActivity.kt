@@ -213,6 +213,11 @@ private fun GatewayHome(rt: GatewayRuntime, editor: SipSettingsDraft, modifier: 
                 if (h.shizuku == ShizukuConnector.State.PERMISSION_REQUIRED || h.shizuku == ShizukuConnector.State.PERMISSION_DENIED) {
                     Button(onClick = { rt.shizuku.requestPermission() }, enabled = actionsEnabled) { Text("Grant Shizuku") }
                 }
+                if (h.shizuku == ShizukuConnector.State.ERROR || h.shizuku == ShizukuConnector.State.BINDING ||
+                    h.shizuku == ShizukuConnector.State.SHIZUKU_NOT_RUNNING ||
+                    h.shizuku == ShizukuConnector.State.PERMISSION_DENIED) {
+                    Button(onClick = { rt.shizuku.retry() }, enabled = actionsEnabled) { Text("Retry Shizuku") }
+                }
                 OutlinedButton(onClick = { rt.runSetup() },
                     enabled = actionsEnabled && h.shizuku == ShizukuConnector.State.CONNECTED) { Text("Re-run setup") }
                 OutlinedButton(onClick = { rt.restartSip() },

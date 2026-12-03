@@ -56,6 +56,14 @@ class GatewayService : Service() {
                     .onFailure { AppLog.w("capture watchdog", it) }
             }
         }
+        val healthReporter = GatewayHealthReporter(applicationContext)
+        scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                runCatching { healthReporter.tick(GatewayRuntime.get(this@GatewayService)) }
+                    .onFailure { AppLog.w("health report failed") }
+                delay(5_000)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

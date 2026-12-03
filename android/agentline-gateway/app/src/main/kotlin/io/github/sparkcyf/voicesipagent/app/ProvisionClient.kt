@@ -17,6 +17,7 @@ data class ProvisionedLine(
     val label: String,
     val simNumber: String,
     val tlsVerify: Boolean,
+    val httpsPort: Int? = null,
 )
 
 object ProvisionClient {
@@ -33,6 +34,7 @@ object ProvisionClient {
                 label = link.slot?.let { "Line $it" } ?: link.username,
                 simNumber = "",
                 tlsVerify = false,
+                httpsPort = link.httpsPort,
             )
         }
         val url = URL(link.exchangeUrl())
@@ -65,6 +67,7 @@ object ProvisionClient {
             label = json.optString("lineLabel").ifBlank { "Line ${json.optInt("slot", link.slot ?: 0)}" },
             simNumber = json.optString("simNumber"),
             tlsVerify = json.optBoolean("tlsVerify", false),
+            httpsPort = link.httpsPort,
         )
     }
 
