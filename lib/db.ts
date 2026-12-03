@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
+import { runMigrations } from "./migrate";
 import * as schema from "./schema";
 import { SCHEMA_SQL } from "./schema";
 
@@ -18,6 +19,7 @@ export function openDatabase(file: string): AppDb {
     sqlite.exec("ALTER TABLE users ADD COLUMN sim_slot INTEGER");
   }
   sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_sim_slot ON users(sim_slot) WHERE sim_slot IS NOT NULL");
+  runMigrations(sqlite);
   return db;
 }
 

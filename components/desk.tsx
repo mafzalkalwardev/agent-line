@@ -9,6 +9,7 @@ import { hangupFailureMessage } from "@/lib/desk-errors";
 import { instantCallFailureHint, isInstantFailedOutbound } from "@/lib/instant-call-failure";
 import { lineSignalMessage, toneForSignal, type LineSignal, type LineSignalState } from "@/lib/line-signal";
 import { formatTalk, talkSeconds } from "@/lib/stats";
+import { verifiedTalkSeconds } from "@/lib/talk-time";
 import { initialDeskFlow, reduceDeskFlow, selectActiveCall, selectCallStage } from "@/lib/desk-flow";
 import { ApiError, api, type CallRecord, type Channel, type Customer } from "./api";
 import { Dialpad } from "./dialpad";
@@ -27,6 +28,12 @@ const dispositions = [
   ["no_answer", "No answer"],
   ["callback", "Call back"],
   ["order_confirmed", "Order confirmed"],
+] as const;
+
+const callOutcomes = [
+  ["confirmed", "Confirmed"],
+  ["on_hold", "On hold"],
+  ["cancelled", "Cancelled"],
 ] as const;
 
 function DeskAudioStatus({
@@ -71,6 +78,7 @@ export function Desk() {
   const [customerError, setCustomerError] = useState("");
   const [note, setNote] = useState("");
   const [disposition, setDisposition] = useState("");
+  const [outcome, setOutcome] = useState("");
   const [message, setMessage] = useState("");
   const [draft, setDraft] = useState(emptyDraft);
   const [digits, setDigits] = useState("");
@@ -267,6 +275,7 @@ export function Desk() {
   useEffect(() => {
     setNote(live?.note ?? "");
     setDisposition(live?.disposition ?? "");
+    setOutcome(live?.outcome ?? "");
     setDraft(emptyDraft);
   }, [live?.id]);
 
@@ -421,6 +430,7 @@ export function Desk() {
         body: JSON.stringify({
           note,
           disposition: disposition || undefined,
+          outcome: end ? outcome || undefined : outcome ? outcome : undefined,
           end,
           confirm: end,
           customerId: customer?.id,
@@ -576,6 +586,7 @@ export function Desk() {
           <h1 className="display">A line is needed</h1>
           <p>{me.displayName}, ask an admin to assign you a SIM line. Once assigned, this page becomes your call desk.</p>
           <Link href="/history">View your call history</Link>
+          <Link href="/agent/reports">My call summary</Link>
         </section>
       </main>
     );
@@ -635,8 +646,12 @@ export function Desk() {
             connectionIssue={connectionIssue}
           />
           <div className="call-heading-actions">
-            {stage === "active" && callStartedAt ? (
-              <time className="call-clock text-nowrap">{formatTalk(talkSeconds(callStartedAt, null, now))}</time>
+            {stage === "active" && live?.answeredAt ? (
+              <time className="call-clock text-nowrap">
+                {formatTalk(verifiedTalkSeconds(live.answeredAt, null, now))}
+              </time>
+            ) : stage === "dialing" || stage === "incoming" || (stage === "active" && !live?.answeredAt) ? (
+              <span className="call-clock text-nowrap">Ringing</span>
             ) : null}
             <button
               type="button"
@@ -766,8 +781,8 @@ export function Desk() {
             {stage === "active" && live ? (
               <div className="call-notes stack">
                 <div>
-                  <p className="eyebrow">Call result</p>
-                  <div className="row disposition-list" role="group" aria-label="Call result">
+                  <p className="eyebrow">Line result (legacy)</p>
+                  <div className="row disposition-list" role="group" aria-label="Line result">
                     {dispositions.map(([value, label]) => (
                       <button
                         key={value}
@@ -780,6 +795,24 @@ export function Desk() {
                       </button>
                     ))}
                   </div>
+                </div>
+                <div>
+                  <p className="eyebrow">Call outcome</p>
+                  <p className="hint">Separate from the line result and from Hold.</p>
+                  <div className="row disposition-list" role="group" aria-label="Call outcome">
+                    {callOutcomes.map(([value, label]) => (
+                      <button
+                        key={value}
+                        className={outcome === value ? "primary choice-chip is-selected" : "choice-chip"}
+                        type="button"
+                        aria-pressed={outcome === value}
+                        onClick={() => setOutcome(value)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {!outcome ? <p className="hint">Not set — choose when you hang up or save.</p> : null}
                 </div>
                 <label className="stack">
                   Call note

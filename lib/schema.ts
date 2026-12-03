@@ -37,9 +37,45 @@ export const calls = sqliteTable("calls", {
   simNumber: text("sim_number").notNull().default(""),
   remoteNumber: text("remote_number").notNull().default(""),
   startedAt: text("started_at").notNull(),
+  answeredAt: text("answered_at"),
   endedAt: text("ended_at"),
+  talkSecondsVerified: integer("talk_seconds_verified", { mode: "boolean" }).notNull().default(false),
+  callStatus: text("call_status"),
   disposition: text("disposition"),
+  outcome: text("outcome"),
+  outcomeNote: text("outcome_note").notNull().default(""),
+  outcomeSetAt: text("outcome_set_at"),
+  outcomeSetBy: integer("outcome_set_by"),
   note: text("note").notNull().default(""),
+});
+
+export const callOutcomeHistory = sqliteTable("call_outcome_history", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  callId: integer("call_id").notNull(),
+  userId: integer("user_id").notNull(),
+  outcome: text("outcome"),
+  note: text("note").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+});
+
+export const callRecordings = sqliteTable("call_recordings", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  callId: integer("call_id").notNull().unique(),
+  filePath: text("file_path").notNull(),
+  format: text("format").notNull().default("wav"),
+  bytes: integer("bytes"),
+  startedAt: text("started_at"),
+  endedAt: text("ended_at"),
+  status: text("status").notNull().default("pending"),
+  error: text("error").notNull().default(""),
+});
+
+export const callRecordingAccessLog = sqliteTable("call_recording_access_log", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  callId: integer("call_id").notNull(),
+  userId: integer("user_id").notNull(),
+  action: text("action").notNull(),
+  createdAt: text("created_at").notNull(),
 });
 
 export const settings = sqliteTable("settings", {

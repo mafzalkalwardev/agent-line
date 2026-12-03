@@ -93,11 +93,63 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
         call: await runtime.updateCall(user, Number(callMatch[1]), {
           note: body.note === undefined ? undefined : str(body, "note"),
           disposition: str(body, "disposition") || undefined,
+          outcome: body.outcome === null ? null : str(body, "outcome") || undefined,
+          outcomeNote: body.outcomeNote === undefined ? undefined : str(body, "outcomeNote"),
           end: body.end === true && body.confirm === true,
           answer: body.answer === true,
           customerId: num(body, "customerId"),
         }),
       });
+    }
+    const recordingMatch = path.match(/^calls\/(\d+)\/recording$/);
+    if (recordingMatch && method === "GET") {
+      const url = new URL(request.url);
+      const action = url.searchParams.get("download") === "1" ? "download" : "play";
+      const file = runtime.recordingFile(user, Number(recordingMatch[1]), action);
+      const data = await import("node:fs/promises").then((fs) => fs.readFile(file.path));
+      return new Response(data, {
+        status: 200,
+        headers: {
+          "Content-Type": file.mime,
+          "Content-Disposition": action === "download" ? `attachment; filename="call-${recordingMatch[1]}.wav"` : "inline",
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+    if (path === "admin/reports" && method === "GET") {
+      requireAdmin(user);
+      const url = new URL(request.url);
+      const result = runtime.callReports(user, {
+        range: url.searchParams.get("range") ?? "today",
+        from: url.searchParams.get("from") ?? undefined,
+        to: url.searchParams.get("to") ?? undefined,
+        agentId: url.searchParams.get("agentId") ? Number(url.searchParams.get("agentId")) : undefined,
+        format: url.searchParams.get("format") ?? undefined,
+      });
+      if (result.csv) {
+        return new Response(result.csv, {
+          headers: {
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": 'attachment; filename="agent-line-report.csv"',
+          },
+        });
+      }
+      return json(result.report);
+    }
+    if (path === "agent/reports" && method === "GET") {
+      if (user.role !== "agent") throw new HttpError(403, "forbidden", "Agents only.");
+      const url = new URL(request.url);
+      const result = runtime.callReports(user, {
+        range: url.searchParams.get("range") ?? "today",
+        from: url.searchParams.get("from") ?? undefined,
+        to: url.searchParams.get("to") ?? undefined,
+        format: url.searchParams.get("format") ?? undefined,
+      });
+      return json(result.report);
+    }
+    if (path === "admin/recording-status" && method === "GET") {
+      requireAdmin(user);
+      return json(runtime.recordingAdminStatus());
     }
     if (path === "admin/agents" && method === "GET") {
       requireAdmin(user);

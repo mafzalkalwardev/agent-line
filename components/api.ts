@@ -37,11 +37,18 @@ export interface CallRecord {
   simNumber: string;
   remoteNumber: string;
   startedAt: string;
+  answeredAt?: string | null;
   endedAt: string | null;
+  talkSecondsVerified?: boolean;
+  talkSeconds?: number;
+  callStatus?: string | null;
   disposition: string | null;
+  outcome?: string | null;
+  outcomeNote?: string;
   note: string;
   agent: AgentUser | null;
   customer: Customer | null;
+  hasRecording?: boolean;
   /** Shop phone line state for tones; absent on older servers. */
   lineSignal?: LineSignalState | null;
 }

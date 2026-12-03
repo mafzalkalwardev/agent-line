@@ -25,8 +25,33 @@ import {
   matchingLineChannels,
   matchOpenCallChannels,
 } from "./runtime-channel";
+import { businessTimeZone } from "./business-timezone";
+import { inferCallStatusFromLegacy } from "./call-status";
+import { isCallOutcome } from "./outcome";
+import {
+  agentRecordingsAllowed,
+  diskUsageBytes,
+  getRecordingRow,
+  logRecordingAccess,
+  recordingDir,
+  recordingFileForCall,
+  retentionDays,
+} from "./recordings";
+import { buildCallReport, reportToCsv } from "./reports";
+import { resolveReportRange, type ReportRangeKey } from "./report-ranges";
+import { verifiedTalkSeconds } from "./talk-time";
 import { summarizeCalls } from "./stats";
-import { calls, customers, settings, sims, users, type UserRow } from "./schema";
+import {
+  callOutcomeHistory,
+  callRecordings,
+  calls,
+  customers,
+  settings,
+  sims,
+  users,
+  type CallRow,
+  type UserRow,
+} from "./schema";
 
 export class HttpError extends Error {
   constructor(
@@ -52,7 +77,7 @@ export interface PublicUser {
 type Listener = (payload: unknown) => void;
 
 export class Runtime {
-  readonly version: number = 12;
+  readonly version: number = 13;
   readonly db: AppDb;
   board: BoardChannel[];
   listeners = new Set<Listener>();
@@ -61,6 +86,7 @@ export class Runtime {
   issuedPasswords = new Map<number, string>();
   private shopPhoneRegistered: boolean | null = null;
   private lineSignals = new Map<number, LineSignal>();
+  private recordingFiles = new Map<number, string>();
   private shopPhoneCheckedAt = 0;
 
   constructor(db?: AppDb) {
@@ -69,6 +95,7 @@ export class Runtime {
     this.seed();
     this.board = this.loadBoard();
     void this.reconcileOpenCalls();
+    void this.pruneRecordings();
     this.connectAmi();
     if (process.env.AGENT_LINE_DISABLE_AUDIO !== "1") {
       try {
@@ -316,6 +343,7 @@ export class Runtime {
         simNumber: plan.sim.e164,
         remoteNumber: plan.parsed.stored,
         startedAt: new Date().toISOString(),
+        callStatus: "in_progress",
         note: "",
       })
       .returning()
@@ -366,6 +394,7 @@ export class Runtime {
         remoteNumber: parsed.stored,
         customerId: findCustomerByCaller(this.db.select().from(customers).all(), parsed.stored)?.id ?? null,
         startedAt: new Date().toISOString(),
+        callStatus: "in_progress",
         note: "",
       })
       .returning()
@@ -400,7 +429,19 @@ export class Runtime {
     return { call: this.hydrateCall(call), sim: { slot, e164: channel.e164 } };
   }
 
-  async updateCall(user: UserRow, id: number, patch: { note?: string; disposition?: string; end?: boolean; answer?: boolean; customerId?: number }) {
+  async updateCall(
+    user: UserRow,
+    id: number,
+    patch: {
+      note?: string;
+      disposition?: string;
+      outcome?: string | null;
+      outcomeNote?: string;
+      end?: boolean;
+      answer?: boolean;
+      customerId?: number;
+    },
+  ) {
     const call = this.db.select().from(calls).where(eq(calls.id, id)).get();
     if (!call) throw new HttpError(404, "not_found", "That call does not exist.");
     if (user.role !== "admin" && call.agentId && call.agentId !== user.id) {
@@ -409,11 +450,25 @@ export class Runtime {
     if (patch.disposition && !DISPOSITIONS.has(patch.disposition)) {
       throw new HttpError(400, "invalid", "Disposition must be answered, no answer, callback, or order confirmed.");
     }
+    if (patch.outcome !== undefined && patch.outcome !== null && !isCallOutcome(patch.outcome)) {
+      throw new HttpError(400, "invalid", "Outcome must be confirmed, on_hold, or cancelled.");
+    }
     if (patch.answer) await this.answerInbound(user, call);
     if (patch.end) {
       console.log(`call ${id} hangup requested`);
       if (call.endedAt) {
-        if (patch.note !== undefined || patch.disposition || patch.customerId !== undefined) {
+        if (
+          patch.note !== undefined ||
+          patch.disposition ||
+          patch.customerId !== undefined ||
+          patch.outcome !== undefined ||
+          patch.outcomeNote !== undefined
+        ) {
+          if (patch.outcome !== undefined) {
+            this.applyOutcome(id, user, patch.outcome, patch.outcomeNote ?? call.outcomeNote);
+          } else if (patch.outcomeNote !== undefined) {
+            this.db.update(calls).set({ outcomeNote: patch.outcomeNote }).where(eq(calls.id, id)).run();
+          }
           this.db
             .update(calls)
             .set({
@@ -473,17 +528,24 @@ export class Runtime {
         if (stillMatched.length > 0) {
           throw new HttpError(503, "hangup_pending", "Asterisk has not confirmed the call ended. You can retry Hang up.");
         }
+        if (patch.outcome !== undefined) {
+          this.applyOutcome(id, user, patch.outcome, patch.outcomeNote ?? call.outcomeNote);
+        }
         this.liveChannels.delete(id);
         this.finishCall(id, patch.disposition ?? call.disposition ?? undefined, patch.note, patch.customerId);
       }
     }
     else {
+      if (patch.outcome !== undefined) {
+        this.applyOutcome(id, user, patch.outcome, patch.outcomeNote ?? call.outcomeNote);
+      }
       this.db
         .update(calls)
         .set({
           note: patch.note ?? call.note,
           disposition: patch.disposition ?? call.disposition,
           customerId: patch.customerId ?? call.customerId,
+          ...(patch.outcomeNote !== undefined ? { outcomeNote: patch.outcomeNote } : {}),
         })
         .where(eq(calls.id, id))
         .run();
@@ -671,10 +733,11 @@ export class Runtime {
     const simRows = this.db.select().from(sims).all();
     const agentRows = this.db.select().from(users).all();
     const rows = this.db.select().from(calls).all();
-    const timeZone = process.env.AGENT_LINE_TIMEZONE ?? "America/New_York";
+    const tzRow = this.db.select().from(settings).where(eq(settings.key, "business_timezone")).get();
+    const timeZone = businessTimeZone(tzRow?.value);
     return summarizeCalls(
       rows.map((row) => ({
-        startedAt: row.startedAt,
+        startedAt: row.answeredAt && row.talkSecondsVerified ? row.answeredAt : row.startedAt,
         endedAt: row.endedAt,
         direction: row.direction,
         simSlot: row.simSlot,
@@ -685,6 +748,57 @@ export class Runtime {
       now,
       timeZone,
     );
+  }
+
+  callReports(
+    actor: UserRow,
+    query: { range?: string; from?: string; to?: string; agentId?: number; format?: string },
+  ): { report?: ReturnType<typeof buildCallReport>; csv?: string } {
+    const rangeKey = (query.range ?? "today") as ReportRangeKey;
+    const tzRow = this.db.select().from(settings).where(eq(settings.key, "business_timezone")).get();
+    const tz = businessTimeZone(tzRow?.value);
+    const range = resolveReportRange(rangeKey, tz, new Date(), query.from, query.to);
+    const rows = this.db.select().from(calls).all();
+    const agents = this.db.select().from(users).all().filter((row) => row.role === "agent");
+    const names = new Map(agents.map((agent) => [agent.id, agent.displayName]));
+    let filterAgentId: number | null | undefined = query.agentId;
+    if (actor.role !== "admin") filterAgentId = actor.id;
+    else if (query.agentId) filterAgentId = query.agentId;
+    const report = buildCallReport(rows, names, range, new Date(), filterAgentId);
+    if (query.format === "csv") return { csv: reportToCsv(report) };
+    return { report };
+  }
+
+  recordingInfo(actor: UserRow, callId: number) {
+    const call = this.db.select().from(calls).where(eq(calls.id, callId)).get();
+    if (!call) throw new HttpError(404, "not_found", "That call does not exist.");
+    if (actor.role !== "admin" && call.agentId !== actor.id) {
+      throw new HttpError(403, "forbidden", "This recording belongs to another agent.");
+    }
+    if (actor.role === "agent" && !agentRecordingsAllowed(this.db)) {
+      throw new HttpError(403, "forbidden", "Recording playback is disabled for agents.");
+    }
+    const row = getRecordingRow(this.db, callId);
+    if (!row || row.status !== "ready") throw new HttpError(404, "not_found", "No recording for this call.");
+    return { callId, bytes: row.bytes, format: row.format };
+  }
+
+  recordingFile(actor: UserRow, callId: number, action: "play" | "download"): { path: string; mime: string } {
+    this.recordingInfo(actor, callId);
+    const row = getRecordingRow(this.db, callId)!;
+    if (!fs.existsSync(row.filePath)) throw new HttpError(404, "not_found", "Recording file is missing.");
+    logRecordingAccess(this.db, callId, actor.id, action);
+    return { path: row.filePath, mime: "audio/wav" };
+  }
+
+  recordingAdminStatus() {
+    const dir = recordingDir(this.db);
+    return {
+      bytes: diskUsageBytes(dir),
+      retentionDays: retentionDays(this.db),
+      agentRecordingsAllowed: agentRecordingsAllowed(this.db),
+      dir,
+    };
   }
 
   resetAgentPassword(id: number) {
@@ -723,29 +837,32 @@ export class Runtime {
     const open = this.db.select().from(calls).where(isNull(calls.endedAt)).all();
     for (const call of open) {
       if (!call.simSlot) continue;
-      board = reduceBoard(board, {
-        type: "ringing",
-        slot: call.simSlot,
-        remoteNumber: call.remoteNumber,
-        direction: call.direction === "outbound" ? "outbound" : "inbound",
-        callId: call.id,
-      });
-      if (!call.agentId) continue;
-      const agent = this.db.select().from(users).where(eq(users.id, call.agentId)).get();
-      if (!agent) continue;
-      board = reduceBoard(board, {
-        type: "answered",
-        slot: call.simSlot,
-        agentName: agent.displayName,
-        agentUsername: agent.sipUsername,
-      });
+      const agent = call.agentId ? this.db.select().from(users).where(eq(users.id, call.agentId)).get() : undefined;
+      if (call.answeredAt) {
+        board = reduceBoard(board, {
+          type: "answered",
+          slot: call.simSlot,
+          agentName: agent?.displayName ?? "Agent",
+          agentUsername: agent?.sipUsername ?? "",
+        });
+      } else {
+        board = reduceBoard(board, {
+          type: "ringing",
+          slot: call.simSlot,
+          remoteNumber: call.remoteNumber,
+          direction: call.direction === "outbound" ? "outbound" : "inbound",
+          callId: call.id,
+        });
+      }
     }
     return board;
   }
 
-  private hydrateCall(call: { id: number; agentId: number | null; customerId: number | null; direction: string; simSlot: number | null; simNumber: string; remoteNumber: string; startedAt: string; endedAt: string | null; disposition: string | null; note: string }) {
+  private hydrateCall(call: CallRow) {
     const agent = call.agentId ? this.db.select().from(users).where(eq(users.id, call.agentId)).get() : undefined;
     const customer = call.customerId ? this.db.select().from(customers).where(eq(customers.id, call.customerId)).get() : undefined;
+    const now = new Date();
+    const recording = getRecordingRow(this.db, call.id);
     return {
       id: call.id,
       direction: call.direction,
@@ -753,12 +870,19 @@ export class Runtime {
       simNumber: call.simNumber,
       remoteNumber: call.remoteNumber,
       startedAt: call.startedAt,
+      answeredAt: normalizeCallInstant(call.answeredAt),
       endedAt: normalizeCallInstant(call.endedAt),
+      talkSecondsVerified: Boolean(call.talkSecondsVerified),
+      talkSeconds: verifiedTalkSeconds(call.answeredAt, call.endedAt, now),
+      callStatus: call.callStatus ?? inferCallStatusFromLegacy(call.disposition, call.endedAt),
       disposition: call.disposition,
+      outcome: call.outcome,
+      outcomeNote: call.outcomeNote,
       note: call.note,
       agent: agent ? this.present(agent) : null,
       customer: customer ? publicCustomer(customer) : null,
       lineSignal: this.lineSignals.get(call.id)?.state ?? null,
+      hasRecording: recording?.status === "ready",
     };
   }
 
@@ -793,12 +917,26 @@ export class Runtime {
     return undefined;
   }
 
-  private markCallAnswered(callId: number): void {
+  private recordCallAnswered(callId: number, channel?: string, source: "line_answered" | "agent_answer" | "dial_answer" = "line_answered"): void {
     const call = this.db.select().from(calls).where(eq(calls.id, callId)).get();
     if (!call || call.endedAt) return;
+    const now = new Date().toISOString();
+    if (!call.answeredAt) {
+      this.db
+        .update(calls)
+        .set({
+          answeredAt: now,
+          talkSecondsVerified: true,
+          callStatus: "answered",
+        })
+        .where(eq(calls.id, callId))
+        .run();
+      console.log(`call ${callId} answered_at ${source}`);
+    }
     const slot =
       this.board.find((channel) => channel.callId === callId && channel.state !== "idle") ??
-      this.board.find((channel) => channel.state === "ringing" && channel.callId === callId);
+      this.board.find((channel) => channel.state === "ringing" && channel.callId === callId) ??
+      (call.simSlot ? this.board.find((channel) => channel.slot === call.simSlot) : undefined);
     const agent = call.agentId ? this.db.select().from(users).where(eq(users.id, call.agentId)).get() : undefined;
     if (slot) {
       this.board = reduceBoard(this.board, {
@@ -809,10 +947,128 @@ export class Runtime {
       });
     }
     this.noteLineSignal(callId, "answered");
-    if (!call.disposition) {
-      this.db.update(calls).set({ disposition: "answered" }).where(eq(calls.id, callId)).run();
-    }
+    void this.startRecording(callId, channel);
     this.publish();
+  }
+
+  private applyOutcome(callId: number, user: UserRow, outcome: string | null, note: string): void {
+    const at = new Date().toISOString();
+    this.db
+      .update(calls)
+      .set({
+        outcome: outcome || null,
+        outcomeNote: note ?? "",
+        outcomeSetAt: at,
+        outcomeSetBy: user.id,
+      })
+      .where(eq(calls.id, callId))
+      .run();
+    this.db
+      .insert(callOutcomeHistory)
+      .values({
+        callId,
+        userId: user.id,
+        outcome: outcome || null,
+        note: note ?? "",
+        createdAt: at,
+      })
+      .run();
+  }
+
+  private async startRecording(callId: number, channel?: string): Promise<void> {
+    try {
+      const existing = getRecordingRow(this.db, callId);
+      if (existing?.status === "ready" || existing?.status === "recording") return;
+      const resolvedChannel = channel ?? this.liveChannels.get(callId);
+      if (!resolvedChannel || !this.ami || this.amiState !== "up") return;
+      const dir = recordingDir(this.db);
+      const filePath = recordingFileForCall(callId, dir);
+      const base = filePath.replace(/\.wav$/i, "");
+      await this.ami.action({
+        Action: "MixMonitor",
+        Channel: resolvedChannel,
+        File: base,
+        Format: "wav",
+        Options: "b",
+      });
+      const startedAt = new Date().toISOString();
+      const prior = getRecordingRow(this.db, callId);
+      if (prior) {
+        this.db
+          .update(callRecordings)
+          .set({ filePath: `${base}.wav`, status: "recording", startedAt, error: "" })
+          .where(eq(callRecordings.callId, callId))
+          .run();
+      } else {
+        this.db
+          .insert(callRecordings)
+          .values({
+            callId,
+            filePath: `${base}.wav`,
+            format: "wav",
+            status: "recording",
+            startedAt,
+          })
+          .run();
+      }
+      this.recordingFiles.set(callId, `${base}.wav`);
+      console.log(`call ${callId} recording started`);
+    } catch (error) {
+      console.warn(`call ${callId} recording failed`, error instanceof Error ? error.message : error);
+      const prior = getRecordingRow(this.db, callId);
+      const fail = {
+        status: "failed" as const,
+        error: error instanceof Error ? error.message : "record_failed",
+        startedAt: new Date().toISOString(),
+      };
+      if (prior) {
+        this.db.update(callRecordings).set(fail).where(eq(callRecordings.callId, callId)).run();
+      } else {
+        this.db
+          .insert(callRecordings)
+          .values({ callId, filePath: "", format: "wav", ...fail })
+          .run();
+      }
+    }
+  }
+
+  private async stopRecording(callId: number): Promise<void> {
+    const row = getRecordingRow(this.db, callId);
+    if (!row) return;
+    const channel = this.liveChannels.get(callId);
+    try {
+      if (channel && this.ami && this.amiState === "up") {
+        await this.ami.action({ Action: "StopMixMonitor", Channel: channel });
+      }
+    } catch {
+      // channel may already be gone
+    }
+    const filePath = row.filePath || this.recordingFiles.get(callId) || "";
+    let bytes: number | null = null;
+    if (filePath && fs.existsSync(filePath)) {
+      try {
+        bytes = fs.statSync(filePath).size;
+      } catch {
+        bytes = null;
+      }
+    }
+    const status = filePath && bytes && bytes > 0 ? "ready" : row.status === "recording" ? "failed" : row.status;
+    this.db
+      .update(callRecordings)
+      .set({
+        endedAt: new Date().toISOString(),
+        bytes: bytes ?? row.bytes,
+        status,
+        error: status === "ready" ? "" : row.error || "empty_recording",
+      })
+      .where(eq(callRecordings.callId, callId))
+      .run();
+    this.recordingFiles.delete(callId);
+  }
+
+  private async pruneRecordings(): Promise<void> {
+    const { pruneOldRecordings } = await import("./recordings");
+    pruneOldRecordings(this.db);
   }
 
   private finishCall(id: number, disposition?: string, note?: string, customerId?: number, drop = false): void {
@@ -833,12 +1089,16 @@ export class Runtime {
       return;
     }
     hangupCallAudio(audioUuid(id));
+    void this.stopRecording(id);
     const resolvedDisposition = this.resolveFinishDisposition(id, disposition, call);
+    const endedAt = call.endedAt ?? new Date().toISOString();
+    const callStatus = this.resolveCallStatusOnEnd(call, resolvedDisposition ?? call.disposition);
     this.db
       .update(calls)
       .set({
-        endedAt: call.endedAt ?? new Date().toISOString(),
+        endedAt,
         disposition: resolvedDisposition ?? call.disposition,
+        callStatus,
         note: note ?? call.note,
         customerId: customerId ?? call.customerId,
       })
@@ -970,14 +1230,14 @@ export class Runtime {
     }
     if (frame.Event === "UserEvent" && frame.UserEvent === "LineAnswered") {
       const callId = frame.AudioId ? callIdFromUuid(frame.AudioId) : null;
-      if (callId) this.markCallAnswered(callId);
+      if (callId) this.recordCallAnswered(callId, frame.Channel, "line_answered");
       return;
     }
     if (frame.Event === "UserEvent" && frame.UserEvent === "LineDialResult") {
       const callId = frame.AudioId ? callIdFromUuid(frame.AudioId) : null;
       const status = (frame.DialStatus ?? "").trim().toUpperCase();
       if (status === "ANSWER") {
-        if (callId) this.markCallAnswered(callId);
+        if (callId) this.recordCallAnswered(callId, frame.Channel, "dial_answer");
         return;
       }
       const signal = lineSignalFromDialStatus(frame.DialStatus);
@@ -999,8 +1259,7 @@ export class Runtime {
       return;
     }
     if (frame.Event === "Newstate" && frame.ChannelStateDesc === "Up") {
-      if (sipUser(frame.Channel) === "infinix") this.noteLineAnswered();
-      else this.noteAgentAnswer(sipUser(frame.Channel));
+      if (sipUser(frame.Channel) !== "infinix") this.noteAgentAnswer(sipUser(frame.Channel));
       return;
     }
     if (frame.Event === "Hangup") {
@@ -1147,6 +1406,7 @@ export class Runtime {
         remoteNumber: remote,
         customerId: findCustomerByCaller(this.db.select().from(customers).all(), remote)?.id ?? null,
         startedAt: new Date().toISOString(),
+        callStatus: "in_progress",
         note: "",
       })
       .returning()
@@ -1183,7 +1443,20 @@ export class Runtime {
       });
     }
     if (!call.agentId) this.db.update(calls).set({ agentId: user.id }).where(eq(calls.id, call.id)).run();
+    this.recordCallAnswered(call.id, channel, "agent_answer");
     this.publish();
+  }
+
+  private resolveCallStatusOnEnd(
+    call: CallRow,
+    disposition: string | null | undefined,
+  ): string {
+    if (call.answeredAt && call.talkSecondsVerified) return "answered";
+    const signal = this.lineSignals.get(call.id)?.state;
+    if (signal === "busy") return "busy";
+    if (signal === "no_answer" || disposition === "no_answer") return "no_answer";
+    if (signal === "unreachable") return "failed";
+    return inferCallStatusFromLegacy(disposition ?? call.disposition, call.endedAt ?? new Date().toISOString()) ?? "failed";
   }
 
   private noteLineAnswered(): void {
@@ -1194,7 +1467,7 @@ export class Runtime {
         channel.direction === "outbound",
     );
     if (!slot?.callId) return;
-    this.markCallAnswered(slot.callId);
+    this.recordCallAnswered(slot.callId, undefined, "dial_answer");
   }
 
   private noteAgentAnswer(username: string | null): void {

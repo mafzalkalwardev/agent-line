@@ -7,7 +7,9 @@ import { CallResultBadge } from "@/components/ui/call-result-badge";
 import { callDirectionLabel } from "@/lib/call-result";
 import { formatFriendlyDateTime } from "@/lib/format-call-time";
 import { ZERO_ANSWERED_DURATION_HELP, zeroAnsweredDurationReason } from "@/lib/call-duration";
-import { formatTalk, talkSeconds } from "@/lib/stats";
+import { formatTalk } from "@/lib/stats";
+import { verifiedTalkSeconds } from "@/lib/talk-time";
+import { CallOutcomeEditor, RecordingActions } from "@/components/calls/call-outcome-editor";
 import { PageHeader } from "@/components/ui/page-header";
 
 const PAGE_SIZE = 25;
@@ -129,6 +131,7 @@ export function CallHistoryView({
               <th>Direction</th>
               <th>SIM</th>
               <th>Result</th>
+              <th>Outcome</th>
               <th>Note</th>
               <th>Actions</th>
             </tr>
@@ -137,16 +140,25 @@ export function CallHistoryView({
             {slice.map((call) => (
               <tr key={call.id}>
                 <td className="text-nowrap">{formatFriendlyDateTime(call.startedAt)}</td>
-                <td title={zeroAnsweredDurationReason(call, new Date()) ?? undefined}>
-                  {formatTalk(talkSeconds(call.startedAt, call.endedAt, new Date()))}
+                <td title={call.talkSecondsVerified ? "Verified talk time" : "Unverified — no customer pickup timestamp"}>
+                  {call.talkSecondsVerified
+                    ? formatTalk(verifiedTalkSeconds(call.answeredAt ?? null, call.endedAt, new Date()))
+                    : "Unverified"}
                 </td>
                 {adminScope ? <td className="text-nowrap">{call.agent?.displayName || "—"}</td> : null}
                 <td className="text-nowrap">{call.customer?.name || call.remoteNumber}</td>
                 <td className="text-nowrap">{callDirectionLabel(call.direction)}</td>
                 <td className="text-nowrap">{call.simNumber || "—"}</td>
                 <td><CallResultBadge disposition={call.disposition} endedAt={call.endedAt} /></td>
+                <td>
+                  <CallOutcomeEditor
+                    call={call}
+                    onSaved={(next) => setCalls((prev) => prev.map((row) => (row.id === next.id ? next : row)))}
+                  />
+                </td>
                 <td>{call.note || "—"}</td>
                 <td>
+                  <RecordingActions call={call} />
                   {adminScope ? <AdminRowActions call={call} /> : <AgentRowActions call={call} />}
                 </td>
               </tr>

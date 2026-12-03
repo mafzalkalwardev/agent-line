@@ -1,5 +1,5 @@
 /** Calendar day and friendly times for the shop (admin + agents). */
-export const SHOP_TIMEZONE = "America/New_York";
+export const SHOP_TIMEZONE = "Asia/Karachi";
 
 export function shopCalendarDay(iso: string, now = new Date(), timeZone = SHOP_TIMEZONE): string | null {
   const date = new Date(iso);
