@@ -11,12 +11,16 @@ export function LineRack({
   myName,
   stream,
   pbx,
+  trunkMode,
+  shopPhoneRegistered,
 }: {
   channels: Channel[];
   mySlot: number | null;
   myName: string;
   stream: StreamState;
   pbx: PbxState;
+  trunkMode?: string | null;
+  shopPhoneRegistered?: boolean | null;
 }) {
   const [showAll, setShowAll] = useState(false);
   const configured = useMemo(() => channels.filter((c) => c.e164), [channels]);
@@ -62,8 +66,10 @@ export function LineRack({
       <p className="rack-connection hint">
         <span className={`connection-dot ${stream}`} />
         <span>
-          {stream === "live" ? "Connected" : stream === "connecting" ? "Connecting…" : "Reconnecting…"}
+          {stream === "live" ? "Live updates on" : stream === "connecting" ? "Connecting…" : "Reconnecting…"}
           {pbx === "down" ? " · PBX offline" : ""}
+          {trunkMode === "infinix" && shopPhoneRegistered === false ? " · Shop phone offline" : ""}
+          {trunkMode === "infinix" && shopPhoneRegistered === true ? " · Shop phone on network" : ""}
         </span>
       </p>
     </aside>

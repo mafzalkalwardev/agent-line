@@ -13,6 +13,7 @@ import { getDb, type AppDb } from "./db";
 import { gatewayConfig, loadLocalEnv } from "./env";
 import { issuePassword } from "./line-users";
 import { normalizeCallInstant } from "./call-instant";
+import { infinixRegistered } from "./infinix-registration";
 import { parseNumber } from "./numbers";
 import { originateFields, planOutbound, simulateExtension, type TrunkMode } from "./outbound";
 import {
@@ -56,6 +57,8 @@ export class Runtime {
   ami: AmiClient | null = null;
   amiState: "down" | "up" = "down";
   issuedPasswords = new Map<number, string>();
+  private shopPhoneRegistered: boolean | null = null;
+  private shopPhoneCheckedAt = 0;
 
   constructor(db?: AppDb) {
     loadLocalEnv();
@@ -113,12 +116,28 @@ export class Runtime {
   }
 
   snapshot() {
+    const trunkMode = this.trunkMode();
     return {
       channels: this.board,
       ami: this.amiState,
-      trunkMode: this.trunkMode(),
+      trunkMode,
+      shopPhoneRegistered: trunkMode === "infinix" ? this.readShopPhoneRegistered() : null,
       now: new Date().toISOString(),
     };
+  }
+
+  private readShopPhoneRegistered(): boolean | null {
+    const now = Date.now();
+    if (this.shopPhoneCheckedAt === 0 || now - this.shopPhoneCheckedAt > 12_000) {
+      this.shopPhoneCheckedAt = now;
+      void asteriskText("pjsip show contacts").then((listing) => {
+        const next = listing ? infinixRegistered(listing) : null;
+        if (next === this.shopPhoneRegistered) return;
+        this.shopPhoneRegistered = next;
+        this.publish();
+      });
+    }
+    return this.shopPhoneRegistered;
   }
 
   publish(): void {

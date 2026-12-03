@@ -5,6 +5,7 @@ import { DISPOSITION_KEYS, isEditableTarget } from "@/lib/desk-shortcuts";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
+import { instantCallFailureHint, isInstantFailedOutbound } from "@/lib/instant-call-failure";
 import { formatTalk, talkSeconds } from "@/lib/stats";
 import { initialDeskFlow, reduceDeskFlow, selectActiveCall, selectCallStage } from "@/lib/desk-flow";
 import { ApiError, api, type CallRecord, type Channel, type Customer } from "./api";
@@ -48,7 +49,10 @@ export function Desk() {
   const [now, setNow] = useState(() => new Date());
   const [stream, setStream] = useState<StreamState>("connecting");
   const [pbx, setPbx] = useState<PbxState>("connecting");
+  const [trunkMode, setTrunkMode] = useState<string | null>(null);
+  const [shopPhoneRegistered, setShopPhoneRegistered] = useState<boolean | null>(null);
   const actionLock = useRef(false);
+  const lastDialCallId = useRef<number | null>(null);
   const dialInputRef = useRef<HTMLInputElement>(null);
   const [showShortcutHelp, setShowShortcutHelp] = useState(false);
   const browserAudio = useCallAudio();
@@ -60,10 +64,14 @@ export function Desk() {
   }, [flow.ready]);
 
   const refreshChannels = () =>
-    api<{ channels: Channel[]; ami: "up" | "down" }>("/api/channels")
+    api<{ channels: Channel[]; ami: "up" | "down"; trunkMode?: string; shopPhoneRegistered?: boolean | null }>(
+      "/api/channels",
+    )
       .then((result) => {
         dispatch({ type: "channels.sync", channels: result.channels });
         setPbx(result.ami);
+        if (result.trunkMode) setTrunkMode(result.trunkMode);
+        if (result.shopPhoneRegistered !== undefined) setShopPhoneRegistered(result.shopPhoneRegistered ?? null);
         setStream((current) => (current === "connecting" ? "live" : current));
       })
       .catch(() => undefined);
@@ -91,11 +99,18 @@ export function Desk() {
     source.onopen = () => mounted && setStream("live");
     source.onmessage = (event) => {
       try {
-        const payload = JSON.parse(event.data) as { channels?: Channel[]; ami?: "up" | "down" };
+        const payload = JSON.parse(event.data) as {
+          channels?: Channel[];
+          ami?: "up" | "down";
+          trunkMode?: string;
+          shopPhoneRegistered?: boolean | null;
+        };
         if (payload.channels) {
           receivedSnapshot = true;
           dispatch({ type: "channels.sync", channels: payload.channels });
           setStream("live");
+          if (payload.trunkMode) setTrunkMode(payload.trunkMode);
+          if (payload.shopPhoneRegistered !== undefined) setShopPhoneRegistered(payload.shopPhoneRegistered ?? null);
           if (fallbackTimer !== undefined) {
             window.clearInterval(fallbackTimer);
             fallbackTimer = undefined;
@@ -218,6 +233,15 @@ export function Desk() {
     return () => window.clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    const id = lastDialCallId.current;
+    if (id === null) return;
+    const call = flow.calls.find((row) => row.id === id);
+    if (!call?.endedAt) return;
+    if (isInstantFailedOutbound(call)) setMessage(instantCallFailureHint(trunkMode));
+    lastDialCallId.current = null;
+  }, [flow.calls, trunkMode]);
+
   const hearId = stage === "active" && live ? live.id : null;
   useEffect(() => {
     if (hearId === null) {
@@ -243,10 +267,15 @@ export function Desk() {
         body: JSON.stringify({ number, confirmInternational }),
       });
       dispatch({ type: "call.started", call: placed.call });
+      lastDialCallId.current = placed.call.id;
       setDigits("");
       setCustomer(placed.call.customer ?? null);
       setDraft(emptyDraft);
-      setMessage("");
+      if (isInstantFailedOutbound(placed.call)) {
+        setMessage(instantCallFailureHint(trunkMode));
+      } else {
+        setMessage("");
+      }
     } catch (error) {
       dispatch({ type: "operation.end" });
       if (error instanceof ApiError && error.code === "confirm_international") {
@@ -469,13 +498,23 @@ export function Desk() {
         ? "SIM line board has not finished loading."
         : pbx === "down"
           ? "Asterisk is offline on the server."
-          : !lineFree && stage === "ready"
-            ? `Line ${own?.slot ?? me.simSlot} is in use.`
-            : null;
+          : trunkMode === "infinix" && shopPhoneRegistered === false
+            ? "Shop phone is offline. Open Voice SIP Agent on the Infinix phone and check the laptop link before dialing."
+            : !lineFree && stage === "ready"
+              ? `Line ${own?.slot ?? me.simSlot} is in use.`
+              : null;
 
   return (
     <main className="desk agent-workspace">
-      <LineRack channels={flow.channels} mySlot={me.simSlot ?? null} myName={me.displayName} stream={stream} pbx={pbx} />
+      <LineRack
+        channels={flow.channels}
+        mySlot={me.simSlot ?? null}
+        myName={me.displayName}
+        stream={stream}
+        pbx={pbx}
+        trunkMode={trunkMode}
+        shopPhoneRegistered={shopPhoneRegistered}
+      />
 
       <motion.section
         className={`ticket stack ${incoming ? "ticket-ringing" : stage === "active" ? "ticket-live" : ""}`}
