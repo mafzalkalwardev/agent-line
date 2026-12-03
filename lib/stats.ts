@@ -45,8 +45,10 @@ export function talkSeconds(startedAt: string, endedAt: string | null, now: Date
 
 export function formatTalk(seconds: number): string {
   const safe = Math.max(0, Math.round(seconds));
-  const minutes = Math.floor(safe / 60);
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
   const remain = safe % 60;
+  if (hours > 0) return `${hours} h ${minutes} min ${remain} sec`;
   return `${minutes} min ${remain} sec`;
 }
 
@@ -96,7 +98,7 @@ export function summarizeCalls(
     today,
     all,
     hours,
-    lines: [...bySlot.values()].sort((a, b) => a.slot - b.slot),
+    lines: [...bySlot.values()].filter((line) => Boolean(line.e164?.trim())).sort((a, b) => a.slot - b.slot),
   };
 }
 

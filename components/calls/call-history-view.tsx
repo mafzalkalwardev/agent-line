@@ -6,7 +6,9 @@ import { api, type AgentUser, type CallRecord } from "@/components/api";
 import { CallResultBadge } from "@/components/ui/call-result-badge";
 import { callDirectionLabel } from "@/lib/call-result";
 import { formatFriendlyDateTime } from "@/lib/format-call-time";
+import { ZERO_ANSWERED_DURATION_HELP, zeroAnsweredDurationReason } from "@/lib/call-duration";
 import { formatTalk, talkSeconds } from "@/lib/stats";
+import { PageHeader } from "@/components/ui/page-header";
 
 const PAGE_SIZE = 25;
 
@@ -78,18 +80,34 @@ export function CallHistoryView({
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const pageSafe = Math.min(page, pageCount - 1);
   const slice = filtered.slice(pageSafe * PAGE_SIZE, pageSafe * PAGE_SIZE + PAGE_SIZE);
+  const zeroAnsweredSample = useMemo(() => {
+    const now = new Date();
+  return calls.find(
+      (call) => call.disposition === "answered" && talkSeconds(call.startedAt, call.endedAt, now) === 0,
+    );
+  }, [calls]);
 
   return (
     <div className="workspace-page stack">
-      <header className="admin-page-header">
-        <div>
-          <h1 className="display">{title}</h1>
-          <p className="hint">{description} Showing up to 200 records from the server{adminScope ? ", paginated here." : "."}</p>
-        </div>
-        <button type="button" onClick={() => void load()} disabled={loading}>{loading ? "Refreshing…" : "Refresh"}</button>
-      </header>
-      <div className="history-filters">
-        <label className="stack">Search<input type="search" value={query} onChange={(e) => { setQuery(e.target.value); setPage(0); }} /></label>
+      <PageHeader
+        title={title}
+        description={`${description} Showing up to 200 records from the server${adminScope ? ", paginated here." : "."}`}
+        actions={
+          <button type="button" onClick={() => void load()} disabled={loading}>
+            {loading ? "Refreshing…" : "Refresh"}
+          </button>
+        }
+      />
+      {adminScope ? (
+        <p className="hint call-duration-note">
+          {ZERO_ANSWERED_DURATION_HELP}
+          {zeroAnsweredSample
+            ? ` Example: call #${zeroAnsweredSample.id} — ${zeroAnsweredDurationReason(zeroAnsweredSample, new Date())}`
+            : null}
+        </p>
+      ) : null}
+      <div className="history-filters history-filters-row">
+        <label className="stack">Search<input type="search" value={query} onChange={(e) => { setQuery(e.target.value); setPage(0); }} placeholder="Name, number, agent, or note" /></label>
         <label className="stack">Direction<select value={direction} onChange={(e) => { setDirection(e.target.value); setPage(0); }}><option value="all">All</option><option value="outbound">Outgoing</option><option value="inbound">Incoming</option></select></label>
         <label className="stack">Result<select value={resultFilter} onChange={(e) => { setResultFilter(e.target.value); setPage(0); }}><option value="all">Any</option><option value="answered">Answered</option><option value="no_answer">No answer</option><option value="callback">Call back</option><option value="order_confirmed">Order confirmed</option><option value="open">In progress</option></select></label>
         {adminScope ? (
@@ -119,7 +137,9 @@ export function CallHistoryView({
             {slice.map((call) => (
               <tr key={call.id}>
                 <td className="text-nowrap">{formatFriendlyDateTime(call.startedAt)}</td>
-                <td>{formatTalk(talkSeconds(call.startedAt, call.endedAt, new Date()))}</td>
+                <td title={zeroAnsweredDurationReason(call, new Date()) ?? undefined}>
+                  {formatTalk(talkSeconds(call.startedAt, call.endedAt, new Date()))}
+                </td>
                 {adminScope ? <td className="text-nowrap">{call.agent?.displayName || "—"}</td> : null}
                 <td className="text-nowrap">{call.customer?.name || call.remoteNumber}</td>
                 <td className="text-nowrap">{callDirectionLabel(call.direction)}</td>
@@ -151,7 +171,7 @@ function AdminRowActions({ call }: { call: CallRecord }) {
   const mobile = encodeURIComponent(call.remoteNumber);
   return (
     <div className="row table-actions">
-      <Link href={call.customer ? `/admin/customers?edit=${call.customer.id}` : `/admin/customers?mobile=${mobile}`}>Customer</Link>
+      <Link href={call.customer ? `/admin/customers?edit=${call.customer.id}` : `/admin/customers?mobile=${mobile}`}>Edit customer</Link>
     </div>
   );
 }

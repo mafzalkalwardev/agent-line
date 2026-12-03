@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { api, type CallRecord, type Channel } from "../api";
-import { AdminPageHeader } from "./admin-page-header";
+import { PageHeader } from "../ui/page-header";
 import { CallResultBadge } from "../ui/call-result-badge";
 import { callDirectionLabel } from "@/lib/call-result";
 import { formatFriendlyDateTime } from "@/lib/format-call-time";
@@ -74,7 +74,7 @@ export function OverviewPage() {
 
   return (
     <div className="admin-page stack">
-      <AdminPageHeader
+      <PageHeader
         title="Overview"
         description="Shop health at a glance."
         tight

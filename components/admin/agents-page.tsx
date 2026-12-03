@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type AgentUser, type Channel } from "../api";
-import { AdminPageHeader } from "./admin-page-header";
+import { PageHeader } from "../ui/page-header";
 
 const blankAgent = { username: "", displayName: "", password: "", simSlot: "" };
 
@@ -97,7 +97,7 @@ export function AgentsPage() {
 
   return (
     <div className="admin-page stack">
-      <AdminPageHeader
+      <PageHeader
         title="Agents"
         description="Each SIM line can be assigned to one agent."
         actions={<button type="button" className="primary" onClick={() => setDrawerOpen(true)}>Add agent</button>}
@@ -131,6 +131,7 @@ export function AgentsPage() {
                 <td className="text-nowrap">@{agent.username}</td>
                 <td>
                   <select
+                    className="agent-line-select"
                     aria-label={`Line for ${agent.displayName}`}
                     value={agent.simSlot ?? ""}
                     disabled={Boolean(busy) || loading}
@@ -148,9 +149,9 @@ export function AgentsPage() {
                   </select>
                 </td>
                 <td>
-                  <div className="row table-actions">
-                    <button type="button" disabled={Boolean(busy)} onClick={() => void resetPassword(agent)}>Reset password</button>
-                    <button type="button" className="danger" disabled={Boolean(busy)} onClick={() => void removeAgent(agent)}>Remove</button>
+                  <div className="row table-actions agent-row-actions">
+                    <button type="button" className="btn-quiet" disabled={Boolean(busy)} onClick={() => void resetPassword(agent)}>Reset password</button>
+                    <button type="button" className="danger btn-quiet" disabled={Boolean(busy)} onClick={() => void removeAgent(agent)}>Remove</button>
                   </div>
                 </td>
               </tr>

@@ -10,6 +10,7 @@ import {
   type GuideStep,
   type SetupTab,
 } from "@/lib/setup-guide-content";
+import { PageHeader } from "../ui/page-header";
 
 type GatewayStatus = {
   trunkMode: string;
@@ -218,39 +219,49 @@ export function SetupGuidePage() {
 
   const statusLine = useMemo(() => {
     if (loading) return { label: "Checking…", next: "" };
+    const techIncomplete = techProgress.done < techProgress.total;
+  const techNote = techIncomplete
+    ? `Technician checklist on this page: ${techProgress.done} of ${techProgress.total} marked. That does not verify the laptop link or server — finish those before live calls.`
+    : "Technician checklist on this page is fully marked. Confirm the laptop link is still running before you test.";
     if (tab === "android") {
       const phoneReady = gateway?.infinix?.ready;
       const trunkOk = gateway?.trunkMode === "infinix";
       if (!phoneReady) {
-        return { label: "Phone line not ready on server", next: "Ask your technician to set the server password first." };
+        return { label: "Phone line not ready on server", next: "Driven by Connection: server reports INFINIX_SIP_PASSWORD is not set. Ask your technician first." };
       }
       if (ami === "down") {
-        return { label: "Phone system offline", next: "Ask your technician to check the server." };
+        return { label: "Phone system offline", next: "Driven by /api/channels: Asterisk AMI is down on the server." };
       }
       if (!trunkOk) {
-        return { label: "Portal not set to Android phone", next: "Open Connection, choose Infinix phone, and save." };
+        return { label: "Portal not set to Android phone", next: "Driven by saved trunk mode: Connection is not on Infinix phone." };
       }
       if (configuredLines === 0) {
-        return { label: "No SIM numbers saved yet", next: "Open SIM lines and enter your mobile numbers." };
+        return { label: "No SIM numbers saved yet", next: "Driven by /api/admin/sims: no lines have a saved mobile number." };
       }
-      return { label: "Ready for shop steps", next: "Keep the laptop link window open while you test." };
+      return {
+        label: "Portal checks: Infinix password, trunk mode, SIM numbers",
+        next: techNote,
+      };
     }
     const hostOk = Boolean(gateway?.host);
     const passOk = gateway?.passwordSet;
     if (!hostOk || !passOk) {
-      return { label: "Gateway details missing", next: "Open Connection and save the box address and login." };
+      return { label: "Gateway details missing", next: "Driven by Connection: gateway host or SIP password is not saved." };
     }
     if (ami === "down") {
-      return { label: "Phone system offline", next: "Ask your technician to check the server." };
+      return { label: "Phone system offline", next: "Driven by /api/channels: Asterisk AMI is down on the server." };
     }
     if (gateway?.trunkMode !== "gateway") {
-      return { label: "Portal not set to GSM gateway", next: "Open Connection, choose GSM gateway, and save." };
+      return { label: "Portal not set to GSM gateway", next: "Driven by saved trunk mode: Connection is not on GSM gateway." };
     }
     if (!primaryConfigured) {
-      return { label: "No primary line chosen", next: "Open SIM lines, enter numbers, and mark one Primary." };
+      return { label: "No primary line chosen", next: "Driven by SIM lines: no primary line has a number saved." };
     }
-    return { label: "Ready for shop steps", next: "Place a test call from an agent desk." };
-  }, [loading, tab, gateway, ami, configuredLines, primaryConfigured]);
+    return {
+      label: "Portal checks: gateway login, trunk mode, primary SIM",
+      next: techNote,
+    };
+  }, [loading, tab, gateway, ami, configuredLines, primaryConfigured, techProgress.done, techProgress.total]);
 
   function toggleCheck(id: string) {
     setChecks((prev) => {
@@ -281,10 +292,7 @@ export function SetupGuidePage() {
 
   return (
     <div className="admin-page stack setup-guide-page">
-      <header className="setup-guide-header">
-        <h1 className="display">{track.pageTitle}</h1>
-        <p>{track.pageDescription}</p>
-      </header>
+      <PageHeader title={track.pageTitle} description={track.pageDescription} />
 
       <div className="setup-tabs" role="tablist" aria-label="Setup path">
         <button

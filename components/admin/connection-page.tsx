@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import { AdminPageHeader } from "./admin-page-header";
+import { PageHeader } from "../ui/page-header";
 
 type TrunkMode = "gateway" | "infinix";
 type GatewayForm = {
@@ -16,18 +16,34 @@ type GatewayForm = {
 
 const blankGateway: GatewayForm = { host: "", port: "5060", username: "", passwordSet: false, trunkMode: "gateway" };
 
+function snapshot(gateway: GatewayForm, password: string) {
+  return JSON.stringify({
+    trunkMode: gateway.trunkMode,
+    host: gateway.host,
+    port: gateway.port,
+    username: gateway.username,
+    password,
+  });
+}
+
 export function ConnectionPage() {
   const [gateway, setGateway] = useState<GatewayForm>(blankGateway);
   const [password, setPassword] = useState("");
+  const [savedSnap, setSavedSnap] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const actionLock = useRef(false);
 
+  const dirty = useMemo(() => savedSnap.length > 0 && snapshot(gateway, password) !== savedSnap, [gateway, password, savedSnap]);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setGateway(await api<GatewayForm>("/api/admin/gateway"));
+      const data = await api<GatewayForm>("/api/admin/gateway");
+      setGateway(data);
+      setPassword("");
+      setSavedSnap(snapshot(data, ""));
     } finally {
       setLoading(false);
     }
@@ -38,7 +54,7 @@ export function ConnectionPage() {
   }, [load]);
 
   async function saveGateway() {
-    if (actionLock.current || busy) return;
+    if (actionLock.current || busy || !dirty) return;
     actionLock.current = true;
     setBusy(true);
     setMessage("");
@@ -59,33 +75,84 @@ export function ConnectionPage() {
     }
   }
 
+  function selectTrunk(mode: TrunkMode) {
+    if (busy || loading) return;
+    setGateway((prev) => ({ ...prev, trunkMode: mode }));
+  }
+
   return (
     <div className="admin-page stack">
-      <AdminPageHeader title="Connection" description="Where Asterisk sends outbound calls." />
+      <PageHeader
+        title="Connection"
+        description="Where Asterisk sends outbound calls."
+        actions={
+          <button className="primary connection-save" type="button" disabled={busy || loading || !dirty} onClick={() => void saveGateway()}>
+            {busy ? "Saving…" : "Save connection"}
+          </button>
+        }
+      />
       {message ? <p className="success-message" role="status">{message}</p> : null}
       <div className="connection-cards">
-        <article className={`panel connection-card ${gateway.trunkMode === "infinix" ? "is-selected" : ""}`}>
-          <label className="connection-card-label">
-            <input type="radio" name="trunk" checked={gateway.trunkMode === "infinix"} disabled={busy} onChange={() => setGateway({ ...gateway, trunkMode: "infinix" })} />
-            <span>
+        <article
+          className={`panel connection-card ${gateway.trunkMode === "infinix" ? "is-selected" : ""}`}
+          onClick={() => selectTrunk("infinix")}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              selectTrunk("infinix");
+            }
+          }}
+          role="button"
+          tabIndex={0}
+          aria-pressed={gateway.trunkMode === "infinix"}
+        >
+          <div className="connection-card-head">
+            <input
+              type="radio"
+              name="trunk"
+              checked={gateway.trunkMode === "infinix"}
+              disabled={busy}
+              onChange={() => selectTrunk("infinix")}
+              onClick={(event) => event.stopPropagation()}
+            />
+            <div className="connection-card-copy">
               <strong className="display">Infinix phone</strong>
               <p className="hint">Dual-SIM Android with in-app SIP capture.</p>
-            </span>
-          </label>
+            </div>
+          </div>
           <p className="connection-status">
             {gateway.infinix?.ready ? "Account configured on server" : "Set INFINIX_SIP_PASSWORD on the server"}
           </p>
         </article>
-        <article className={`panel connection-card ${gateway.trunkMode === "gateway" ? "is-selected" : ""}`}>
-          <label className="connection-card-label">
-            <input type="radio" name="trunk" checked={gateway.trunkMode === "gateway"} disabled={busy} onChange={() => setGateway({ ...gateway, trunkMode: "gateway" })} />
-            <span>
+        <article
+          className={`panel connection-card ${gateway.trunkMode === "gateway" ? "is-selected" : ""}`}
+          onClick={() => selectTrunk("gateway")}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              selectTrunk("gateway");
+            }
+          }}
+          role="button"
+          tabIndex={0}
+          aria-pressed={gateway.trunkMode === "gateway"}
+        >
+          <div className="connection-card-head">
+            <input
+              type="radio"
+              name="trunk"
+              checked={gateway.trunkMode === "gateway"}
+              disabled={busy}
+              onChange={() => selectTrunk("gateway")}
+              onClick={(event) => event.stopPropagation()}
+            />
+            <div className="connection-card-copy">
               <strong className="display">GSM gateway</strong>
               <p className="hint">SIP peer for a multi-SIM GSM box.</p>
-            </span>
-          </label>
+            </div>
+          </div>
           {gateway.trunkMode === "gateway" ? (
-            <div className="stack gateway-fields">
+            <div className="stack gateway-fields" onClick={(event) => event.stopPropagation()}>
               <label className="stack">Host<input value={gateway.host} disabled={busy || loading} onChange={(e) => setGateway({ ...gateway, host: e.target.value })} placeholder="192.168.1.20" /></label>
               <label className="stack">SIP port<input value={gateway.port} disabled={busy || loading} onChange={(e) => setGateway({ ...gateway, port: e.target.value.replace(/\D/g, "").slice(0, 5) })} /></label>
               <label className="stack">Username<input value={gateway.username} disabled={busy || loading} onChange={(e) => setGateway({ ...gateway, username: e.target.value })} /></label>
@@ -97,9 +164,6 @@ export function ConnectionPage() {
           )}
         </article>
       </div>
-      <button className="primary" type="button" disabled={busy || loading} onClick={() => void saveGateway()}>
-        {busy ? "Saving…" : "Save connection"}
-      </button>
     </div>
   );
 }
