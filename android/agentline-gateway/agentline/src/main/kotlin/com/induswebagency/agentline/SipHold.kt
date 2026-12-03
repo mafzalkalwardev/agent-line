@@ -17,7 +17,14 @@ fun cellularProblemBlockingSip(
 ): String? = when {
     dialerChangeRunning -> "Changing the default dialer"
     !gatewayRunning -> "Gateway service not running"
-    accessProblem != null -> accessProblem
+    accessProblem != null && !(helperDown && helperOwnedAccessProblem(accessProblem)) -> accessProblem
     !audioReady && !helperDown -> "Selected call audio unavailable: $audioDetail"
     else -> null
 }
+
+/**
+ * Companion setup is reported by the privileged helper. While that helper is down, those messages
+ * must not keep SIP unregistered. A missing dialer role is not one of them.
+ */
+fun helperOwnedAccessProblem(problem: String): Boolean =
+    problem.startsWith("Companion") && !problem.contains("Android 11")

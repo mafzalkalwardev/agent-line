@@ -177,6 +177,15 @@ class SettingsStore(context: Context) {
         prefs.edit().putLong("capture_restart_at", atMs).apply()
     }
 
+    /** Portal HTTPS port from provisioning. Null means 443. Not a SIP port. */
+    fun portalHttpsPort(): Int? = prefs.getInt("portal_https_port", 0).takeIf { it in 1..65535 && it != 443 }
+
+    fun savePortalHttpsPort(port: Int?) {
+        prefs.edit().apply {
+            if (port == null || port == 443 || port !in 1..65535) remove("portal_https_port") else putInt("portal_https_port", port)
+        }.apply()
+    }
+
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }

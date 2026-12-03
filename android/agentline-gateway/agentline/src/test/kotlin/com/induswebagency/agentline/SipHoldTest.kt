@@ -30,6 +30,28 @@ class SipHoldTest {
         )
     }
 
+    @Test fun companionSetupDoesNotHoldSipWhileTheHelperIsDown() {
+        assertNull(cellularProblemBlockingSip(
+            gatewayRunning = true,
+            dialerChangeRunning = false,
+            helperDown = true,
+            accessProblem = "Companion call setup incomplete",
+            audioReady = false,
+            audioDetail = "",
+        ))
+        assertEquals(
+            "Companion call setup incomplete",
+            cellularProblemBlockingSip(
+                gatewayRunning = true,
+                dialerChangeRunning = false,
+                helperDown = false,
+                accessProblem = "Companion call setup incomplete",
+                audioReady = true,
+                audioDetail = "",
+            ),
+        )
+    }
+
     @Test fun missingDialerStillHoldsSip() {
         assertEquals(
             "Select this app as default dialer to enable gateway calls",

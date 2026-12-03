@@ -145,15 +145,119 @@ The phone object used by the table:
 }
 ```
 
-`registration` is `registered` or `unregistered`, from `pjsip show contacts`. `address` is the current contact IP. `lastSeen` is the last time that contact was observed, and it stays after the phone drops. `activated` is true after the Gateway app redeems a token. `simNumber` is the portal SIM for that line, or `""`.
+`registration` is `registered` or `unregistered`, from `pjsip show contacts`. `address` is the current contact IP. `lastSeen` is the later of the last Asterisk contact and the phone's own health report, and it stays after the phone drops. `summary` is the phone's health: `ok`, `capture_degraded`, `sip_down`, `offline` (no report for 3 minutes), or `unknown` (no report yet). `reportedAt` is when that report arrived, or `null`. `activated` is true after the Gateway app redeems a token. `simNumber` is the portal SIM for that line, or `""`.
 
 ### `GET /api/admin/gateway-phones`
 
 The table. No passwords.
 
 ```json
-{ "phones": [ { "slot": 2, "username": "gw02", "registration": "registered", "address": "203.0.113.8", "lastSeen": "2026-12-03T12:05:00.000Z" } ] }
+{
+  "phones": [
+    {
+      "slot": 2,
+      "username": "gw02",
+      "registration": "registered",
+      "address": "203.0.113.8",
+      "lastSeen": "2026-12-03T12:05:00.000Z",
+      "summary": "capture_degraded",
+      "reportedAt": "2026-12-03T12:05:00.000Z",
+      "simNumber": "+923001112233"
+    }
+  ]
+}
 ```
+
+### `POST /api/gateway/health`
+
+Phone only. No admin session. The app posts this about every 60 seconds while the gateway service is running, and within about 5 seconds after Shizuku, capture, dialer, Doze, SIP, network, or SIM state changes. Offline reports are queued on the phone (3 newest) and retried.
+
+Body, at most 80,000 bytes. The portal stops reading once the body passes that cap, including when `Content-Length` is missing. More than 80 posts from one `gwNN` username in 10 minutes returns `429`. Usernames that are not `gwNN` are not tracked. A single client address is also limited, and idle rate-limit entries expire.
+
+```json
+{
+  "username": "gw03",
+  "password": "the phone SIP password",
+  "report": {
+    "appVersion": "1.0.2",
+    "versionCode": 11,
+    "android": "11",
+    "manufacturer": "INFINIX",
+    "model": "X697",
+    "shizuku": "ERROR",
+    "shizukuError": "UserService bind timed out. Tap Retry Shizuku.",
+    "capture": false,
+    "dialer": true,
+    "dozeAllowlisted": false,
+    "sipRegistered": true,
+    "sipReason": "registered",
+    "network": "mobile",
+    "batteryLevel": 72,
+    "ignoringBatteryOptimizations": true,
+    "powerSave": false,
+    "sims": [{ "slot": 0, "carrier": "Zong" }, { "slot": 1, "carrier": "Zong" }],
+    "logs": ["12:01:02 capture watchdog: privileged helper down and capture off"]
+  }
+}
+```
+
+`shizuku` is `STOPPED`, `SHIZUKU_NOT_RUNNING`, `PERMISSION_REQUIRED`, `PERMISSION_DENIED`, `BINDING`, `CONNECTED`, or `ERROR`. `network` is `wifi`, `mobile`, `other`, or `none`. `dozeAllowlisted`, `batteryLevel`, `ignoringBatteryOptimizations`, and `powerSave` are `null` until the phone can read them. `logs` is the newest 200 in-app lines, each cut to 240 characters.
+
+The password is checked against that phone's SIP password and then discarded. A wrong password, a disabled phone, or an unknown username is `401` `{ "error": "invalid", "message": "That phone sign-in failed." }`. The portal also drops any report field whose name contains `password`, `token`, `secret`, or `authorization`, and drops any log line that contains the password or a `password=`, `token=`, `secret=`, or `authorization=` assignment. Do not render the password. Do not add it to a query string.
+
+`200`:
+
+```json
+{ "ok": true, "commands": ["retry_shizuku"] }
+```
+
+`commands` is the safe actions queued for this phone since the previous report. Each is delivered once. The phone runs them and, for `report`, sends another report on its next cycle. Allowed values only:
+
+| Command | What the phone does |
+| --- | --- |
+| `report` | Send another health report within a few seconds |
+| `retry_shizuku` | Unbind and bind the Shizuku helper again |
+| `reregister_sip` | Register the SIP account again |
+
+`413` when the body is over the size cap. `429` when the phone is posting too often.
+
+### `GET /api/admin/gateway-phones/:slot/health`
+
+Admin session. Latest report plus a short history (newest first, at most 50). History rows are summaries, not the log tail. `latest` is the stored report and does not include the SIP password.
+
+```json
+{
+  "slot": 3,
+  "username": "gw03",
+  "summary": "capture_degraded",
+  "reportedAt": "2026-12-03T12:05:00.000Z",
+  "latest": { "appVersion": "1.0.2", "versionCode": 11, "sipRegistered": true, "shizuku": "ERROR", "capture": false, "logs": [] },
+  "history": [
+    { "reportedAt": "2026-12-03T12:05:00.000Z", "summary": "capture_degraded" },
+    { "reportedAt": "2026-12-03T12:04:00.000Z", "summary": "ok" }
+  ]
+}
+```
+
+`404` when that line has no gateway phone. `summary` becomes `offline` when `reportedAt` is older than 3 minutes, and `unknown` when the phone has never reported.
+
+### `POST /api/admin/gateway-phones/:slot/commands`
+
+Admin session. Queue one safe command for the phone's next health report. Body:
+
+```json
+{ "command": "retry_shizuku" }
+```
+
+`command` is `report`, `retry_shizuku`, or `reregister_sip`. Anything else is `400`.
+
+`201`:
+
+```json
+{ "id": 4, "command": "retry_shizuku" }
+```
+
+`404` when the line has no phone. `409` when that phone already has 5 commands waiting. The command is not a shell command and cannot reboot the phone, change the password, or place a call.
 
 ### `POST /api/admin/gateway-phones`
 
@@ -305,7 +409,8 @@ The APK job also compiles pjsua2 for `arm64-v8a`. That step downloads pjproject,
 | What you see | What to do |
 | --- | --- |
 | SIP stays down | Confirm 5060/udp is open, `ASTERISK_EXTERNAL_IP` is the public address, and `pjsip show contacts` lists `gwNN`. On the phone, the status line should say registered. Switching Wi-Fi and mobile data should re-register within a minute. Shizuku does not have to be connected for registration. Capture can stay degraded and the line can still ring. |
-| Health stays on BINDING | Shizuku is running, but its helper never called back. Version 1.0.1 times that out after 12 seconds and shows Retry Shizuku. Tap it. In the Shizuku app, allow Agent Line Gateway. On Infinix, Wireless debugging must stay on. |
+| Health stays on BINDING | Shizuku is running, but its helper never called back. Version 1.0.1 and later time that out after 12 seconds and show Retry Shizuku. Tap it, or queue `retry_shizuku` from `POST /api/admin/gateway-phones/<slot>/commands`. In the Shizuku app, allow Agent Line Gateway. On Infinix, Wireless debugging must stay on. |
+| The desk cannot see the phone | Version 1.0.2 posts `POST /api/gateway/health` about once a minute. `GET /api/admin/gateway-phones/<slot>/health` shows the last report. `summary: offline` means nothing arrived for 3 minutes. |
 | `app_capture=off` or calls drop about 3 seconds after answer | Transsion only records while this app holds the microphone. The watchdog restarts the capture delegation when Shizuku is up and no call is active. If the helper is down, open Shizuku and start it from Wireless debugging. The status card should return to `Capture ok`. |
 | `Cannot create AudioRecord` | The tap is running in the shell instead of the app. Start the capture delegation from the permissions screen after Shizuku connects. Do not use the upstream package for this phone. |
 | QR says the link is not valid | The token was used or it expired. Issue a new one from `POST /api/admin/gateway-phones/<slot>/provision`. |
