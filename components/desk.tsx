@@ -56,7 +56,13 @@ export function Desk() {
   const dialInputRef = useRef<HTMLInputElement>(null);
   const [showShortcutHelp, setShowShortcutHelp] = useState(false);
   const browserAudio = useCallAudio();
-  const { listen: listenCall, stop: stopCallAudio, prime: primeCallAudio } = browserAudio;
+  const {
+    listen: listenCall,
+    stop: stopCallAudio,
+    prime: primeCallAudio,
+    startRingback,
+    stopRingback,
+  } = browserAudio;
   const readyRef = useRef(flow.ready);
 
   useEffect(() => {
@@ -242,15 +248,31 @@ export function Desk() {
     lastDialCallId.current = null;
   }, [flow.calls, trunkMode]);
 
-  const hearId = stage === "active" && live ? live.id : null;
+  const hearId =
+    live && !live.endedAt && (stage === "active" || stage === "dialing" || stage === "incoming" || stage === "answering")
+      ? live.id
+      : null;
   useEffect(() => {
     if (hearId === null) {
+      stopRingback();
       stopCallAudio();
       return;
     }
     void listenCall(hearId);
-    return () => stopCallAudio();
-  }, [hearId, listenCall, stopCallAudio]);
+    return () => {
+      stopRingback();
+      stopCallAudio();
+    };
+  }, [hearId, listenCall, stopCallAudio, stopRingback]);
+
+  useEffect(() => {
+    if (stage === "dialing" || stage === "incoming") {
+      primeCallAudio();
+      startRingback();
+      return () => stopRingback();
+    }
+    if (stage !== "active") stopRingback();
+  }, [stage, primeCallAudio, startRingback, stopRingback]);
 
   async function dial(confirmInternational = false) {
     const number = digits.trim();
@@ -618,6 +640,12 @@ export function Desk() {
           <>
             <p className="call-number">{activeNumber || digits}</p>
             <p className="hint">Waiting for the customer’s phone to answer on {me.simNumber}.</p>
+            <div className="audio-status" aria-live="polite">
+              <span>{browserAudio.status || "Ring tone plays in this browser while the customer’s phone rings."}</span>
+              <button type="button" className="btn-quiet" onClick={() => primeCallAudio()}>
+                Enable sound
+              </button>
+            </div>
             <button className="danger btn-lg" type="button" disabled={flow.operation?.kind === "dialing" || flow.operation !== null} onClick={() => void finish(true)}>
               Cancel call
             </button>

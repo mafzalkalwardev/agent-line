@@ -18,6 +18,8 @@ export function useCallAudio(): {
   status: string;
   prime: () => void;
   listen: (callId: number) => Promise<void>;
+  startRingback: () => void;
+  stopRingback: () => void;
   stop: () => void;
 } {
   const [status, setStatus] = useState("");
@@ -27,6 +29,8 @@ export function useCallAudio(): {
   const headRef = useRef<PlayHead>({ next: 0 });
   const micRef = useRef<MediaStream | null>(null);
   const micStop = useRef<(() => void) | null>(null);
+  const ringbackStop = useRef<(() => void) | null>(null);
+  const heardLiveAudio = useRef(false);
 
   const context = useCallback(() => {
     const Ctor = audioCtor();
@@ -64,8 +68,23 @@ export function useCallAudio(): {
     socketRef.current = null;
   }, []);
 
+  const stopRingback = useCallback(() => {
+    ringbackStop.current?.();
+    ringbackStop.current = null;
+  }, []);
+
+  const startRingback = useCallback(() => {
+    stopRingback();
+    const current = context();
+    if (!current) return;
+    void current.resume();
+    ringbackStop.current = playRingback(current);
+    setStatus("Ringing tone in this browser until the line connects.");
+  }, [context, stopRingback]);
+
   const stop = useCallback(() => {
     generation.current += 1;
+    stopRingback();
     closeSocket();
     micStop.current?.();
     micStop.current = null;
@@ -73,13 +92,15 @@ export function useCallAudio(): {
     micRef.current = null;
     void contextRef.current?.close();
     contextRef.current = null;
+    heardLiveAudio.current = false;
     setStatus("");
-  }, [closeSocket]);
+  }, [closeSocket, stopRingback]);
 
   const listen = useCallback(
     async (callId: number) => {
       const token = generation.current + 1;
       generation.current = token;
+      heardLiveAudio.current = false;
       closeSocket();
       const current = context();
       if (!current) {
@@ -94,6 +115,10 @@ export function useCallAudio(): {
       socketRef.current = socket;
       socket.onmessage = (event) => {
         if (generation.current !== token || !(event.data instanceof ArrayBuffer)) return;
+        if (!heardLiveAudio.current && pcmHasVoice(event.data)) {
+          heardLiveAudio.current = true;
+          stopRingback();
+        }
         if (current.state !== "running") {
           void current.resume();
           setStatus("Press Hear the call. The phone stays connected.");
@@ -109,10 +134,48 @@ export function useCallAudio(): {
         if (generation.current === token) setStatus("Browser audio is reconnecting. The phone call stays up.");
       };
     },
-    [closeSocket, context],
+    [closeSocket, context, stopRingback],
   );
 
-  return { status, prime, listen, stop };
+  return { status, prime, listen, startRingback, stopRingback, stop };
+}
+
+/** Classic ringback: ~1s tone, ~3s pause (loops until stop). */
+function playRingback(context: AudioContext): () => void {
+  const gain = context.createGain();
+  gain.gain.value = 0.12;
+  gain.connect(context.destination);
+  let cancelled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const burst = () => {
+    if (cancelled || context.state === "closed") return;
+    const start = context.currentTime;
+    for (const freq of [440, 480]) {
+      const osc = context.createOscillator();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      osc.connect(gain);
+      osc.start(start);
+      osc.stop(start + 1.05);
+    }
+    timer = setTimeout(burst, 4000);
+  };
+  void context.resume();
+  burst();
+  return () => {
+    cancelled = true;
+    if (timer !== undefined) clearTimeout(timer);
+    gain.disconnect();
+  };
+}
+
+function pcmHasVoice(pcm: ArrayBuffer): boolean {
+  const samples = new Int16Array(pcm);
+  for (let i = 0; i < samples.length; i += 8) {
+    if (Math.abs(samples[i] ?? 0) > 900) return true;
+  }
+  return false;
 }
 
 async function attachMic(
