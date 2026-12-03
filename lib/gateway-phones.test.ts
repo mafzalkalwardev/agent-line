@@ -129,8 +129,8 @@ describe("gateway phone accounts", () => {
   });
 
   it("builds a link the phone parser can read", () => {
-    expect(gatewaySipPort("tls", {})).toBe(5061);
-    expect(gatewaySipPort("udp", {})).toBe(5060);
+    expect(gatewaySipPort("tls", {} as NodeJS.ProcessEnv)).toBe(5061);
+    expect(gatewaySipPort("udp", {} as NodeJS.ProcessEnv)).toBe(5060);
     expect(gatewaySipHost("tls", ["89.168.127.135", "agentline.example"])).toBe("agentline.example");
     expect(() => gatewaySipHost("tls", ["89.168.127.135"])).toThrow(/TLS certificate/);
     const uri = buildProvisionUri({
