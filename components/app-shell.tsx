@@ -16,7 +16,7 @@ export function AppShell({
   children: ReactNode;
 }) {
   const pathname = usePathname();
-  const adminSurface = pathname.startsWith("/admin");
+  const adminSurface = pathname?.startsWith("/admin") ?? false;
   return (
     <div className={`shell ${adminSurface ? "shell-admin" : "shell-agent"}`}>
       {adminSurface ? <AdminNav user={user} onSignOut={onSignOut} /> : <AgentNav user={user} onSignOut={onSignOut} />}
