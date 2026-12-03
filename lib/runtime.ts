@@ -17,6 +17,7 @@ import { originateFields, planOutbound, simulateExtension, type TrunkMode } from
 import {
   asteriskHasChannel,
   listedHasLineChannel,
+  hangupChannelsForCall,
   matchingLineChannels,
   matchOpenCallChannels,
 } from "./runtime-channel";
@@ -360,43 +361,40 @@ export class Runtime {
     if (patch.end) {
       console.log(`call ${id} hangup requested`);
       const listed = await asteriskQuery("core show channels concise");
-      const pbxGone = this.callGoneFromPbx(call, listed);
-      if (pbxGone === true) {
+      const noLineChannels = listedHasLineChannel(listed) === false;
+      if (noLineChannels) {
         this.liveChannels.delete(id);
         this.finishCall(id, patch.disposition ?? call.disposition ?? undefined, patch.note, patch.customerId);
+      } else if (listed === null) {
+        throw new HttpError(503, "hangup_pending", "Could not query Asterisk channels. Retry Hang up.");
       } else {
-        let channel = this.liveChannels.get(id);
-        if (!channel) {
-          await this.refreshCallChannel(id);
-          channel = this.liveChannels.get(id);
-        }
-        if (!channel && listed !== null) {
-          const matches = matchingLineChannels(listed, call.direction, this.trunkMode(), this.callMatchNumbers(call));
-          if (matches.length === 1) {
-            channel = matches[0];
-            this.liveChannels.set(id, channel);
-          }
-        }
-        if (!channel) {
+        await this.refreshCallChannel(id);
+        const targets = this.callMatchNumbers(call);
+        const channels = hangupChannelsForCall(
+          listed,
+          call.direction,
+          this.trunkMode(),
+          targets,
+          this.liveChannels.get(id),
+        );
+        if (channels.length === 0) {
           throw new HttpError(
             503,
             "hangup_pending",
-            "Asterisk has not identified a unique channel for this call. You can retry Hang up.",
+            "Asterisk has not identified channels for this call. You can retry Hang up.",
           );
         }
-        const dropped = await this.dropLine(channel);
-        if (!dropped) {
-          const stillLive = await this.hasAsteriskChannel(channel);
-          if (stillLive === false) {
-            this.liveChannels.delete(id);
-            this.finishCall(id, patch.disposition ?? call.disposition ?? undefined, patch.note, patch.customerId);
-          } else {
-            throw new HttpError(503, "hangup_pending", "Asterisk has not confirmed the call ended. You can retry Hang up.");
-          }
-        } else {
-          this.liveChannels.delete(id);
-          this.finishCall(id, patch.disposition ?? call.disposition ?? undefined, patch.note, patch.customerId);
+        console.log(`call ${id} hangup channels ${channels.join(", ")}`);
+        for (const channel of channels) {
+          await this.dropLine(channel);
         }
+        const after = await asteriskQuery("core show channels concise");
+        const stillMatched = hangupChannelsForCall(after ?? "", call.direction, this.trunkMode(), targets);
+        if (stillMatched.length > 0) {
+          throw new HttpError(503, "hangup_pending", "Asterisk has not confirmed the call ended. You can retry Hang up.");
+        }
+        this.liveChannels.delete(id);
+        this.finishCall(id, patch.disposition ?? call.disposition ?? undefined, patch.note, patch.customerId);
       }
     }
     else {

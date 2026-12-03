@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { asteriskHasChannel, isLineChannel, matchOpenCallChannels, matchingLineChannels } from "./runtime-channel";
+import {
+  asteriskHasChannel,
+  hangupChannelsForCall,
+  isLineChannel,
+  matchOpenCallChannels,
+  matchingLineChannels,
+} from "./runtime-channel";
 
 describe("Asterisk channel selection", () => {
   it("accepts only known Agent Line channels", () => {
@@ -17,6 +23,23 @@ describe("Asterisk channel selection", () => {
     await expect(asteriskHasChannel(execute, "PJSIP/infinix-00000099")).resolves.toBe(false);
   });
 
+  it("matches outbound Infinix GSM leg on PJSIP/infinix-media", () => {
+    const listed = [
+      "Local/01-03030060658@infinix-out-00000002;1!line-hold!s!1!Up!Playback!",
+      "Local/01-03030060658@infinix-out-00000002;2!infinix-out!01030060658!1!Up!Dial!",
+      "PJSIP/infinix-00000005!infinix-media!s!1!Up!AudioSocket!!03030060658",
+    ].join("\n");
+    expect(matchingLineChannels(listed, "outbound", "infinix", ["03030060658"])).toContain(
+      "PJSIP/infinix-00000005",
+    );
+    expect(hangupChannelsForCall(listed, "outbound", "infinix", ["03030060658"])).toEqual(
+      expect.arrayContaining([
+        "Local/01-03030060658@infinix-out-00000002;1",
+        "PJSIP/infinix-00000005",
+      ]),
+    );
+  });
+
   it("only falls back to one channel from the matching call context", () => {
     const listed = [
       "Local/01-03001234567@infinix-out-00000002;1!line-hold!s!1!Up!Playback!",
@@ -26,6 +49,7 @@ describe("Asterisk channel selection", () => {
     ].join("\n");
     expect(matchingLineChannels(listed, "outbound", "infinix", ["03001234567"])).toEqual([
       "Local/01-03001234567@infinix-out-00000002;1",
+      "Local/01-03001234567@infinix-out-00000002;2",
     ]);
   });
 

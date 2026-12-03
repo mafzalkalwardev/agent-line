@@ -14,6 +14,26 @@ export function isLineChannel(name: string): boolean {
   );
 }
 
+const OUTBOUND_INFINIX_CONTEXTS = new Set(["line-hold", "infinix-out", "infinix-media"]);
+
+function outboundInfinixFieldMatches(
+  name: string,
+  context: string,
+  normalizedTargets: Set<string>,
+  callerDigits: string,
+): boolean {
+  if (name.startsWith("PJSIP/infinix")) {
+    return (
+      normalizedTargets.has(callerDigits) ||
+      [...normalizedTargets].some((number) => name.includes(number))
+    );
+  }
+  return (
+    OUTBOUND_INFINIX_CONTEXTS.has(context) &&
+    [...normalizedTargets].some((number) => name.includes(number))
+  );
+}
+
 export function matchingLineChannels(
   listed: string,
   direction: string,
@@ -21,24 +41,75 @@ export function matchingLineChannels(
   targetNumbers: string[],
 ): string[] {
   const marker = mode === "infinix" ? "infinix-out" : "";
-  const context = direction === "inbound" ? "from-infinix" : mode === "infinix" ? "line-hold" : "";
-  if (!context || (direction !== "inbound" && !marker)) return [];
   const normalizedTargets = new Set(targetNumbers.map((number) => number.replace(/\D/g, "")).filter(Boolean));
   if (normalizedTargets.size === 0) return [];
-  return [...new Set(listed.split("\n")
-    .map((line) => line.split("!"))
-    .filter((fields) => fields[1] === context)
-    .filter((fields) => {
-      const name = fields[0]?.trim() || "";
-      const targetInChannel = [...normalizedTargets].some((number) => name.includes(number));
-      const callerDigits = (fields[7] || "").replace(/\D/g, "");
-      const callerMatches = normalizedTargets.has(callerDigits);
-      return direction === "inbound"
-        ? name.startsWith("PJSIP/infinix") && callerMatches
-        : isLineChannel(name) && name.includes(marker) && targetInChannel;
-    })
-    .map((fields) => fields[0]?.trim())
-    .filter((name): name is string => Boolean(name)) )];
+  if (direction === "inbound") {
+    if (mode !== "infinix") return [];
+    return [
+      ...new Set(
+        listed
+          .split("\n")
+          .map((line) => line.split("!"))
+          .filter((fields) => fields[1] === "from-infinix")
+          .filter((fields) => {
+            const name = fields[0]?.trim() || "";
+            const callerDigits = (fields[7] || "").replace(/\D/g, "");
+            return name.startsWith("PJSIP/infinix") && normalizedTargets.has(callerDigits);
+          })
+          .map((fields) => fields[0]?.trim())
+          .filter((name): name is string => Boolean(name)),
+      ),
+    ];
+  }
+  if (!marker && mode !== "infinix") return [];
+  return [
+    ...new Set(
+      listed
+        .split("\n")
+        .map((line) => line.split("!"))
+        .filter((fields) => (mode === "infinix" ? OUTBOUND_INFINIX_CONTEXTS.has(fields[1] || "") : fields[1] === "line-hold"))
+        .filter((fields) => {
+          const name = fields[0]?.trim() || "";
+          if (!isLineChannel(name)) return false;
+          const callerDigits = (fields[7] || "").replace(/\D/g, "");
+          if (mode === "infinix") {
+            return outboundInfinixFieldMatches(name, fields[1] || "", normalizedTargets, callerDigits);
+          }
+          return name.includes(marker) && [...normalizedTargets].some((number) => name.includes(number));
+        })
+        .map((fields) => fields[0]?.trim())
+        .filter((name): name is string => Boolean(name)),
+    ),
+  ];
+}
+
+/** Channels that must hang up for desk Hang up on an Infinix outbound call (GSM leg is PJSIP/infinix). */
+export function hangupChannelsForCall(
+  listed: string,
+  direction: string,
+  mode: "simulate" | "gateway" | "infinix",
+  targetNumbers: string[],
+  remembered?: string,
+): string[] {
+  const channels = new Set<string>();
+  if (remembered) channels.add(remembered);
+  for (const name of matchingLineChannels(listed, direction, mode, targetNumbers)) channels.add(name);
+  if (mode === "infinix" && direction === "outbound") {
+    const normalizedTargets = new Set(targetNumbers.map((number) => number.replace(/\D/g, "")).filter(Boolean));
+    const pjsip = listed
+      .split("\n")
+      .map((line) => line.split("!"))
+      .filter((fields) => (fields[0]?.trim() || "").startsWith("PJSIP/infinix"))
+      .filter((fields) => {
+        const callerDigits = (fields[7] || "").replace(/\D/g, "");
+        return normalizedTargets.has(callerDigits) || [...normalizedTargets].some((n) => (fields[0] || "").includes(n));
+      })
+      .map((fields) => fields[0]?.trim())
+      .filter((name): name is string => Boolean(name));
+    if (pjsip.length === 1) pjsip.forEach((name) => channels.add(name));
+    else pjsip.forEach((name) => channels.add(name));
+  }
+  return [...channels];
 }
 
 export interface OpenCallChannelCandidate {
