@@ -197,6 +197,27 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       const placed = await runtime.simulateInbound(Number(body.slot), str(body, "callerNumber"));
       return json(placed, 201);
     }
+    if (path === "admin/setup-downloads" && method === "GET") {
+      requireAdmin(user);
+      const { listSetupDownloads, setupDownloadMeta } = await import("./setup-downloads");
+      const [files, versions] = await Promise.all([listSetupDownloads(), setupDownloadMeta()]);
+      return json({ ...versions, files });
+    }
+    const setupDownloadMatch = path.match(/^admin\/setup-downloads\/([a-z0-9-]+)$/);
+    if (setupDownloadMatch && method === "GET") {
+      requireAdmin(user);
+      const { openSetupDownload } = await import("./setup-downloads");
+      const file = await openSetupDownload(setupDownloadMatch[1] ?? "");
+      if (!file) throw new HttpError(404, "not_found", "That download is not available. Run fetch-setup-downloads on the server.");
+      return new Response(new Uint8Array(file.stream), {
+        status: 200,
+        headers: {
+          "Content-Type": file.contentType,
+          "Content-Disposition": `attachment; filename="${file.filename}"`,
+          "Cache-Control": "private, no-store",
+        },
+      });
+    }
     throw new HttpError(404, "not_found", "That path does not exist.");
   } catch (error) {
     if (error instanceof HttpError) return json({ error: error.code, message: error.message }, error.status);

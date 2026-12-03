@@ -1,5 +1,10 @@
 export type SetupTab = "android" | "gateway";
 
+export type SetupDownloadRef = {
+  fileId: string;
+  label: string;
+};
+
 export type GuideStep = {
   id: string;
   title: string;
@@ -8,13 +13,16 @@ export type GuideStep = {
   values: string[];
   success: string;
   copies?: { label: string; text: string }[];
-  links?: { label: string; href: string }[];
+  /** Shown before download buttons in this step. */
+  requirements?: string[];
+  downloads?: SetupDownloadRef[];
   section: "shop" | "tech";
 };
 
-/** Documented in upstream Voice SIP Agent README; not on Google Play. */
-export const VOICE_SIP_AGENT_RELEASES = "https://github.com/sparkcyf/android-voice-sip-agent/releases";
-export const SHIZUKU_RELEASES = "https://github.com/RikkaApps/Shizuku/releases";
+/** Pinned Voice SIP Agent build; package must match laptop bridge ADB receiver. */
+export const VOICE_SIP_AGENT_PACKAGE = "io.github.sparkcyf.voicesipagent";
+export const VOICE_SIP_AGENT_VERSION = "0.4.3";
+export const SHIZUKU_VERSION = "13.5.4";
 
 export type FaqItem = {
   question: string;
@@ -43,15 +51,16 @@ const androidTrack: SetupTrack = {
   shopRequirements: [
     "An Android phone with one or two working SIM cards.",
     "The phone and the office laptop on the same shop Wi-Fi.",
-    "Voice SIP Agent and Shizuku installed on the phone (APK from the project’s GitHub releases, not Google Play).",
-    "An admin login to this portal for Connection, SIM lines, and Agents.",
+    "Admin login on this portal (on the phone’s browser too, for APK downloads).",
+    "Enough free storage for two APK installs (about 15 MB total for our pinned builds).",
   ],
   techRequirements: [
     "The hosted Agent Line server (VPS) with Asterisk running.",
     "A long private password for the phone line on the server.",
     "The sip-bridge service running on the server.",
-    "A Windows laptop on shop Wi-Fi with Python and the shop’s SSH key for the relay.",
-    "USB cable optional, for first-time phone tuning via Voice SIP Agent.",
+    "A Windows laptop on shop Wi-Fi with Python 3, free disk space, and the shop’s SSH relay key (never downloaded from the portal).",
+    "NEEDS CONFIRMATION: how your shop receives siprelay.key (USB, password manager, or technician handoff).",
+    "Optional: USB debugging + Google Android platform-tools (adb on PATH) for phone tuning — not bundled here (Apache 2.0).",
   ],
   techSteps: [
     {
@@ -87,20 +96,25 @@ const androidTrack: SetupTrack = {
       section: "tech",
       title: "Run the laptop link program",
       summary: "This connects shop Wi-Fi to the server.",
-      do: "On the Windows laptop that shares Wi-Fi with the phone, download the bridge file from your shop portal, set the phone-line password in the session, and run it with the shop SSH key. Leave the window open.",
+      do: "On the Windows laptop, sign in to this portal as admin. In this Setup guide, download the laptop link script and the Windows starter into one folder (for example C:\\AgentLine\\Link). Place siprelay.key in that same folder — your technician supplies the key; it is never in portal downloads. Install Python 3 from python.org if it is not already installed. Double-click start-laptop-link.bat or run python sip-bridge.py --key siprelay.key. Leave the window open.",
       values: [
-        "Download from your portal address plus /phone/sip-bridge.py",
-        "The password must match what the server uses for the phone line",
+        "Success text includes bridge build 2026-12-02-hold5 or newer, connected to the desk, and no ssh errors",
+        "SIP password is the server phone-line password, not your portal login",
       ],
       success: "The window says connected to the desk. The phone can register.",
+      requirements: [
+        "Windows 10 or 11 on shop Wi-Fi (192.168.1.x address on the laptop today)",
+        "Python 3 installed (python --version works in Command Prompt)",
+        "siprelay.key in the same folder as sip-bridge.py",
+      ],
+      downloads: [
+        { fileId: "laptop-link-py", label: "Laptop link (sip-bridge.py)" },
+        { fileId: "laptop-link-bat", label: "Windows starter (double-click)" },
+      ],
       copies: [
         {
-          label: "Download command",
-          text: "Invoke-WebRequest -Uri \"https://YOUR_PORTAL_HOST/phone/sip-bridge.py\" -OutFile sip-bridge.py",
-        },
-        {
-          label: "Run command",
-          text: "$env:SIP_PASSWORD = \"YOUR_PHONE_LINE_PASSWORD\"\npython sip-bridge.py --key siprelay.key",
+          label: "Manual run (if you skip the .bat)",
+          text: "cd C:\\AgentLine\\Link\nset SIP_PASSWORD=YOUR_PHONE_LINE_PASSWORD\npython sip-bridge.py --key siprelay.key",
         },
       ],
     },
@@ -142,8 +156,8 @@ const androidTrack: SetupTrack = {
       section: "tech",
       title: "Tune Voice SIP Agent on the phone",
       summary: "Usually automatic when the laptop link starts.",
-      do: "With the phone on USB debugging, the laptop link can push settings into Voice SIP Agent: register to the laptop address, user infinix, direct telephone audio, earpiece not muted, call takeover on.",
-      values: ["App package: io.github.sparkcyf.voicesipagent"],
+      do: "With the phone on USB debugging and adb on the laptop PATH (Google platform-tools — not downloaded from this portal), the laptop link can push settings into Voice SIP Agent 0.4.3: register to the laptop address, user infinix, direct telephone audio, earpiece not muted. If adb is missing, the bridge still runs but skips auto-tune.",
+      values: [`App package: ${VOICE_SIP_AGENT_PACKAGE}`],
       success: "Voice SIP Agent status shows SIP ready and direct telephone audio.",
       copies: [
         {
@@ -183,20 +197,69 @@ const androidTrack: SetupTrack = {
       success: "The link window shows a laptop address starting with 192.168.1, not an error about the wrong network.",
     },
     {
-      id: "shop-vsa",
+      id: "shop-phone-prep",
       section: "shop",
-      title: "Install Shizuku and Voice SIP Agent",
-      summary: "Download APKs from GitHub. This app is not on Google Play.",
-      do: "On the phone, install and start Shizuku using wireless debugging or USB, as its instructions explain. Download the latest Voice SIP Agent APK from the project releases page and install it. Open Voice SIP Agent, grant Shizuku in Health, and wait until the technician’s laptop link is running. Check that the app shows registered or ready.",
+      title: "Check the phone before downloads",
+      summary: "Do this on the shop handset before any APK install.",
+      do: "On the Android phone, open Chrome (or another Chromium browser), sign in to this portal as admin, and keep this Setup guide open. You will download every APK from the buttons inside the steps below — no other sites.",
+      requirements: [
+        "Android 8 or newer (our lab path is Android 11 dual-SIM)",
+        "Working shop Wi-Fi; mobile data alone is not enough for the laptop link",
+        "Settings → About phone → tap Build number seven times → Developer options enabled",
+        "Developer options → USB debugging ON (needed for wireless debugging pairing on many phones)",
+        "Enough storage for two APKs (~15 MB)",
+      ],
       values: [
-        "Do not change takeover or audio settings during an active call",
-        "If audio fails, ask the technician to rerun the phone tune step",
+        "NEEDS CONFIRMATION: if your handset blocks unknown installs even after one-time allow, note the model for the technician",
       ],
-      links: [
-        { label: "Shizuku releases", href: SHIZUKU_RELEASES },
-        { label: "Voice SIP Agent releases", href: VOICE_SIP_AGENT_RELEASES },
+      success: "You can open this portal as admin on the phone and see download buttons on the next steps.",
+    },
+    {
+      id: "shop-shizuku",
+      section: "shop",
+      title: "Install and start Shizuku",
+      summary: `Pinned build ${SHIZUKU_VERSION}.`,
+      requirements: [
+        "Complete the phone prep step first",
       ],
-      success: "The app shows it is registered and idle.",
+      do: "On the phone, expand this step and tap Download Shizuku. Open the downloaded APK → allow install from this browser if Android asks → Install. Open Shizuku. Start it with wireless debugging (Developer options → Wireless debugging → Pair device with pairing code). In Shizuku, tap Start and follow its on-screen steps until it reports running. After any phone restart, open Shizuku and start it again before Voice SIP Agent.",
+      values: [
+        "NEEDS CONFIRMATION: USB-only Shizuku start — tell your technician if wireless debugging is unavailable on your model",
+      ],
+      downloads: [{ fileId: "shizuku-apk", label: "Shizuku APK" }],
+      success: "Shizuku shows it is running and waiting for apps.",
+    },
+    {
+      id: "shop-vsa-install",
+      section: "shop",
+      title: "Install Voice SIP Agent",
+      summary: `Pinned ${VOICE_SIP_AGENT_VERSION} — package ${VOICE_SIP_AGENT_PACKAGE}.`,
+      requirements: [
+        "Shizuku must already be running",
+      ],
+      do: "Tap Download Voice SIP Agent. Open the APK → Install (allow unknown apps for the browser if prompted → install → then turn that permission off again in Settings → Apps → Special access → Install unknown apps). Open Voice SIP Agent once to accept its notices. Also download the GPL source archive and license files from the buttons below and keep them with your shop records.",
+      downloads: [
+        { fileId: "voice-sip-agent-apk", label: "Voice SIP Agent APK" },
+        { fileId: "voice-sip-agent-source", label: "Source archive (GPL)" },
+        { fileId: "voice-sip-agent-license", label: "Voice SIP Agent license" },
+        { fileId: "shizuku-license", label: "Shizuku license" },
+        { fileId: "third-party-notices", label: "Third-party notices" },
+      ],
+      values: [],
+      success: "Voice SIP Agent appears in the app list at the pinned version.",
+    },
+    {
+      id: "shop-vsa-settings",
+      section: "shop",
+      title: "Voice SIP Agent permissions and settings",
+      summary: "In order, before the laptop link test.",
+      do: "Open Voice SIP Agent. Grant every permission it requests (phone, microphone, notifications). Open Health → enable Shizuku access when prompted. Choose the built-in SIP stack (8 kHz) if the app offers a stack switch; our laptop bridge targets Direct telephony (audio_method 2). Leave Call redirection alone on Android 11 (that mode needs Android 13+). Do not change takeover or audio during a live call.",
+      values: [
+        "Settings → Apps → Voice SIP Agent → Permissions: Phone, Microphone, Notifications allowed",
+        "Health screen: Shizuku connected",
+        "Wait until the technician’s laptop link window shows connected",
+      ],
+      success: "Health shows Shizuku connected and the app is idle, not in a call.",
     },
     {
       id: "shop-connection",
@@ -404,5 +467,5 @@ export function allSteps(track: SetupTrack): GuideStep[] {
 }
 
 export function stepStorageKey(tab: SetupTab): string {
-  return `agent-line-setup-guide-v3-${tab}`;
+  return `agent-line-setup-guide-v4-${tab}`;
 }

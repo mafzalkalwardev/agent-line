@@ -1,0 +1,43 @@
+2026-12-03T01:46:47.528Z
+[
+  {
+    "id": "voice-sip-agent-apk",
+    "ok": true,
+    "sha256": "6731e348fb7b00e6a9b469464b6305c4bb66a659238ece0e17dd66d6513eaae9"
+  },
+  {
+    "id": "shizuku-apk",
+    "ok": true,
+    "sha256": "a05832ce3716afb1fcccf46f348006d2a296ca777e1ff3d223797dc74d06b31f"
+  },
+  {
+    "id": "voice-sip-agent-source",
+    "ok": true,
+    "sha256": "e4d25c0f4cc17cec5dfeaf6f99cb00a0a14f482940abc1d2bd35138461176638"
+  },
+  {
+    "id": "voice-sip-agent-license",
+    "ok": true,
+    "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+  },
+  {
+    "id": "shizuku-license",
+    "ok": true,
+    "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+  },
+  {
+    "id": "third-party-notices",
+    "ok": true,
+    "sha256": "b3ce43d576ecbc2b48b22ac16640cd0100da0a9c06d8b457cfef8b7c18aebc16"
+  },
+  {
+    "id": "laptop-link-py",
+    "ok": true,
+    "sha256": "160f3da0483156f3d6e83eb20060e5fe5b82eca69fb9438babf4cb8f0b0e95a6"
+  },
+  {
+    "id": "laptop-link-bat",
+    "ok": true,
+    "sha256": "d710a34793d8a68d79a0990f46c80bb20f223febb26c8d4e20d02b3f49ea1729"
+  }
+]

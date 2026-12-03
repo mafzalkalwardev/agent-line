@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "voiceSipAgent": {
+    "release": "v0.4.3",
+    "packageName": "io.github.sparkcyf.voicesipagent"
+  },
+  "shizuku": {
+    "release": "v13.5.4"
+  },
+  "files": [
+    {
+      "id": "voice-sip-agent-apk",
+      "filename": "voice-sip-agent-0.4.3.apk",
+      "contentType": "application/vnd.android.package-archive",
+      "version": "0.4.3",
+      "upstreamUrl": "https://github.com/sparkcyf/android-voice-sip-agent/releases/download/v0.4.3/voice-sip-agent-0.4.3.apk",
+      "sha256": "6731e348fb7b00e6a9b469464b6305c4bb66a659238ece0e17dd66d6513eaae9",
+      "sizeBytes": 10202544
+    },
+    {
+      "id": "shizuku-apk",
+      "filename": "shizuku-v13.5.4.apk",
+      "contentType": "application/vnd.android.package-archive",
+      "version": "13.5.4",
+      "upstreamUrl": "https://github.com/RikkaApps/Shizuku/releases/download/v13.5.4/shizuku-v13.5.4.r1049.0e53409-release.apk",
+      "sha256": "a05832ce3716afb1fcccf46f348006d2a296ca777e1ff3d223797dc74d06b31f",
+      "sizeBytes": 3442426
+    },
+    {
+      "id": "voice-sip-agent-source",
+      "filename": "voice-sip-agent-0.4.3-source.tar.gz",
+      "contentType": "application/gzip",
+      "version": "0.4.3",
+      "upstreamUrl": "https://github.com/sparkcyf/android-voice-sip-agent/archive/refs/tags/v0.4.3.tar.gz",
+      "sha256": "e4d25c0f4cc17cec5dfeaf6f99cb00a0a14f482940abc1d2bd35138461176638",
+      "sizeBytes": 801088
+    },
+    {
+      "id": "voice-sip-agent-license",
+      "filename": "voice-sip-agent-LICENSE.txt",
+      "contentType": "text/plain",
+      "version": "0.4.3",
+      "upstreamUrl": "https://raw.githubusercontent.com/sparkcyf/android-voice-sip-agent/v0.4.3/LICENSE",
+      "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6",
+      "sizeBytes": 35149
+    },
+    {
+      "id": "shizuku-license",
+      "filename": "shizuku-LICENSE.txt",
+      "contentType": "text/plain",
+      "version": "13.5.4",
+      "upstreamUrl": "https://raw.githubusercontent.com/RikkaApps/Shizuku/v13.5.4/LICENSE",
+      "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+      "sizeBytes": 11357
+    },
+    {
+      "id": "third-party-notices",
+      "filename": "THIRD_PARTY_NOTICES.md",
+      "contentType": "text/markdown",
+      "version": "1",
+      "sourcePath": "setup-packs/THIRD_PARTY_NOTICES.md",
+      "sha256": "b3ce43d576ecbc2b48b22ac16640cd0100da0a9c06d8b457cfef8b7c18aebc16",
+      "sizeBytes": 742
+    },
+    {
+      "id": "laptop-link-py",
+      "filename": "sip-bridge.py",
+      "contentType": "text/x-python",
+      "version": "2026-12-02-hold5",
+      "sourcePath": "asterisk/sip-bridge/laptop-client.py",
+      "sha256": "160f3da0483156f3d6e83eb20060e5fe5b82eca69fb9438babf4cb8f0b0e95a6",
+      "sizeBytes": 17182
+    },
+    {
+      "id": "laptop-link-bat",
+      "filename": "start-laptop-link.bat",
+      "contentType": "application/octet-stream",
+      "version": "1",
+      "sourcePath": "setup-packs/start-laptop-link.bat",
+      "sha256": "d710a34793d8a68d79a0990f46c80bb20f223febb26c8d4e20d02b3f49ea1729",
+      "sizeBytes": 611
+    }
+  ]
+}

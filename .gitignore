@@ -10,6 +10,7 @@ graphify-out/
 data/*.db
 data/*.db-*
 data/*.env
+data/setup-downloads/
 asterisk/generated/
 asterisk/keys/
 *.pem

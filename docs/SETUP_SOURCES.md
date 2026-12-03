@@ -15,8 +15,9 @@ This file holds technical provenance for the admin Setup guide. The UI does not 
 | Agents | `components/admin/agents-page.tsx`; `docs/ARCHITECTURE.md` |
 | Laptop bridge | `asterisk/sip-bridge/laptop-client.py`; `docs/LAPTOP_ACCEPTANCE.md` |
 | Voice SIP Agent provision | `asterisk/sip-bridge/laptop-client.py` (`adb_quote`, `adb_fix_audio`) |
-| Voice SIP Agent install (APK) | https://github.com/sparkcyf/android-voice-sip-agent/releases (not Google Play; see upstream README) |
-| Shizuku install (APK) | https://github.com/RikkaApps/Shizuku/releases |
+| Shop APKs and laptop files | Admin → Setup guide → download buttons; `scripts/setup-downloads.manifest.json`; `npm run fetch-setup-downloads` on server (`data/setup-downloads/`, not in git) |
+| Voice SIP Agent pin | v0.4.3 · package `io.github.sparkcyf.voicesipagent` (matches `laptop-client.py` ADB receiver) |
+| Shizuku pin | v13.5.4 |
 | WebRTC certificate | `docs/RUNBOOK.md` |
 | Test call acceptance | `docs/LAPTOP_ACCEPTANCE.md`; `lib/runtime.ts` (`placeCall`, `updateCall`) |
 | Media address | `lib/asterisk-files.ts` (`media_address=192.168.1.3`) |

@@ -55,6 +55,19 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
+type DownloadMeta = {
+  id: string;
+  version: string;
+  sizeBytes: number | null;
+  ready: boolean;
+};
+
+function formatFileSize(bytes: number | null | undefined): string {
+  if (bytes == null) return "—";
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 function StepCard({
   step,
   index,
@@ -62,6 +75,7 @@ function StepCard({
   open,
   onOpen,
   onToggleCheck,
+  downloadIndex,
 }: {
   step: GuideStep;
   index: number;
@@ -69,6 +83,7 @@ function StepCard({
   open: boolean;
   onOpen: () => void;
   onToggleCheck: () => void;
+  downloadIndex: Map<string, DownloadMeta>;
 }) {
   return (
     <article className={`panel setup-step ${checked ? "is-done" : ""} ${open ? "is-open" : ""}`}>
@@ -101,15 +116,42 @@ function StepCard({
       {open ? (
         <div className="setup-step-body stack">
           <p>{step.do}</p>
-          {step.links?.length ? (
-            <ul className="setup-links">
-              {step.links.map((link) => (
-                <li key={link.href}>
-                  <a href={link.href} target="_blank" rel="noopener noreferrer">
-                    {link.label}
-                  </a>
-                </li>
-              ))}
+          {step.requirements?.length ? (
+            <div className="stack setup-req-block">
+              <p className="setup-label">Before you download</p>
+              <ul className="setup-req">
+                {step.requirements.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {step.downloads?.length ? (
+            <ul className="setup-downloads">
+              {step.downloads.map((item) => {
+                const meta = downloadIndex.get(item.fileId);
+                const disabled = meta && !meta.ready;
+                return (
+                  <li key={item.fileId}>
+                    <a
+                      className={`setup-download-btn ${disabled ? "is-disabled" : ""}`}
+                      href={disabled ? undefined : `/api/admin/setup-downloads/${item.fileId}`}
+                      aria-disabled={disabled || undefined}
+                      onClick={(event) => {
+                        if (disabled) event.preventDefault();
+                      }}
+                    >
+                      Download {item.label}
+                      {meta ? (
+                        <span className="hint setup-download-meta">
+                          v{meta.version} · {formatFileSize(meta.sizeBytes)}
+                        </span>
+                      ) : null}
+                    </a>
+                    {disabled ? <span className="hint setup-download-missing">Not on server yet — ask technician to run npm run fetch-setup-downloads.</span> : null}
+                  </li>
+                );
+              })}
             </ul>
           ) : null}
           {step.values.length > 0 ? (
@@ -177,6 +219,7 @@ export function SetupGuidePage() {
   const [checks, setChecks] = useState<Record<string, boolean>>({});
   const [openTechId, setOpenTechId] = useState<string | null>(null);
   const [openShopId, setOpenShopId] = useState<string | null>(null);
+  const [downloadIndex, setDownloadIndex] = useState<Map<string, DownloadMeta>>(new Map());
 
   const loadStatus = useCallback(async () => {
     setLoading(true);
@@ -198,6 +241,14 @@ export function SetupGuidePage() {
     const id = window.setInterval(() => void loadStatus(), 30_000);
     return () => window.clearInterval(id);
   }, [loadStatus]);
+
+  useEffect(() => {
+    void api<{ files: DownloadMeta[] }>("/api/admin/setup-downloads")
+      .then((data) => {
+        setDownloadIndex(new Map(data.files.map((file) => [file.id, file])));
+      })
+      .catch(() => setDownloadIndex(new Map()));
+  }, []);
 
   useEffect(() => {
     setChecks(loadChecks(tab));
@@ -286,6 +337,7 @@ export function SetupGuidePage() {
         open={step.id === openId}
         onOpen={() => onOpen(step.id)}
         onToggleCheck={() => toggleCheck(step.id)}
+        downloadIndex={downloadIndex}
       />
     ));
   }
