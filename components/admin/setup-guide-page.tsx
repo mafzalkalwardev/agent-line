@@ -10,10 +10,12 @@ import {
   getAndroidTechSteps,
   getGatewayTechSteps,
   OWNER_FAQ,
+  OWNER_ONE_PHONE_LIMIT,
   OWNER_WIZARD_STEPS,
   ownerConfirmStorageKey,
   ownerStepStorageKey,
   REBOOT_HELP,
+  TECH_ONE_PHONE_NOTE,
   techStepStorageKey,
   type GuideStep,
   type OwnerWizardStep,
@@ -279,11 +281,38 @@ function OwnerAutoChecks({
 
 function RebootHelp() {
   return (
-    <aside className="panel setup-reboot-help">
+    <aside className="panel setup-reboot-help stack">
       <p className="setup-label">{REBOOT_HELP.title}</p>
       <p>{REBOOT_HELP.phone}</p>
+      {REBOOT_HELP.phoneList?.length ? (
+        <ul className="setup-req">
+          {REBOOT_HELP.phoneList.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      ) : null}
       <p>{REBOOT_HELP.laptop}</p>
     </aside>
+  );
+}
+
+function BatteryByBrand({ brands }: { brands: NonNullable<(typeof OWNER_WIZARD_STEPS)[0]["batteryBrands"]> }) {
+  return (
+    <details className="setup-brand-battery">
+      <summary>Keep apps running (pick your phone brand)</summary>
+      <div className="stack">
+        {brands.map((brand) => (
+          <StackBlock key={brand.id}>
+            <p className="setup-label">{brand.name}</p>
+            <ul className="setup-req">
+              {brand.steps.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </StackBlock>
+        ))}
+      </div>
+    </details>
   );
 }
 
@@ -342,6 +371,8 @@ function OwnerWizardView({
         </section>
       ) : null}
 
+      <p className="hint setup-one-phone-note">{OWNER_ONE_PHONE_LIMIT}</p>
+
       <p className="setup-wizard-progress">
         Step {stepIndex + 1} of {OWNER_STEP_COUNT}
       </p>
@@ -353,6 +384,10 @@ function OwnerWizardView({
             <li key={line}>{line}</li>
           ))}
         </ol>
+
+        {step.installerNote ? <p className="hint setup-installer-note">{step.installerNote}</p> : null}
+
+        {step.batteryBrands?.length ? <BatteryByBrand brands={step.batteryBrands} /> : null}
 
         {step.downloads?.length ? (
           <DownloadButtons downloads={step.downloads} downloadIndex={downloadIndex} />
@@ -528,6 +563,7 @@ function TechnicianView({
         <p className="hint setup-section-progress">
           {done} of {steps.length} marked on this device
         </p>
+        <p className="hint setup-one-phone-note">{TECH_ONE_PHONE_NOTE}</p>
         <ul className="setup-req">
           {requirements.map((item) => (
             <li key={item}>{item}</li>

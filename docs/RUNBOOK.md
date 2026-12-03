@@ -22,6 +22,20 @@
 
 `npm run dev` starts the portal at `http://127.0.0.1:3000`. Sign in with the admin credentials, then create real agent accounts from **Admin → Agents**.
 
+### Test agent desk (same login page)
+
+Agents use the **same sign-in URL** as admin. The desk appears only for accounts with role `agent` and a **SIM line assigned**.
+
+1. **Admin → SIM lines** — save at least one mobile number on slot 1 (mark Primary if needed).
+2. **Admin → Agents** — create an agent, assign a line, and copy the password (or use **Reset password**).
+3. Sign out, then sign in with the agent username. You should see **Calls**, **Customers**, and **History** (not the admin sidebar).
+
+On a server host with the portal env loaded, operators can also run:
+
+`TEST_AGENT_PASSWORD='your-long-test-password' node scripts/ensure-test-agent.mjs`
+
+Default username `testagent`, slot 1. Change with `TEST_AGENT_USERNAME` and `TEST_AGENT_SIM_SLOT`. Never commit passwords.
+
 The ten SIM slots start blank. Enter the real SIM numbers and gateway dial prefixes in **Admin → SIM lines**, then configure the actual GSM gateway or Infinix phone in **Admin → Phone connection**. Create agents and assign configured lines before calling. The simulator remains available to automated development tests only and is not an operator call route.
 
 First boot creates ten empty SIM slots, with slot 1 marked primary; it does not invent line numbers or agent accounts. Docker Desktop has to be installed and running before a browser can register. Without it the desk still saves customers and selects a SIM, and the call ends as not reachable.

@@ -21,6 +21,12 @@ export type OwnerConfirmQuestion = {
   text: string;
 };
 
+export type OwnerBatteryBrand = {
+  id: string;
+  name: string;
+  steps: string[];
+};
+
 export type OwnerWizardStep = {
   id: string;
   title: string;
@@ -33,7 +39,49 @@ export type OwnerWizardStep = {
   portalLinks?: { href: string; label: string }[];
   confirmQuestions?: OwnerConfirmQuestion[];
   showRebootHelp?: boolean;
+  batteryBrands?: OwnerBatteryBrand[];
+  installerNote?: string;
 };
+
+/** Shown on the owner wizard — product limit today, not installer blame. */
+export const OWNER_ONE_PHONE_LIMIT =
+  "This build connects one shop Android phone on the server (login name infinix). A second handset needs a new server account and installer work; Connection only offers Infinix phone until that is built.";
+
+export const OWNER_BATTERY_BY_BRAND: OwnerBatteryBrand[] = [
+  {
+    id: "infinix-tecno",
+    name: "Infinix / Tecno (HiOS)",
+    steps: [
+      "Settings → Battery → find Voice SIP Agent and Shizuku → set unrestricted or no restriction.",
+      "Settings → Special app access → Autostart (or App launch) → turn on for both apps.",
+      "Open recent apps → long-press Voice SIP Agent → lock or pin so Android does not close it.",
+    ],
+  },
+  {
+    id: "xiaomi",
+    name: "Xiaomi / Redmi (MIUI)",
+    steps: [
+      "Security app → Permissions → Autostart → allow Voice SIP Agent and Shizuku.",
+      "Settings → Battery → app battery saver → No restrictions for both apps.",
+      "Recent apps → pull down on Voice SIP Agent to lock it.",
+    ],
+  },
+  {
+    id: "samsung",
+    name: "Samsung",
+    steps: [
+      "Settings → Battery → Background usage limits → add both apps to Never sleeping apps.",
+      "Settings → Apps → Voice SIP Agent → Battery → Unrestricted.",
+      "Recent apps → lock Voice SIP Agent if offered.",
+    ],
+  },
+];
+
+export const OWNER_SHIZUKU_AFTER_REBOOT = [
+  "Open Developer options → Wireless debugging → turn on if it reset.",
+  "Open Shizuku → start again with the pairing steps your installer showed you.",
+  "Open Voice SIP Agent → Health → confirm Shizuku is connected before you test calls.",
+];
 
 /** Pinned Voice SIP Agent build; package must match laptop bridge ADB receiver. */
 export const VOICE_SIP_AGENT_PACKAGE = "io.github.sparkcyf.voicesipagent";
@@ -47,9 +95,10 @@ export type FaqItem = {
 
 export const REBOOT_HELP = {
   title: "After the phone or laptop restarts",
-  phone: "Open Shizuku → start it again the way your installer showed you → open Voice SIP Agent → check it still shows connected.",
+  phone: "Wireless debugging often turns off after a phone reboot. Repeat the Shizuku start steps your installer showed you, then open Voice SIP Agent and check it still looks ready.",
+  phoneList: OWNER_SHIZUKU_AFTER_REBOOT,
   laptop:
-    "Open the same folder as before → double-click start-laptop-link → leave the window open until it says connected.",
+    "Open the same folder as before → double-click start-laptop-link → leave the window open until it says connected. If voice fails, ask the installer to run the phone tune again on the technician page (step 6).",
 };
 
 export const OWNER_WIZARD_STEPS: OwnerWizardStep[] = [
@@ -59,7 +108,7 @@ export const OWNER_WIZARD_STEPS: OwnerWizardStep[] = [
     actions: [
       "Turn off the phone, open the SIM tray, and put your working SIM cards in slot 1 (and slot 2 if you use two).",
       "Turn the phone on and make sure each SIM shows signal bars.",
-      "Write down which number belongs to slot 1 and slot 2 (you will type these in the portal later).",
+      "Write down each number; in SIM lines tray slot 1 = Line 1 and slot 2 = Line 2. Primary picks default outbound.",
     ],
     pictureLabel: "Your photo: SIM tray with cards installed",
     screenshotHints: [
@@ -127,6 +176,7 @@ export const OWNER_WIZARD_STEPS: OwnerWizardStep[] = [
       "Open Voice SIP Agent → Health → allow Shizuku when asked.",
       "Allow Phone, Microphone, and Notifications if Android asks.",
     ],
+    batteryBrands: OWNER_BATTERY_BY_BRAND,
     pictureLabel: "Your photo: Shizuku running screen and Voice SIP Agent Health showing Shizuku allowed",
     screenshotHints: [
       "Shizuku screen showing it is running",
@@ -137,6 +187,7 @@ export const OWNER_WIZARD_STEPS: OwnerWizardStep[] = [
     didntWork: [
       "Shizuku stopped after phone restart → repeat the first action (see After a reboot below).",
       "Health still red → ask installer; do not change audio settings during a call.",
+      "Calls drop or one-way audio → ask installer to run technician step 6 (phone tune). The laptop link needs USB debugging and adb to push direct telephone audio.",
     ],
     showRebootHelp: true,
     confirmQuestions: [
@@ -152,6 +203,8 @@ export const OWNER_WIZARD_STEPS: OwnerWizardStep[] = [
       "Put the key file your installer gave you in that same folder (it is never downloaded from this portal).",
       "Double-click start-laptop-link → enter the phone line password your installer gave you → leave the window open all day.",
     ],
+    installerNote:
+      "Keep USB debugging on the phone and install Google platform-tools (adb) on the laptop so the link can run technician step 6 (direct telephone audio). Without adb, the window may say connected but voice often fails.",
     pictureLabel: "Your photo: open command window with connected wording (blur the key file if you share the photo)",
     screenshotHints: [
       "Laptop folder showing the script, the starter, and the key file",
@@ -201,7 +254,7 @@ export const OWNER_WIZARD_STEPS: OwnerWizardStep[] = [
     id: "owner-test-call",
     title: "Place one test call",
     actions: [
-      "Open the agent desk (sign in as a test agent, not admin).",
+      "Sign out of admin, then sign in on the same login page as your test agent (Admin → Agents creates the account and assigns a line).",
       "Dial a test mobile number you are allowed to call → tap Call.",
       "Answer on that handset, talk briefly, then tap Hang up on the desk and check the line shows Free again.",
     ],
@@ -215,6 +268,7 @@ export const OWNER_WIZARD_STEPS: OwnerWizardStep[] = [
     didntWork: [
       "Call button grey → wait for phone system online on desk; laptop window must be open (previous step).",
       "Call fails immediately → installer check; repeat Wi‑Fi, apps, and laptop steps after any reboot.",
+      "No voice both ways → installer re-runs technician step 6, then Health must show SIP ready and direct telephone audio.",
     ],
     confirmQuestions: [{ id: "owner-test-ok", text: "Did the test call work?" }],
   },
@@ -235,9 +289,23 @@ export const OWNER_FAQ: FaqItem[] = [
   },
   {
     question: "No voice or the call drops quickly",
-    answer: "Check the laptop link window and Voice SIP Agent on the phone. Ask the installer if it keeps failing.",
+    answer:
+      "Keep the laptop link open. Ask the installer to run technician step 6 (phone tune with adb). In Voice SIP Agent Health, look for SIP ready and direct telephone audio.",
+  },
+  {
+    question: "Shizuku stopped after I restarted the phone",
+    answer:
+      "Turn wireless debugging on again in Developer options, start Shizuku, then open Voice SIP Agent. See the After a reboot section on this guide.",
+  },
+  {
+    question: "Can I add a second shop phone?",
+    answer:
+      "Not in this portal build alone. Today one server account (infinix) is wired up. A second handset needs installer changes on the server and Connection.",
   },
 ];
+
+export const TECH_ONE_PHONE_NOTE =
+  "One shop phone endpoint today: server env INFINIX_SIP_PASSWORD, SIP user infinix, Connection mode Infinix phone. A second physical phone needs another PJSIP account and product work — not only portal setup.";
 
 const androidTechSteps: GuideStep[] = [
   {
@@ -245,8 +313,12 @@ const androidTechSteps: GuideStep[] = [
     section: "tech",
     title: "Set the phone line password on the server",
     summary: "The server will not accept the phone until this is done.",
-    do: "On the hosted server, set the environment variable for the Infinix phone password. Use a long random value. Do not put it in the portal or in chat.",
-    values: ["Login name the phone will use: infinix", "Password: only on the server environment"],
+    do: "On the hosted server, set the environment variable for the Infinix phone password. Use a long random value. Do not put it in the portal or in chat. This build uses one SIP login name (infinix) for the shop handset.",
+    values: [
+      "Login name the phone will use: infinix",
+      "Password: only on the server environment (INFINIX_SIP_PASSWORD)",
+      TECH_ONE_PHONE_NOTE,
+    ],
     success: "In Connection, the Infinix card shows that the account is configured on the server.",
     copies: [
       {
@@ -332,9 +404,13 @@ const androidTechSteps: GuideStep[] = [
     id: "tech-vsa-provision",
     section: "tech",
     title: "Tune Voice SIP Agent on the phone",
-    summary: "Usually automatic when the laptop link starts.",
-    do: `With the phone on USB debugging and adb on the laptop PATH (Google platform-tools — not downloaded from this portal), the laptop link can push settings into Voice SIP Agent ${VOICE_SIP_AGENT_VERSION}: register to the laptop address, user infinix, direct telephone audio, earpiece not muted. If adb is missing, the bridge still runs but skips auto-tune.`,
-    values: [`App package: ${VOICE_SIP_AGENT_PACKAGE}`],
+    summary: "Call-quality step — do this when audio fails or after major phone changes.",
+    do: `With USB debugging on the phone and adb on the laptop PATH (Google platform-tools — not from this portal), the laptop link pushes settings into Voice SIP Agent ${VOICE_SIP_AGENT_VERSION}: register to the laptop, user infinix, direct telephone audio (audio_method 2), earpiece not muted. Without adb, the bridge still runs but skips this tune — a common cause of one-way audio or short drops. Re-run after phone reboot if voice breaks.`,
+    values: [
+      `App package: ${VOICE_SIP_AGENT_PACKAGE}`,
+      "Success: SIP ready and direct telephone audio in app status",
+      "If voice fails: run the copy commands below or restart the laptop link with adb working",
+    ],
     success: "Voice SIP Agent status shows SIP ready and direct telephone audio.",
     copies: [
       {

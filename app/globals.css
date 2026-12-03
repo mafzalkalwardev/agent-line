@@ -1224,6 +1224,10 @@ th { font-size: 12px; font-weight: 600; color: var(--muted); }
 }
 .setup-didnt-work { align-self: flex-start; }
 .setup-portal-links { margin: 0; }
+.setup-one-phone-note { margin: 0; max-width: 62ch; line-height: 1.45; }
+.setup-installer-note { margin: 0; padding: var(--space-2); border-radius: var(--radius-sm); background: var(--paper-deep); border: 1px solid var(--line); }
+.setup-brand-battery summary { cursor: pointer; font-weight: 600; }
+.setup-brand-battery { font-size: var(--text-sm); }
 @media (max-width: 390px) {
   .admin-layout { grid-template-columns: 1fr; }
   .admin-sidebar {
