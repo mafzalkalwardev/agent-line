@@ -77,7 +77,7 @@ class ShizukuConnectorLifecycleTest {
     private class Fixture : AutoCloseable {
         private val scopes = mutableListOf<AutoCloseable>()
         private val posted = ArrayDeque<Runnable>()
-        private val delayed = ArrayDeque<Runnable>()
+        internal val delayed = ArrayDeque<Runnable>()
         val connections = mutableListOf<ServiceConnection>()
         var serverUp = true
         var serverPermission = PackageManager.PERMISSION_GRANTED

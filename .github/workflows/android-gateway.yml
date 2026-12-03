@@ -54,10 +54,10 @@ jobs:
           bash sip-pjsua2/native/build-pjsua2.sh
       - name: Assemble the debug APK
         run: ./gradlew :app:assembleDebug --stacktrace || ./gradlew :app:assembleDebug --stacktrace --refresh-dependencies
-      - name: App unit tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: agentline-gateway-debug
           path: android/agentline-gateway/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+      - name: App unit tests
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
