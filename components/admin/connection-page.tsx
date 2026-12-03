@@ -92,77 +92,89 @@ export function ConnectionPage() {
         }
       />
       {message ? <p className="success-message" role="status">{message}</p> : null}
-      <div className="connection-cards">
-        <article
-          className={`panel connection-card ${gateway.trunkMode === "infinix" ? "is-selected" : ""}`}
-          onClick={() => selectTrunk("infinix")}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              selectTrunk("infinix");
-            }
-          }}
-          role="button"
-          tabIndex={0}
-          aria-pressed={gateway.trunkMode === "infinix"}
-        >
-          <div className="connection-card-head">
-            <input
-              type="radio"
-              name="trunk"
-              checked={gateway.trunkMode === "infinix"}
-              disabled={busy}
-              onChange={() => selectTrunk("infinix")}
-              onClick={(event) => event.stopPropagation()}
-            />
-            <div className="connection-card-copy">
-              <strong className="display">Infinix phone</strong>
-              <p className="hint">Dual-SIM Android with in-app SIP capture.</p>
+      <div className="stack connection-layout">
+        <div className="connection-cards">
+          <article
+            className={`panel connection-card ${gateway.trunkMode === "infinix" ? "is-selected" : ""}`}
+            onClick={() => selectTrunk("infinix")}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                selectTrunk("infinix");
+              }
+            }}
+            role="button"
+            tabIndex={0}
+            aria-pressed={gateway.trunkMode === "infinix"}
+          >
+            <div className="connection-card-head">
+              <input
+                type="radio"
+                name="trunk"
+                checked={gateway.trunkMode === "infinix"}
+                disabled={busy}
+                onChange={() => selectTrunk("infinix")}
+                onClick={(event) => event.stopPropagation()}
+                aria-label="Infinix phone"
+              />
+              <div className="connection-card-copy">
+                <strong className="display">Infinix phone</strong>
+                <p className="hint">Dual-SIM Android with in-app SIP capture.</p>
+              </div>
             </div>
-          </div>
-          <p className="connection-status">
-            {gateway.infinix?.ready ? "Account configured on server" : "Set INFINIX_SIP_PASSWORD on the server"}
-          </p>
-        </article>
-        <article
-          className={`panel connection-card ${gateway.trunkMode === "gateway" ? "is-selected" : ""}`}
-          onClick={() => selectTrunk("gateway")}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              selectTrunk("gateway");
-            }
-          }}
-          role="button"
-          tabIndex={0}
-          aria-pressed={gateway.trunkMode === "gateway"}
-        >
-          <div className="connection-card-head">
-            <input
-              type="radio"
-              name="trunk"
-              checked={gateway.trunkMode === "gateway"}
-              disabled={busy}
-              onChange={() => selectTrunk("gateway")}
-              onClick={(event) => event.stopPropagation()}
-            />
-            <div className="connection-card-copy">
-              <strong className="display">GSM gateway</strong>
-              <p className="hint">SIP peer for a multi-SIM GSM box.</p>
+            <p className="connection-status">
+              {gateway.infinix?.ready ? "Account configured on server" : "Set INFINIX_SIP_PASSWORD on the server"}
+            </p>
+          </article>
+          <article
+            className={`panel connection-card ${gateway.trunkMode === "gateway" ? "is-selected" : ""}`}
+            onClick={() => selectTrunk("gateway")}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                selectTrunk("gateway");
+              }
+            }}
+            role="button"
+            tabIndex={0}
+            aria-pressed={gateway.trunkMode === "gateway"}
+          >
+            <div className="connection-card-head">
+              <input
+                type="radio"
+                name="trunk"
+                checked={gateway.trunkMode === "gateway"}
+                disabled={busy}
+                onChange={() => selectTrunk("gateway")}
+                onClick={(event) => event.stopPropagation()}
+                aria-label="GSM gateway"
+              />
+              <div className="connection-card-copy">
+                <strong className="display">GSM gateway</strong>
+                <p className="hint">SIP peer for a multi-SIM GSM box.</p>
+              </div>
             </div>
-          </div>
-          {gateway.trunkMode === "gateway" ? (
-            <div className="stack gateway-fields" onClick={(event) => event.stopPropagation()}>
+            <p className="connection-status">
+              {gateway.trunkMode === "gateway"
+                ? "Enter gateway SIP details in the panel below."
+                : "Select to configure a GSM gateway below."}
+            </p>
+          </article>
+        </div>
+        {gateway.trunkMode === "gateway" ? (
+          <section className="panel connection-gateway-panel stack" aria-labelledby="gateway-fields-title">
+            <h2 id="gateway-fields-title" className="display connection-gateway-title">
+              GSM gateway connection
+            </h2>
+            <div className="stack gateway-fields">
               <label className="stack">Host<input value={gateway.host} disabled={busy || loading} onChange={(e) => setGateway({ ...gateway, host: e.target.value })} placeholder="192.168.1.20" /></label>
               <label className="stack">SIP port<input value={gateway.port} disabled={busy || loading} onChange={(e) => setGateway({ ...gateway, port: e.target.value.replace(/\D/g, "").slice(0, 5) })} /></label>
               <label className="stack">Username<input value={gateway.username} disabled={busy || loading} onChange={(e) => setGateway({ ...gateway, username: e.target.value })} /></label>
               <label className="stack">Password<input type="password" value={password} disabled={busy || loading} placeholder={gateway.passwordSet ? "Leave blank to keep" : "Required"} onChange={(e) => setPassword(e.target.value)} /></label>
               <p className="hint">Password status: {gateway.passwordSet ? "Configured" : "Not set"} (never shown after save).</p>
             </div>
-          ) : (
-            <p className="hint">Gateway fields are hidden while Infinix is selected.</p>
-          )}
-        </article>
+          </section>
+        ) : null}
       </div>
     </div>
   );
