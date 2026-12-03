@@ -36,3 +36,8 @@ export function IconCustomers() {
     <svg {...common}><path d="M4 6h16M4 12h10M4 18h14" /></svg>
   );
 }
+export function IconSetupGuide() {
+  return (
+    <svg {...common}><path d="M8 4h8M6 4v16h12V8l-4-4H6z" /><path d="M10 12h6M10 16h6" /></svg>
+  );
+}

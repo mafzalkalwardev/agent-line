@@ -917,6 +917,81 @@ th { font-size: 12px; font-weight: 600; color: var(--muted); }
   background: var(--paper-deep);
   flex: 1;
 }
+.setup-guide-page .setup-section-title { margin: 0; font-size: var(--text-xl); }
+.setup-tabs { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.setup-tabs button {
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+.setup-tabs button.is-active {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, var(--card));
+  color: var(--accent-strong);
+}
+.setup-status-grid {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+}
+.setup-status-item strong { display: block; font-size: var(--text-sm); }
+.setup-status-item.is-bad strong { color: var(--error-text, #c0392b); }
+.setup-callout { padding: var(--space-3); border-left: 3px solid var(--accent); }
+.setup-req { margin: 0; padding-left: 1.2rem; display: grid; gap: var(--space-2); }
+.setup-step { padding: var(--space-3); }
+.setup-step.is-done { opacity: 0.92; border-color: color-mix(in srgb, #2f9e62 30%, var(--line)); }
+.setup-step-head { display: flex; gap: var(--space-2); align-items: flex-start; }
+.setup-check { display: flex; gap: var(--space-2); align-items: center; padding-top: 4px; }
+.setup-step-num {
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  background: var(--paper-deep);
+  border: 1px solid var(--line);
+}
+.setup-step-toggle {
+  flex: 1;
+  text-align: left;
+  display: grid;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.setup-step-body { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.setup-label { margin: 0 0 4px; font-size: var(--text-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.setup-values { margin: 0; padding-left: 1.1rem; }
+.setup-code-block pre {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--paper-deep);
+  border: 1px solid var(--line);
+  font-size: var(--text-sm);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.setup-copy { margin-top: var(--space-2); min-height: 40px; }
+.setup-source { margin: var(--space-2) 0 0; font-size: var(--text-xs); }
+.setup-trouble th, .setup-trouble td { vertical-align: top; }
+@media (max-width: 640px) {
+  .setup-trouble thead { display: none; }
+  .setup-trouble tr { display: grid; gap: var(--space-1); padding: var(--space-2) 0; border-bottom: 1px solid var(--line); }
+  .setup-trouble td { display: block; }
+  .setup-trouble td::before { font-weight: 600; font-size: var(--text-xs); color: var(--muted); display: block; margin-bottom: 2px; }
+  .setup-trouble td:nth-child(1)::before { content: "Symptom"; }
+  .setup-trouble td:nth-child(2)::before { content: "Likely cause"; }
+  .setup-trouble td:nth-child(3)::before { content: "What to try"; }
+}
 .agent-status-state { font-weight: var(--font-weight-semibold); }
 .agent-status-detail { flex: 1 1 100%; margin: 0; font-size: var(--text-sm); color: var(--warn-text); }
 .call-heading-row { display: flex; gap: var(--space-3); align-items: flex-start; }
