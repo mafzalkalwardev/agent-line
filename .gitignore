@@ -20,3 +20,4 @@ coverage/
 Thumbs.db
 __pycache__/
 .agents/
+scripts/setup-downloads.manifest.json.fetched
