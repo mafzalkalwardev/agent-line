@@ -86,6 +86,18 @@ describe("desk call state machine", () => {
     expect(state.calls.find((item) => item.id === 10)?.endedAt).toBe("2026-12-02T12:02:00.000Z");
   });
 
+  it("returns ready when the call ended and the line is idle", () => {
+    let state = reduceDeskFlow(initialDeskFlow, { type: "channels.sync", channels: [channel()] });
+    state = reduceDeskFlow(state, { type: "call.started", call: call() });
+    state = reduceDeskFlow(state, {
+      type: "calls.sync",
+      calls: [call({ endedAt: "2026-12-02T12:02:00.000Z" })],
+      simSlot: 1,
+    });
+    expect(selectCallStage(state, 1)).toBe("ready");
+    expect(selectActiveCall(state, 1)).toBeNull();
+  });
+
   it("clears an ended call instead of trusting a stale busy line", () => {
     let state = reduceDeskFlow(initialDeskFlow, { type: "call.started", call: call() });
     state = reduceDeskFlow(state, {

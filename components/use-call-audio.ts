@@ -16,6 +16,7 @@ function audioCtor(): AudioCtor | undefined {
 
 export function useCallAudio(): {
   status: string;
+  soundOn: boolean;
   prime: () => void;
   listen: (callId: number) => Promise<void>;
   startRingback: () => void;
@@ -23,6 +24,7 @@ export function useCallAudio(): {
   stop: () => void;
 } {
   const [status, setStatus] = useState("");
+  const [soundOn, setSoundOn] = useState(false);
   const generation = useRef(0);
   const socketRef = useRef<WebSocket | null>(null);
   const contextRef = useRef<AudioContext | null>(null);
@@ -60,7 +62,8 @@ export function useCallAudio(): {
         })
         .catch(() => undefined);
     }
-    setStatus(current.state === "running" ? "Sound is on in this browser." : "Press Hear the call. The phone stays connected.");
+    setSoundOn(current.state === "running");
+    setStatus(current.state === "running" ? "Sound is on in this browser." : "");
   }, [context]);
 
   const closeSocket = useCallback(() => {
@@ -79,6 +82,7 @@ export function useCallAudio(): {
     if (!current) return;
     void current.resume();
     ringbackStop.current = playRingback(current);
+    setSoundOn(true);
     setStatus("Ringing tone in this browser until the line connects.");
   }, [context, stopRingback]);
 
@@ -93,6 +97,7 @@ export function useCallAudio(): {
     void contextRef.current?.close();
     contextRef.current = null;
     heardLiveAudio.current = false;
+    setSoundOn(false);
     setStatus("");
   }, [closeSocket, stopRingback]);
 
@@ -128,7 +133,12 @@ export function useCallAudio(): {
       socket.onopen = () => {
         if (generation.current !== token) return;
         void attachMic(current, socket, micRef, micStop, token, generation);
-        setStatus(current.state === "running" ? "Sound is on in this browser. The call stays up until you end it." : "Press Hear the call. The phone stays connected.");
+        setSoundOn(current.state === "running");
+        setStatus(
+          current.state === "running"
+            ? "Sound is on in this browser. The call stays up until you end it."
+            : "",
+        );
       };
       socket.onerror = () => {
         if (generation.current === token) setStatus("Browser audio is reconnecting. The phone call stays up.");
@@ -137,7 +147,7 @@ export function useCallAudio(): {
     [closeSocket, context, stopRingback],
   );
 
-  return { status, prime, listen, startRingback, stopRingback, stop };
+  return { status, soundOn, prime, listen, startRingback, stopRingback, stop };
 }
 
 /** Classic ringback: ~1s tone, ~3s pause (loops until stop). */

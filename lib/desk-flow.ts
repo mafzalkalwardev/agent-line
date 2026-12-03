@@ -18,6 +18,7 @@ export type DeskFlowAction =
   | { type: "call.started"; call: CallRecord }
   | { type: "call.updated"; call: CallRecord }
   | { type: "call.ended"; call: CallRecord }
+  | { type: "call.clearActive" }
   | { type: "reset" };
 
 export const initialDeskFlow: DeskFlowState = {
@@ -45,9 +46,10 @@ export function reduceDeskFlow(state: DeskFlowState, action: DeskFlowAction): De
       const calls = [...merged.values()].sort((a, b) => b.id - a.id).slice(0, 200);
       const own = action.simSlot ? state.channels.find((channel) => channel.slot === action.simSlot) : undefined;
       const channelCallId = own?.state !== "idle" ? own?.callId : null;
-      const previous = calls.find((call) => call.id === state.activeCallId);
+      const previous = state.activeCallId ? calls.find((call) => call.id === state.activeCallId) : undefined;
       const staleOpen = previous && !previous.endedAt ? previous.id : null;
-      const nextId = channelCallId ?? (own && own.state === "idle" ? null : staleOpen);
+      let nextId = channelCallId ?? (own && own.state === "idle" ? null : staleOpen);
+      if (previous?.endedAt && !channelCallId) nextId = null;
       return { ...state, calls, activeCallId: nextId, ready: state.ready || state.channels.length > 0 };
     }
     case "operation.start":
@@ -70,6 +72,8 @@ export function reduceDeskFlow(state: DeskFlowState, action: DeskFlowAction): De
         activeCallId: state.activeCallId === action.call.id ? null : state.activeCallId,
         operation: null,
       };
+    case "call.clearActive":
+      return { ...state, activeCallId: null, operation: null };
     case "reset":
       return initialDeskFlow;
   }
@@ -82,7 +86,10 @@ export function selectCallStage(state: DeskFlowState, simSlot: number | null): C
   const own = simSlot ? state.channels.find((channel) => channel.slot === simSlot) : undefined;
   const callId = own?.callId ?? state.activeCallId;
   const call = callId ? state.calls.find((item) => item.id === callId) : undefined;
-  if (call?.endedAt) return "reconciling";
+  if (call?.endedAt) {
+    if (own?.callId === callId && own.state !== "idle") return "reconciling";
+    return "ready";
+  }
   const operation = state.operation;
   if (operation?.kind === "dialing") return "dialing";
   if (operation?.callId === callId && operation.kind === "answering") return "answering";

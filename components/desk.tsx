@@ -5,6 +5,7 @@ import { DISPOSITION_KEYS, isEditableTarget } from "@/lib/desk-shortcuts";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
+import { hangupFailureMessage } from "@/lib/desk-errors";
 import { instantCallFailureHint, isInstantFailedOutbound } from "@/lib/instant-call-failure";
 import { formatTalk, talkSeconds } from "@/lib/stats";
 import { initialDeskFlow, reduceDeskFlow, selectActiveCall, selectCallStage } from "@/lib/desk-flow";
@@ -26,6 +27,33 @@ const dispositions = [
   ["callback", "Call back"],
   ["order_confirmed", "Order confirmed"],
 ] as const;
+
+function DeskAudioStatus({
+  soundOn,
+  status,
+  idleHint,
+  onEnable,
+}: {
+  soundOn: boolean;
+  status: string;
+  idleHint: string;
+  onEnable: () => void;
+}) {
+  return (
+    <div className="audio-status" aria-live="polite">
+      {soundOn ? (
+        <span>{status || "Sound is on in this browser."}</span>
+      ) : (
+        <>
+          <span>{status || idleHint}</span>
+          <button type="button" className="btn-quiet" onClick={onEnable}>
+            Enable sound
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
 
 const emptyDraft = { name: "", city: "", orderRef: "", notes: "" };
 
@@ -55,6 +83,7 @@ export function Desk() {
   const lastDialCallId = useRef<number | null>(null);
   const dialInputRef = useRef<HTMLInputElement>(null);
   const [showShortcutHelp, setShowShortcutHelp] = useState(false);
+  const [reconcileOfferRecovery, setReconcileOfferRecovery] = useState(false);
   const browserAudio = useCallAudio();
   const {
     listen: listenCall,
@@ -248,6 +277,31 @@ export function Desk() {
     lastDialCallId.current = null;
   }, [flow.calls, trunkMode]);
 
+  useEffect(() => {
+    if (stage !== "reconciling") {
+      setReconcileOfferRecovery(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setReconcileOfferRecovery(true), 18_000);
+    return () => window.clearTimeout(timer);
+  }, [stage]);
+
+  async function recoverDesk() {
+    dispatch({ type: "operation.end" });
+    try {
+      const rows = await api<{ calls: CallRecord[] }>("/api/calls");
+      dispatch({ type: "calls.sync", calls: rows.calls, simSlot: me.simSlot ?? null });
+      await refreshChannels();
+    } catch {
+      // still clear local state below
+    }
+    dispatch({ type: "call.clearActive" });
+    setDigits("");
+    stopCallAudio();
+    setMessage("Returned to the dial pad. If a call is still up, check the phone.");
+    setReconcileOfferRecovery(false);
+  }
+
   const hearId =
     live && !live.endedAt && (stage === "active" || stage === "dialing" || stage === "incoming" || stage === "answering")
       ? live.id
@@ -371,7 +425,7 @@ export function Desk() {
           // fall through to the generic error
         }
       }
-      setMessage(error instanceof Error ? error.message : end ? "The call did not end." : "The call details were not saved.");
+      setMessage(end ? hangupFailureMessage(error) : error instanceof ApiError ? error.message : "The call details were not saved.");
     } finally {
       actionLock.current = false;
     }
@@ -586,7 +640,18 @@ export function Desk() {
           </div>
         ) : null}
 
-        {stage === "reconciling" ? <p className="hint">The call record and line status do not match yet. The call button will return when they agree.</p> : null}
+        {stage === "reconciling" ? (
+          <div className="stack">
+            <p className="hint">The call record and line status do not match yet.</p>
+            {reconcileOfferRecovery ? (
+              <button type="button" className="primary btn-lg" onClick={() => void recoverDesk()}>
+                Return to dial pad
+              </button>
+            ) : (
+              <p className="hint">Updating… you can return to the dial pad if this lasts more than a few seconds.</p>
+            )}
+          </div>
+        ) : null}
 
         {stage === "ready" ? (
           <>
@@ -640,12 +705,12 @@ export function Desk() {
           <>
             <p className="call-number">{activeNumber || digits}</p>
             <p className="hint">Waiting for the customer’s phone to answer on {me.simNumber}.</p>
-            <div className="audio-status" aria-live="polite">
-              <span>{browserAudio.status || "Ring tone plays in this browser while the customer’s phone rings."}</span>
-              <button type="button" className="btn-quiet" onClick={() => primeCallAudio()}>
-                Enable sound
-              </button>
-            </div>
+            <DeskAudioStatus
+              soundOn={browserAudio.soundOn}
+              status={browserAudio.status}
+              idleHint="Ring tone plays in this browser while the customer’s phone rings."
+              onEnable={() => primeCallAudio()}
+            />
             <button className="danger btn-lg" type="button" disabled={flow.operation?.kind === "dialing" || flow.operation !== null} onClick={() => void finish(true)}>
               Cancel call
             </button>
@@ -656,10 +721,12 @@ export function Desk() {
           <>
             <p className="call-number">{activeNumber}</p>
             <p className="hint">{stage === "active" ? `Connected through ${me.simNumber}` : statusText[stage]}</p>
-            <div className="audio-status" aria-live="polite">
-              <span>{browserAudio.status || "Call audio is available in this browser."}</span>
-              <button type="button" className="btn-quiet" onClick={() => primeCallAudio()}>Enable sound</button>
-            </div>
+            <DeskAudioStatus
+              soundOn={browserAudio.soundOn}
+              status={browserAudio.status}
+              idleHint="Enable sound to hear ringing and the call."
+              onEnable={() => primeCallAudio()}
+            />
             <div className="row in-call-tools" role="group" aria-label="In-call controls">
               <button type="button" className="btn-quiet" disabled title="Hold is not available on this desk yet.">
                 Hold

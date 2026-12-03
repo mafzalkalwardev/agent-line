@@ -408,6 +408,21 @@ export class Runtime {
     if (patch.answer) await this.answerInbound(user, call);
     if (patch.end) {
       console.log(`call ${id} hangup requested`);
+      if (call.endedAt) {
+        if (patch.note !== undefined || patch.disposition || patch.customerId !== undefined) {
+          this.db
+            .update(calls)
+            .set({
+              note: patch.note ?? call.note,
+              disposition: patch.disposition ?? call.disposition,
+              customerId: patch.customerId ?? call.customerId,
+            })
+            .where(eq(calls.id, id))
+            .run();
+        }
+        this.publish();
+        return this.hydrateCall(this.db.select().from(calls).where(eq(calls.id, id)).get()!);
+      }
       const listed = await asteriskQuery("core show channels concise");
       const noLineChannels = listedHasLineChannel(listed) === false;
       if (noLineChannels) {

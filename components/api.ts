@@ -43,25 +43,9 @@ export interface CallRecord {
   customer: Customer | null;
 }
 
-export class ApiError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly code: string,
-  ) {
-    super(message);
-  }
-}
+export { ApiError, type ApiRequestInit } from "@/lib/api-client";
+import { apiRequest } from "@/lib/api-client";
 
-export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
-  });
-  const body = (await response.json()) as { message?: string; error?: string };
-  if (!response.ok) throw new ApiError(body.message || "Request failed", response.status, body.error || "error");
-  return body as T;
+export async function api<T>(path: string, init?: Parameters<typeof apiRequest>[1]): Promise<T> {
+  return apiRequest<T>(path, init);
 }
