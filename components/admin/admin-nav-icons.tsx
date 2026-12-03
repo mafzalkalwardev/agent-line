@@ -16,6 +16,11 @@ export function IconSim() {
     <svg {...common}><rect x="5" y="2" width="14" height="20" rx="2" /><path d="M9 6h6M9 10h6" /></svg>
   );
 }
+export function IconGateway() {
+  return (
+    <svg {...common}><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8M12 17v4M7 9h.01M11 9h.01M15 9h.01M7 13h10" /></svg>
+  );
+}
 export function IconConnection() {
   return (
     <svg {...common}><path d="M8 12h8M4 8v8a2 2 0 002 2h12a2 2 0 002-2V8a2 2 0 00-2-2H6a2 2 0 00-2 2z" /></svg>

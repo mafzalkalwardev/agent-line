@@ -1336,10 +1336,81 @@ button.recent-call-item:hover { background: var(--paper-deep); }
 .agent-tabs-title { margin: 0; }
 .agent-topbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .pad .dial-key { min-height: clamp(48px, 8vh, 64px); aspect-ratio: auto; }
+.gateway-phones-page { min-width: 0; }
+.gateway-feedback { margin: 0; }
+.gateway-table-panel { min-width: 0; overflow: hidden; }
+.gateway-table-status {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  border-bottom: 1px solid var(--line);
+}
+.gateway-table-scroll { width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
+.gateway-table { min-width: 1120px; font-size: var(--text-sm); }
+.gateway-table thead { background: var(--paper-deep); }
+.gateway-table th, .gateway-table td { vertical-align: middle; }
+.gateway-table thead th { white-space: nowrap; }
+.gateway-table tbody th { color: var(--ink); white-space: nowrap; }
+.gateway-table .hint { font-size: var(--text-xs); }
+.gateway-username { font-weight: var(--font-weight-semibold); }
+.gateway-row-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); min-width: 310px; }
+.gateway-row-actions button { min-height: 38px; padding: 6px 10px; font-size: var(--text-xs); }
+.gateway-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: var(--space-3);
+  overflow: auto;
+  background: color-mix(in srgb, #000 54%, transparent);
+}
+.gateway-modal {
+  width: min(100%, 520px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  padding: var(--space-4);
+  box-shadow: var(--shadow-lg);
+}
+.gateway-modal-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.gateway-modal-heading h2 { margin: 0; }
+.gateway-modal-close { padding: 0 var(--space-2); font-size: 24px; line-height: 1; }
+.gateway-modal-body { margin-top: var(--space-3); }
+.gateway-form-field { display: grid; align-items: start; gap: var(--space-1); }
+.gateway-form-field input, .gateway-form-field select {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+}
+.gateway-modal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
+.gateway-credentials { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); margin: 0; }
+.gateway-credentials > div { min-width: 0; padding: var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.gateway-credentials dt { color: var(--muted); font-size: var(--text-xs); }
+.gateway-credentials dd { margin: 2px 0 0; font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; }
+.gateway-qr-modal { width: min(100%, 440px); }
+.gateway-qr-content { justify-items: center; text-align: center; }
+.gateway-qr-code { max-width: 100%; padding: var(--space-2); background: #fff; border-radius: var(--radius-sm); }
+.gateway-qr-code svg { display: block; max-width: min(248px, calc(100vw - 100px)); height: auto; }
+.gateway-qr-user { margin: 0; }
+.gateway-qr-content .gateway-modal-actions { width: 100%; }
+.gateway-qr-content .gateway-modal-actions button { flex: 1; }
 .shell-agent .agent-workspace .ticket,
 .shell-agent .agent-workspace .docket {
   max-height: none;
   overflow: visible;
+}
+@media (max-width: 600px) {
+  .gateway-modal { padding: var(--space-3); }
+  .gateway-credentials { grid-template-columns: minmax(0, 1fr); }
+  .gateway-modal-actions > button { flex: 1 1 130px; }
+  .gateway-row-actions { min-width: 270px; }
 }
 @media (max-height: 820px) {
   .agent-workspace { --dial-compact: 1; }

@@ -1,0 +1,328 @@
+"use client";
+
+import { QRCodeSVG } from "qrcode.react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ApiError, api } from "../api";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { PageHeader } from "../ui/page-header";
+
+type Transport = "udp" | "tcp" | "tls";
+type GatewayPhone = {
+  slot: number;
+  username: string;
+  transport: Transport;
+  enabled: boolean;
+  activated?: boolean;
+  passwordSet?: boolean;
+  tokenExpiresAt?: string | null;
+  registration: "registered" | "unregistered";
+  address: string | null;
+  lastSeen: string | null;
+  simNumber: string;
+};
+type Provisioning = {
+  slot: number;
+  username: string;
+  transport: Transport;
+  host: string;
+  port: number;
+  expiresAt: string;
+  qrPayload: string;
+};
+type OneTimePassword = { slot: number; username: string; password: string; transport?: Transport };
+
+const SERVER = "89.168.127.135";
+const SIP_PORT = 5060;
+
+function errorText(error: unknown, fallback: string): string {
+  if (error instanceof ApiError && error.status === 409) {
+    return "This line already has a gateway phone or is unavailable. Refresh the list and choose a free line.";
+  }
+  return error instanceof Error ? error.message : fallback;
+}
+
+function dateTime(value: string | null): string {
+  if (!value) return "Never";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+function Modal({ title, onClose, children, className = "" }: { title: string; onClose: () => void; children: React.ReactNode; className?: string }) {
+  const titleId = `gateway-modal-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+  return (
+    <div className="gateway-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className={`panel gateway-modal ${className}`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+        <div className="gateway-modal-heading">
+          <h2 id={titleId} className="display">{title}</h2>
+          <button type="button" className="btn-quiet gateway-modal-close" aria-label="Close dialog" onClick={onClose}>×</button>
+        </div>
+        {children}
+      </section>
+    </div>
+  );
+}
+
+export function GatewayPhonesPage() {
+  const [phones, setPhones] = useState<GatewayPhone[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [pageError, setPageError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [showAdd, setShowAdd] = useState(false);
+  const [newSlot, setNewSlot] = useState(1);
+  const [newTransport, setNewTransport] = useState<Transport>("udp");
+  const [modalError, setModalError] = useState("");
+  const [oneTimePassword, setOneTimePassword] = useState<OneTimePassword | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [provisioning, setProvisioning] = useState<Provisioning | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<GatewayPhone | null>(null);
+  const inFlight = useRef(false);
+
+  const freeSlots = useMemo(() => Array.from({ length: 10 }, (_, index) => index + 1).filter((slot) => !phones.some((phone) => phone.slot === slot)), [phones]);
+
+  const loadPhones = useCallback(async (background = false) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    if (background) setRefreshing(true);
+    else setLoading(true);
+    try {
+      const result = await api<{ phones: GatewayPhone[] }>("/api/admin/gateway-phones");
+      setPhones([...result.phones].sort((a, b) => a.slot - b.slot));
+      setPageError("");
+    } catch (error) {
+      setPageError(errorText(error, "Gateway phones could not be loaded."));
+    } finally {
+      inFlight.current = false;
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPhones();
+    const timer = window.setInterval(() => void loadPhones(true), 15_000);
+    return () => window.clearInterval(timer);
+  }, [loadPhones]);
+
+  useEffect(() => {
+    if (freeSlots.length && !freeSlots.includes(newSlot)) setNewSlot(freeSlots[0]);
+  }, [freeSlots, newSlot]);
+
+  function closePassword() {
+    setOneTimePassword(null);
+    setCopied(false);
+  }
+
+  async function copyPassword() {
+    if (!oneTimePassword) return;
+    try {
+      await navigator.clipboard.writeText(oneTimePassword.password);
+      setCopied(true);
+    } catch {
+      setModalError("Copy was blocked by this browser. Select and copy the password manually.");
+    }
+  }
+
+  async function addPhone(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy("add");
+    setModalError("");
+    setPageError("");
+    try {
+      const result = await api<{ phone: GatewayPhone; password: string }>("/api/admin/gateway-phones", {
+        method: "POST",
+        body: JSON.stringify({ slot: newSlot, transport: newTransport }),
+      });
+      setPhones((current) => [...current.filter((phone) => phone.slot !== result.phone.slot), result.phone].sort((a, b) => a.slot - b.slot));
+      setShowAdd(false);
+      setOneTimePassword({ slot: result.phone.slot, username: result.phone.username, password: result.password, transport: result.phone.transport });
+      setCopied(false);
+      setNotice(`Gateway phone gw${String(result.phone.slot).padStart(2, "0")} created.`);
+    } catch (error) {
+      setModalError(errorText(error, "Gateway phone could not be created."));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function resetPassword(phone: GatewayPhone) {
+    setBusy(`password-${phone.slot}`);
+    setPageError("");
+    setNotice("");
+    setModalError("");
+    try {
+      const result = await api<{ slot: number; username: string; password: string }>(`/api/admin/gateway-phones/${phone.slot}/password`, { method: "POST" });
+      setOneTimePassword({ slot: result.slot, username: result.username, password: result.password, transport: phone.transport });
+      setCopied(false);
+    } catch (error) {
+      setPageError(errorText(error, "Password could not be reset."));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function setEnabled(phone: GatewayPhone, enabled: boolean) {
+    setBusy(`enabled-${phone.slot}`);
+    setPageError("");
+    setNotice("");
+    try {
+      const result = await api<{ phone: GatewayPhone }>(`/api/admin/gateway-phones/${phone.slot}/${enabled ? "enable" : "disable"}`, { method: "POST" });
+      setPhones((current) => current.map((item) => item.slot === phone.slot ? { ...item, ...result.phone } : item));
+      setNotice(`Line ${phone.slot} ${enabled ? "enabled" : "disabled"}.`);
+    } catch (error) {
+      setPageError(errorText(error, `Line ${phone.slot} could not be ${enabled ? "enabled" : "disabled"}.`));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function deletePhone() {
+    if (!confirmDelete) return;
+    const phone = confirmDelete;
+    setBusy(`delete-${phone.slot}`);
+    setPageError("");
+    setNotice("");
+    try {
+      await api<{ ok: true }>(`/api/admin/gateway-phones/${phone.slot}`, { method: "DELETE" });
+      setPhones((current) => current.filter((item) => item.slot !== phone.slot));
+      setNotice(`Gateway phone on line ${phone.slot} deleted.`);
+      setConfirmDelete(null);
+    } catch (error) {
+      setPageError(errorText(error, `Gateway phone on line ${phone.slot} could not be deleted.`));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function makeQr(phone: GatewayPhone) {
+    setBusy(`qr-${phone.slot}`);
+    setPageError("");
+    setNotice("");
+    try {
+      const result = await api<Provisioning & { token: string }>(`/api/admin/gateway-phones/${phone.slot}/provision`, {
+        method: "POST",
+        body: JSON.stringify({ transport: phone.transport }),
+      });
+      setProvisioning({
+        slot: result.slot,
+        username: result.username,
+        transport: result.transport,
+        host: result.host,
+        port: result.port,
+        expiresAt: result.expiresAt,
+        qrPayload: result.qrPayload,
+      });
+    } catch (error) {
+      setPageError(errorText(error, `A provisioning QR could not be created for line ${phone.slot}.`));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="admin-page stack gateway-phones-page">
+      <PageHeader
+        title="Gateway phones"
+        description="Manage SIP accounts for phones connected to each GSM SIM line. Registration status refreshes every 15 seconds."
+        actions={<Button variant="primary" onClick={() => { setModalError(""); setPageError(""); setNotice(""); setShowAdd(true); }} disabled={freeSlots.length === 0}>Add phone</Button>}
+      />
+
+      {pageError ? <p className="error gateway-feedback" role="alert">{pageError}</p> : null}
+      {notice ? <p className="success-message gateway-feedback" role="status">{notice}</p> : null}
+
+      <section className="panel gateway-table-panel" aria-label="Gateway phone accounts">
+        <div className="gateway-table-status"><span>{phones.length} of 10 lines assigned</span><span>{refreshing ? "Refreshing…" : "Refreshes every 15 seconds"}</span></div>
+        <div className="gateway-table-scroll">
+          <table className="gateway-table">
+            <thead><tr>
+              <th scope="col">Line / slot</th><th scope="col">Username</th><th scope="col">SIM number</th><th scope="col">Transport</th><th scope="col">Enabled</th><th scope="col">Registration</th><th scope="col">IP address</th><th scope="col">Last seen</th><th scope="col">Actions</th>
+            </tr></thead>
+            <tbody>
+              {phones.map((phone) => {
+                const rowBusy = busy?.endsWith(`-${phone.slot}`) ?? false;
+                return <tr key={phone.slot}>
+                  <th scope="row">Line {phone.slot} <span className="hint">(slot {phone.slot})</span></th>
+                  <td className="gateway-username">{phone.username}</td>
+                  <td>{phone.simNumber || <span className="hint">Not set</span>}</td>
+                  <td>{phone.transport.toUpperCase()}</td>
+                  <td><Badge tone={phone.enabled ? "success" : "neutral"}>{phone.enabled ? "Enabled" : "Disabled"}</Badge></td>
+                  <td><Badge tone={phone.registration === "registered" && phone.enabled ? "success" : "neutral"}>{phone.registration === "registered" && phone.enabled ? "Online" : "Offline"}</Badge></td>
+                  <td>{phone.address || "—"}</td>
+                  <td>{dateTime(phone.lastSeen)}</td>
+                  <td><div className="gateway-row-actions">
+                    <Button disabled={rowBusy || !phone.enabled} onClick={() => void makeQr(phone)}>{busy === `qr-${phone.slot}` ? "Creating…" : "QR code"}</Button>
+                    <Button disabled={rowBusy} onClick={() => void resetPassword(phone)}>{busy === `password-${phone.slot}` ? "Resetting…" : "Reset password"}</Button>
+                    <Button disabled={rowBusy} onClick={() => void setEnabled(phone, !phone.enabled)}>{busy === `enabled-${phone.slot}` ? "Updating…" : phone.enabled ? "Disable" : "Enable"}</Button>
+                    <Button variant="danger" disabled={rowBusy} onClick={() => { setPageError(""); setConfirmDelete(phone); }}>Delete</Button>
+                  </div></td>
+                </tr>;
+              })}
+              {!loading && phones.length === 0 ? <tr><td colSpan={9} className="empty-state">No gateway phones yet. Add a phone to provision the first line.</td></tr> : null}
+              {loading ? <tr><td colSpan={9} className="empty-state">Loading gateway phones…</td></tr> : null}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {showAdd ? <Modal title="Add gateway phone" onClose={() => { if (busy !== "add") { setShowAdd(false); setModalError(""); } }}>
+        <form className="gateway-modal-body stack" onSubmit={(event) => void addPhone(event)}>
+          <p className="hint">Create a SIP account for a phone connected to one of the configured SIM lines.</p>
+          <label className="gateway-form-field">Free line
+            <select value={newSlot} onChange={(event) => setNewSlot(Number(event.target.value))} required>
+              {freeSlots.map((slot) => <option key={slot} value={slot}>Line {slot} · slot {slot}</option>)}
+            </select>
+          </label>
+          <label className="gateway-form-field">Transport
+            <select value={newTransport} onChange={(event) => setNewTransport(event.target.value as Transport)}>
+              <option value="udp">UDP</option><option value="tcp">TCP</option><option value="tls">TLS</option>
+            </select>
+          </label>
+          {modalError ? <p className="error" role="alert">{modalError}</p> : null}
+          <div className="gateway-modal-actions"><Button onClick={() => setShowAdd(false)} disabled={busy === "add"}>Cancel</Button><Button variant="primary" type="submit" disabled={busy === "add" || freeSlots.length === 0}>{busy === "add" ? "Creating…" : "Create phone"}</Button></div>
+        </form>
+      </Modal> : null}
+
+      {oneTimePassword ? <Modal title="Save this SIP password" onClose={closePassword}>
+        <div className="gateway-modal-body stack">
+          <p className="warning-banner" role="note"><strong>You won’t see this password again.</strong> Copy it now and store it in your approved password manager. Closing this dialog clears it from the page.</p>
+          <dl className="gateway-credentials">
+            <div><dt>Server</dt><dd>{SERVER}</dd></div><div><dt>Port</dt><dd>{SIP_PORT}</dd></div>
+            <div><dt>Username</dt><dd>{oneTimePassword.username}</dd></div><div><dt>Line</dt><dd>{oneTimePassword.slot}</dd></div>
+            {oneTimePassword.transport ? <div><dt>Transport</dt><dd>{oneTimePassword.transport.toUpperCase()}</dd></div> : null}
+          </dl>
+          <label className="gateway-form-field">One-time password<input autoFocus readOnly value={oneTimePassword.password} onFocus={(event) => event.currentTarget.select()} /></label>
+          {modalError ? <p className="error" role="alert">{modalError}</p> : null}
+          {copied ? <p className="success-message" role="status">Password copied.</p> : null}
+          <div className="gateway-modal-actions"><Button onClick={closePassword}>Close and clear</Button><Button variant="primary" onClick={() => void copyPassword()}>{copied ? "Copy again" : "Copy password"}</Button></div>
+        </div>
+      </Modal> : null}
+
+      {provisioning ? <Modal title={`Provision line ${provisioning.slot}`} onClose={() => setProvisioning(null)} className="gateway-qr-modal">
+        <div className="gateway-modal-body stack gateway-qr-content">
+          <div className="gateway-qr-code"><QRCodeSVG value={provisioning.qrPayload} size={248} level="M" includeMargin /></div>
+          <p className="display gateway-qr-user">{provisioning.username} · {provisioning.transport.toUpperCase()}</p>
+          <p className="hint">Scan this QR in the Agent Line Gateway app. This one-time provisioning code expires {dateTime(provisioning.expiresAt)} and can only be used once.</p>
+          <p className="hint">SIP server: {provisioning.host}:{provisioning.port}</p>
+          <div className="gateway-modal-actions"><Button variant="primary" onClick={() => setProvisioning(null)}>Done</Button></div>
+        </div>
+      </Modal> : null}
+
+      {confirmDelete ? <Modal title="Delete gateway phone?" onClose={() => { if (busy !== `delete-${confirmDelete.slot}`) setConfirmDelete(null); }}>
+        <div className="gateway-modal-body stack">
+          <p>Delete <strong>{confirmDelete.username}</strong> on line {confirmDelete.slot}? This removes its SIP account. The line will fall back to the laptop phone path.</p>
+          {pageError ? <p className="error" role="alert">{pageError}</p> : null}
+          <div className="gateway-modal-actions"><Button onClick={() => setConfirmDelete(null)} disabled={busy === `delete-${confirmDelete.slot}`}>Cancel</Button><Button variant="danger" onClick={() => void deletePhone()} disabled={busy === `delete-${confirmDelete.slot}`}>{busy === `delete-${confirmDelete.slot}` ? "Deleting…" : "Delete phone"}</Button></div>
+        </div>
+      </Modal> : null}
+    </div>
+  );
+}
