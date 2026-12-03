@@ -41,7 +41,7 @@ adb shell "setsid nohup am instrument -w io.github.sparkcyf.voicesipagent.agentl
 adb shell am broadcast -n io.github.sparkcyf.voicesipagent.agentline/io.github.sparkcyf.voicesipagent.app.AdbControlReceiver --es op status
 ```
 The status must show `sip=ready ... app_capture=on ... audio_method=2:direct`.
-`laptop-client.py` (build `2026-12-02-capture1`) runs the instrument step automatically when `app_capture` is not on.
+`laptop-client.py` (build `2026-12-03-capture2`) runs the instrument step automatically when `app_capture` is not on. Its startup re-arm never force-stops the `.agentline` app (that ends the delegation) and never toggles takeover; it starts Shizuku with `shizuku_starter` only when status lacks `shizuku=CONNECTED`.
 If the gateway process is killed, the delegation ends with it. Run the instrument command again.
 
 ## One-time setup (already done on the handset)
