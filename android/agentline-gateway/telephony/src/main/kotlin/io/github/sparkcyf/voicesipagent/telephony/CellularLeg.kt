@@ -9,6 +9,7 @@ import io.github.sparkcyf.voicesipagent.voice.HangupCause
 import io.github.sparkcyf.voicesipagent.voice.LegDirection
 import io.github.sparkcyf.voicesipagent.voice.LegState
 import io.github.sparkcyf.voicesipagent.voice.Party
+import io.github.sparkcyf.voicesipagent.voice.PjsuaGuard
 import java.util.ArrayDeque
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.LinkedBlockingQueue
@@ -226,7 +227,12 @@ class CellularLeg internal constructor(
     }
 
     private fun disconnectSafely(c: Call) {
+        val state = c.telecomState
         runCatching { disconnect(c) }.onFailure { endpoint.log("cell $id disconnect failed: ${it.javaClass.simpleName}") }
+        // Alerting calls on some Android 11 dialers ignore Call.disconnect() and ring until the network times out.
+        val alreadyLeaving = state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING ||
+            state == Call.STATE_DISCONNECTING || state == Call.STATE_DISCONNECTED
+        if (PjsuaGuard.endForegroundDialerCall(alreadyLeaving, endpoint.holdsDialer())) endpoint.endForegroundCall()
     }
 
     override fun sendDtmf(digit: Char, durationMs: Int) {

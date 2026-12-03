@@ -6,6 +6,7 @@ import io.github.sparkcyf.voicesipagent.voice.HangupCause
 import io.github.sparkcyf.voicesipagent.voice.LegDirection
 import io.github.sparkcyf.voicesipagent.voice.LegState
 import io.github.sparkcyf.voicesipagent.voice.Party
+import io.github.sparkcyf.voicesipagent.voice.PjsuaGuard
 import io.github.sparkcyf.voicesipagent.voice.redactNumber
 import org.pjsip.pjsua2.AudioMedia
 import org.pjsip.pjsua2.Call
@@ -45,6 +46,8 @@ internal class PjsipCall(
     private var localCause: HangupCause? = null
     private var lastRxPackets = -1L
     private var lastRxChangeMs = 0L
+    /** True only after PJSUA reported an active audio stream. Stats calls before that throw PJ_EINVAL. */
+    private var mediaActive = false
 
     val pjId: Int get() = call?.id ?: -1
 
@@ -53,6 +56,8 @@ internal class PjsipCall(
     fun startOutbound(target: String, caller: Party) {
         val acc = owner.account ?: return endNow(HangupCause.UNAVAILABLE, "no account")
         val c = GwCall(acc)
+        // Keep the director reachable before makeCall: pjsua can callback before makeCall returns.
+        call = c
         val prm = CallOpParam(true)
         val display = (caller.displayName ?: caller.number ?: owner.config.displayName)?.replace("\"", "")
         if (display != null) prm.txOption.localUri = "\"$display\" <${owner.aor}>"
@@ -66,12 +71,16 @@ internal class PjsipCall(
             c.makeCall(owner.uriFor(target), prm)
         } catch (e: Exception) {
             log.warn("makeCall failed: ${PjsuaLib.redact(e.message.orEmpty())}")
-            c.delete()
-            return endNow(HangupCause.NETWORK_ERROR, "makeCall failed")
+            if (call === c) {
+                call = null
+                runCatching { c.delete() }
+            }
+            if (state != LegState.ENDED) endNow(HangupCause.NETWORK_ERROR, "makeCall failed")
+            return
         } finally {
             prm.delete()
         }
-        call = c
+        if (call !== c || state == LegState.ENDED) return
         owner.calls[c.id] = this
         log.info("dialing ${redactNumber(target)} (call $id)")
         transition(LegState.PROCEEDING)
@@ -163,52 +172,76 @@ internal class PjsipCall(
     }
 
     internal fun onState(c: GwCall) {
-        val info = try { c.info } catch (e: Exception) { return }
-        val st = info.state
-        val code = info.lastStatusCode
-        when (st) {
-            pjsip_inv_state.PJSIP_INV_STATE_EARLY ->
-                if (direction == LegDirection.OUTBOUND && (code == 180 || code == 183)) transition(LegState.RINGING)
-            pjsip_inv_state.PJSIP_INV_STATE_CONFIRMED -> {
-                ringTimer?.cancel(false)
-                lastRxChangeMs = System.currentTimeMillis()
-                if (transition(LegState.CONNECTED)) log.info("call $id connected (${codecOf(c)})")
-                if (peer != null) publishMedia(port)
-            }
-            pjsip_inv_state.PJSIP_INV_STATE_DISCONNECTED -> {
-                // The stream may already be gone; the periodic check logged the last counters.
-                runCatching { c.getStreamStat(0) }.getOrNull()?.let { ss ->
-                    try { log.info("call $id final rtp ${describe(ss)}") } catch (_: Exception) {} finally { ss.delete() }
-                }
-                val cause = localCause ?: if (state == LegState.CONNECTED) HangupCause.NORMAL else SipCauses.toCause(code)
-                log.info("call $id ended: $code $cause")
-                finish(cause)
-            }
+        val info = try {
+            c.info
+        } catch (t: Throwable) {
+            log.warn("call $id info failed: ${t.javaClass.simpleName}")
+            if (state != LegState.ENDED) finish(localCause ?: HangupCause.NETWORK_ERROR)
+            return
         }
-        info.delete()
+        try {
+            val st = info.state
+            val code = info.lastStatusCode
+            when (st) {
+                pjsip_inv_state.PJSIP_INV_STATE_EARLY ->
+                    if (direction == LegDirection.OUTBOUND && (code == 180 || code == 183)) transition(LegState.RINGING)
+                pjsip_inv_state.PJSIP_INV_STATE_CONFIRMED -> {
+                    ringTimer?.cancel(false)
+                    lastRxChangeMs = System.currentTimeMillis()
+                    if (transition(LegState.CONNECTED)) log.info("call $id connected (${codecOf(c)})")
+                    if (peer != null) publishMedia(port)
+                }
+                pjsip_inv_state.PJSIP_INV_STATE_DISCONNECTED -> {
+                    // The stream is already gone on CANCEL / early BYE. getStreamStat here throws
+                    // PJ_EINVAL inside this director callback and segfaults the pjsua thread.
+                    mediaActive = false
+                    val cause = localCause ?: if (state == LegState.CONNECTED) HangupCause.NORMAL else SipCauses.toCause(code)
+                    log.info("call $id ended: $code $cause")
+                    finish(cause)
+                }
+            }
+        } catch (t: Throwable) {
+            log.warn("call $id state handling failed", t)
+            if (state != LegState.ENDED) finish(localCause ?: HangupCause.NETWORK_ERROR)
+        } finally {
+            runCatching { info.delete() }.onFailure { log.warn("call $id info delete failed: ${it.javaClass.simpleName}") }
+        }
     }
 
     internal fun onMediaState(c: GwCall) {
-        val info = try { c.info } catch (e: Exception) { return }
-        val mi = info.media
-        for (i in 0 until mi.size) {
-            val m = mi[i]
-            if (m.type != pjmedia_type.PJMEDIA_TYPE_AUDIO) continue
-            if (m.status != pjsua_call_media_status.PJSUA_CALL_MEDIA_ACTIVE) continue
-            try {
-                val am = c.getAudioMedia(m.index.toInt())
-                val cp = conf ?: ConfPort(port).also { it.register("gw-$id"); conf = it }
-                am.startTransmit(cp)
-                cp.startTransmit(am)
-                peer?.takeIf { it !== am }?.delete()
-                peer = am
-                log.info("call $id audio bridged (conf slot ${am.portId} <-> ${cp.portId})")
-            } catch (e: Exception) {
-                log.warn("call $id media connect failed: ${e.message}")
-            }
-            break
+        val info = try {
+            c.info
+        } catch (t: Throwable) {
+            log.warn("call $id media info failed: ${t.javaClass.simpleName}")
+            return
         }
-        info.delete()
+        try {
+            val mi = info.media
+            var audioActive = false
+            for (i in 0 until mi.size) {
+                val m = mi[i]
+                if (m.type != pjmedia_type.PJMEDIA_TYPE_AUDIO) continue
+                if (m.status != pjsua_call_media_status.PJSUA_CALL_MEDIA_ACTIVE) continue
+                audioActive = true
+                try {
+                    val am = c.getAudioMedia(m.index.toInt())
+                    val cp = conf ?: ConfPort(port).also { it.register("gw-$id"); conf = it }
+                    am.startTransmit(cp)
+                    cp.startTransmit(am)
+                    peer?.takeIf { it !== am }?.delete()
+                    peer = am
+                    log.info("call $id audio bridged (conf slot ${am.portId} <-> ${cp.portId})")
+                } catch (t: Throwable) {
+                    log.warn("call $id media connect failed: ${t.message}")
+                }
+                break
+            }
+            mediaActive = audioActive
+        } catch (t: Throwable) {
+            log.warn("call $id media state failed", t)
+        } finally {
+            runCatching { info.delete() }.onFailure { log.warn("call $id media info delete failed: ${it.javaClass.simpleName}") }
+        }
         if (peer != null && state == LegState.CONNECTED) publishMedia(port)
     }
 
@@ -219,7 +252,7 @@ internal class PjsipCall(
     /** Dead-peer check for connected calls; called every few seconds on the pjsua thread. */
     internal fun checkRtp(now: Long) {
         val c = call ?: return
-        if (state != LegState.CONNECTED || peer == null) return
+        if (state != LegState.CONNECTED || peer == null || !PjsuaGuard.streamStatsReadable(mediaActive)) return
         val rx = try {
             val ss = c.getStreamStat(0)
             try {
@@ -227,9 +260,10 @@ internal class PjsipCall(
                 log.info("call $id rtp ${describe(ss)} ${port.stats()}")
                 ss.rtcp.rxStat.pkt
             } finally {
-                ss.delete()
+                runCatching { ss.delete() }
             }
-        } catch (_: Exception) {
+        } catch (t: Throwable) {
+            log.warn("call $id stream stat failed: ${t.javaClass.simpleName}")
             return
         }
         if (rx != lastRxPackets) {
@@ -279,17 +313,32 @@ internal class PjsipCall(
             " lost=${jb.lost} discard=${jb.discard} empty=${jb.empty}]"
     }
 
-    private fun codecOf(c: GwCall): String = try {
-        val si = c.getStreamInfo(0)
-        si.codecName.also { si.delete() }
-    } catch (_: Exception) {
-        "?"
+    private fun codecOf(c: GwCall): String {
+        if (!PjsuaGuard.streamStatsReadable(mediaActive)) return "?"
+        return try {
+            val si = c.getStreamInfo(0)
+            try {
+                si.codecName
+            } finally {
+                runCatching { si.delete() }
+            }
+        } catch (t: Throwable) {
+            log.warn("call $id stream info failed: ${t.javaClass.simpleName}")
+            "?"
+        }
     }
 
-    /** pjsua2 call object; forwards callbacks to the leg. */
+    private fun callback(name: String, body: () -> Unit) {
+        PjsuaGuard.guard({ t ->
+            log.warn("pjsua callback $name failed", t)
+            if (name == "onCallState" && state != LegState.ENDED) finish(localCause ?: HangupCause.NETWORK_ERROR)
+        }, body)
+    }
+
+    /** pjsua2 call object; forwards callbacks to the leg. Deleted only after the callback returns. */
     internal inner class GwCall(acc: PjsipEndpoint.GwAccount, callId: Int = -1) : Call(acc, callId) {
-        override fun onCallState(prm: OnCallStateParam) = onState(this)
-        override fun onCallMediaState(prm: OnCallMediaStateParam) = onMediaState(this)
-        override fun onDtmfDigit(prm: OnDtmfDigitParam) = onDtmf(prm.digit)
+        override fun onCallState(prm: OnCallStateParam) = callback("onCallState") { onState(this) }
+        override fun onCallMediaState(prm: OnCallMediaStateParam) = callback("onCallMediaState") { onMediaState(this) }
+        override fun onDtmfDigit(prm: OnDtmfDigitParam) = callback("onDtmfDigit") { onDtmf(prm.digit) }
     }
 }

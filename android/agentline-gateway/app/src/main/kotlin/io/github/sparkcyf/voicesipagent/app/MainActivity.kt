@@ -66,6 +66,7 @@ import io.github.sparkcyf.voicesipagent.privileged.CallAccess
 import io.github.sparkcyf.voicesipagent.privileged.CallAudioStatus
 import io.github.sparkcyf.voicesipagent.privileged.ShizukuConnector
 import io.github.sparkcyf.voicesipagent.telephony.DefaultSim
+import io.github.sparkcyf.voicesipagent.voice.PjsuaGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -202,7 +203,7 @@ private fun GatewayHome(rt: GatewayRuntime, editor: SipSettingsDraft, modifier: 
             Check("Call audio access", h.audioReady)
             Check("Doze allowlisted", p?.get(HealthKeys.DOZE_ALLOWLISTED) == true)
             Check("SIP registration", h.sip.ready,
-                if (h.takeover) h.sip.detail else "Stopped while takeover is off")
+                if (h.takeover) PjsuaGuard.registrationText(h.sip.ready, h.sip.detail) else "Stopped while takeover is off")
             Text("SIM slots: " + h.sims.joinToString { "${it.slot} ${it.carrier}" }.ifEmpty { "none" },
                 style = MaterialTheme.typography.bodySmall)
             FlowRow(

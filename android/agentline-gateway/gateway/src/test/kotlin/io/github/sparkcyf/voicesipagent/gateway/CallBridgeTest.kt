@@ -101,6 +101,32 @@ class CallBridgeTest {
     }
 
     @Test
+    fun sipCancelBeforeAnswerHangsUpTheCellularCall() {
+        val inbound = sip.incoming("302", target = "13800005678")
+        settle()
+        val outbound = cell.dialed.single()
+        assertEquals(LegState.PROCEEDING, outbound.state)
+        inbound.remoteEnded(HangupCause.CANCELLED)
+        settle()
+        assertEquals(LegState.ENDED, outbound.state)
+        assertEquals(HangupCause.CANCELLED, outbound.endCause)
+        assertEquals("hangup:CANCELLED", outbound.actions.last())
+        assertNull(bridge.session)
+    }
+
+    @Test
+    fun sipDisconnectBeforeAnswerHangsUpTheCellularCall() {
+        val inbound = sip.incoming("302", target = "13800005678")
+        settle()
+        val outbound = cell.dialed.single()
+        inbound.remoteEnded(HangupCause.UNAVAILABLE)
+        settle()
+        assertEquals(LegState.ENDED, outbound.state)
+        assertTrue(outbound.actions.any { it.startsWith("hangup:") })
+        assertNull(bridge.session)
+    }
+
+    @Test
     fun sipInboundDialsCellularAndRingsBack() {
         val a = sip.incoming("302", target = "13800005678")
         settle()

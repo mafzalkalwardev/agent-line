@@ -3,6 +3,7 @@ package io.github.sparkcyf.voicesipagent.pjsua2
 import io.github.sparkcyf.voicesipagent.voice.FrameClockListener
 import io.github.sparkcyf.voicesipagent.voice.MediaPort
 import io.github.sparkcyf.voicesipagent.voice.PcmFormat
+import io.github.sparkcyf.voicesipagent.voice.PjsuaGuard
 import io.github.sparkcyf.voicesipagent.voice.VoiceFormat
 import org.pjsip.pjsua2.AudioMediaPort
 import org.pjsip.pjsua2.MediaFormatAudio
@@ -93,18 +94,22 @@ internal class ConfPort(private val media: PjsipMediaPort) : AudioMediaPort() {
 
     /** Conference wants audio to send towards the SIP peer. */
     override fun onFrameRequested(frame: MediaFrame) {
-        val f = media.toSip.pop() ?: format.silence()
-        format.encodeLe(f, tx)
-        frame.buf.assignBytes(tx)
-        frame.size = tx.size.toLong()
-        frame.type = pjmedia_frame_type.PJMEDIA_FRAME_TYPE_AUDIO
+        PjsuaGuard.guard({ }) {
+            val f = media.toSip.pop() ?: format.silence()
+            format.encodeLe(f, tx)
+            frame.buf.assignBytes(tx)
+            frame.size = tx.size.toLong()
+            frame.type = pjmedia_frame_type.PJMEDIA_FRAME_TYPE_AUDIO
+        }
     }
 
     /** Audio from the SIP peer, already decoded and mixed by the conference bridge. */
     override fun onFrameReceived(frame: MediaFrame) {
-        if (frame.type != pjmedia_frame_type.PJMEDIA_FRAME_TYPE_AUDIO) return
-        if (frame.buf.copyBytes(rx) < format.frameBytes) return
-        media.fromSip.push(format.decodeLe(rx))
+        PjsuaGuard.guard({ }) {
+            if (frame.type != pjmedia_frame_type.PJMEDIA_FRAME_TYPE_AUDIO) return@guard
+            if (frame.buf.copyBytes(rx) < format.frameBytes) return@guard
+            media.fromSip.push(format.decodeLe(rx))
+        }
     }
 
     companion object {

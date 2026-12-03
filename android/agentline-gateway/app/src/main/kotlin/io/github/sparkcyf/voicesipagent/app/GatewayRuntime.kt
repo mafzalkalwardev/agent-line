@@ -49,6 +49,7 @@ import io.github.sparkcyf.voicesipagent.voice.EndpointStatus
 import io.github.sparkcyf.voicesipagent.voice.HangupCause
 import io.github.sparkcyf.voicesipagent.voice.LegState
 import io.github.sparkcyf.voicesipagent.voice.PcmFormat
+import io.github.sparkcyf.voicesipagent.voice.PjsuaGuard
 import io.github.sparkcyf.voicesipagent.voice.redactNumber
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -183,6 +184,9 @@ class GatewayRuntime private constructor(context: Context) {
     private var sipHoldCheckAt: Long? = null
     /** Why SIP is currently held unregistered by [startSip]; null while it may register. */
     @Volatile private var sipHeld: String? = null
+    /** Bumped on every SIP stop so a worker-failure restart cannot revive a stopped gateway. */
+    private var sipEpoch = 0
+    private var sipWorkerRecoveries = 0
     /** Certificate policy of the running pjsua2 library's TLS transport; worker thread only. */
     private var pjsuaTls: TlsPolicy? = null
     @Volatile private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -710,8 +714,38 @@ class GatewayRuntime private constructor(context: Context) {
 
     private fun sipStatus(endpoint: CallEndpoint, status: EndpointStatus) = worker.execute {
         if (sip !== endpoint) return@execute
-        _health.update { it.copy(sip = status) }
+        _health.update { it.copy(sip = status.copy(detail = PjsuaGuard.registrationText(status.ready, status.detail))) }
         updateReadiness()
+        if (status.ready) sipWorkerRecoveries = 0
+        if (!status.ready && status.detail.startsWith("SIP worker failed")) recoverSipWorker()
+    }
+
+    /**
+     * The pjsua thread is gone, so the account is not registered even if the last line said it was.
+     * Start a new endpoint (which registers) unless a call is still up or we already retried enough.
+     */
+    private fun recoverSipWorker() {
+        if (!gatewayEnabled || sipHeld != null) return
+        if (sipWorkerRecoveries >= 3) {
+            AppLog.w("SIP worker failed; left unregistered")
+            return
+        }
+        sipWorkerRecoveries++
+        if (hasActiveWork()) {
+            restartPending = true
+            _health.update { it.copy(settingsPending = true, sip = EndpointStatus(false, "not registered")) }
+            AppLog.w("SIP worker failed; re-register when the call ends")
+            return
+        }
+        val epoch = sipEpoch
+        AppLog.w("SIP worker failed; re-registering")
+        worker.execute {
+            if (epoch != sipEpoch || !gatewayEnabled || sipHeld != null) return@execute
+            if (sip?.status?.ready == true) return@execute
+            startSip()
+            rebuildBridge()
+            updateReadiness()
+        }
     }
 
     // ------------------------------------------------------------ SIP
@@ -787,7 +821,7 @@ class GatewayRuntime private constructor(context: Context) {
                 }
             }
             sip = ep
-            _health.update { it.copy(sip = ep.status) }
+            _health.update { it.copy(sip = EndpointStatus(false, "registering")) }
             AppLog.i("SIP stack: ${s.sipStack.id}")
             sipSocketRelease.whenComplete { _, failure -> worker.execute {
                 // A later restart, hold or switch-off may have replaced this endpoint while waiting.
@@ -813,8 +847,10 @@ class GatewayRuntime private constructor(context: Context) {
     private fun tlsPolicy(s: GatewaySettings) = TlsPolicy(verifyServer = s.tlsVerify, caPem = s.tlsCa.ifEmpty { null })
 
     private fun stopSip(releaseLibrary: Boolean = false) {
+        sipEpoch++
         val previous = sip
         sip = null
+        _health.update { it.copy(sip = EndpointStatus(false, "not registered")) }
         // pjsip keeps TLS connections open after their listener closes and reuses them for new accounts,
         // so another certificate policy needs a new library; recreating the transport is not enough.
         val tlsChanged = settings.let { n ->
@@ -1107,7 +1143,7 @@ class GatewayRuntime private constructor(context: Context) {
         val audio = callAudioStatus.value
         return "ready=${h.cellularReady} (${h.readinessDetail}) takeover=${onOff(h.takeover)}" +
             (if (h.takeoverOffPending || h.takeoverOnPending) " pending" else "") +
-            " sip=${if (h.sip.ready) "ready" else "down"} (${h.sip.detail}) stack=${settings.sipStack.id}" +
+            " sip=${if (h.sip.ready) "ready" else "down"} (${PjsuaGuard.registrationText(h.sip.ready, h.sip.detail)}) stack=${settings.sipStack.id}" +
             " shizuku=${h.shizuku} audio_method=${settings.audioMethod}:${audioMethodName(settings.audioMethod)}" +
             " app_capture=${if (InProcessCallAudio.available(app)) "on" else "off(" + InProcessCallAudio.missing(app).joinToString("+") + ")"}" +
             " audioReady=${h.audioReady} tap=${if (audio.active) audio.backend else "idle"}" +

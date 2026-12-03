@@ -114,7 +114,7 @@ class GatewayRuntimeLifecycleTest {
         }
     }
 
-    @Test fun sipWorkerFailureClearsReadinessAndPreservesTakeoverUntilExplicitReconnect(): Unit =
+    @Test fun sipWorkerFailureClearsRegistrationAndReregistersWithoutRelaunch(): Unit =
         Fixture(enabled = true, holder = "gateway", healthy = true).use { f ->
             f.connect()
             f.sipStatus(EndpointStatus(true, "registered"))
@@ -125,21 +125,21 @@ class GatewayRuntimeLifecycleTest {
             val failure = EndpointStatus(false, "SIP worker failed: poll failed")
             f.sipStatus(failure)
 
+            assertFalse(f.runtime.health.value.sip.ready)
+            assertFalse(Regex("(?i)^registered\\b").containsMatchIn(f.runtime.health.value.sip.detail))
             assertFalse(f.runtime.health.value.cellularReady)
-            assertEquals(failure, f.runtime.health.value.sip)
             assertTrue(f.runtime.settings.takeover)
             assertTrue(f.runtime.health.value.holdsDialer)
             verify(f.runtime.cellular).setReadiness(false, "SIP unavailable: ${failure.detail}")
-            assertEquals(1, f.endpoints.constructed().size)
+            assertEquals(2, f.endpoints.constructed().size)
+            verify(f.endpoints.constructed().last()).start()
             verify(f.helper, never()).restoreDefaultDialer(anyString())
 
-            f.runtime.restartSip()
-            f.drain()
-            assertEquals(2, f.endpoints.constructed().size)
             f.sipStatus(EndpointStatus(true, "registered again"))
             oldListener.onStatusChanged(oldEndpoint, failure)
             f.drain()
             assertTrue(f.runtime.health.value.cellularReady)
+            assertEquals("registered again", f.runtime.health.value.sip.detail)
         }
 
     @Test fun switchOnCapturesDialerBeforeHelperConnects() {

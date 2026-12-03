@@ -183,7 +183,7 @@ Module dependencies: `:voice-api` ← `:sip`, `:gateway` (pure JVM, testable on 
     An unexpected event-loop exception reports SIP unavailable and ends local SIP legs with NETWORK_ERROR.
     Accepted controls and deferred wrapper deletions drain on the owner thread before native destruction;
     queued account creation is skipped after failure. Ordinary task exceptions only log. Takeover and dialer
-    ownership remain unchanged; use Reconnect SIP or off/on to recover (no automatic library restart).
+    ownership remain unchanged. A dead pjsua worker clears the registration line and the runtime starts a new endpoint so the account registers again; Reconnect SIP still does the same on demand.
     Its timers, event thread, sockets, and null-device clock then stop; switch-on creates a new library
     lifetime. Physical off/on cycling remains a device validation check.
   - **No Android sound-device backend is compiled in** — only the null sound device, so pjsua never touches

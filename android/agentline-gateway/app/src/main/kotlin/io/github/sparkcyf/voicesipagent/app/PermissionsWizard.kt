@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.induswebagency.agentline.SetupTaps
+import io.github.sparkcyf.voicesipagent.voice.PjsuaGuard
 import io.github.sparkcyf.voicesipagent.privileged.shell.InProcessCallAudio
 
 @Composable
@@ -50,7 +51,7 @@ fun LineHealthCard(runtime: GatewayRuntime) {
         Text("This phone", style = MaterialTheme.typography.titleMedium)
         Text("$lineName · ${line.label.ifBlank { settings.username.ifBlank { "waiting for setup" } }}")
         if (line.simNumber.isNotBlank()) Text(line.simNumber)
-        Text("SIP ${if (health.sip.ready) "registered" else "down"} · ${health.sip.detail}")
+        Text("SIP ${if (health.sip.ready) "registered" else "down"} · ${PjsuaGuard.registrationText(health.sip.ready, health.sip.detail)}")
         Text("Capture ${if (capture) "ok" else "degraded"} · ${health.shizuku} ${health.shizukuDetail}")
         Text(sims)
         Text(if (settings.defaultSimSlot >= 0) "Outbound SIM ${settings.defaultSimSlot}" else "Outbound SIM follows Android")

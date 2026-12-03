@@ -8,6 +8,7 @@ import io.github.sparkcyf.voicesipagent.voice.HangupCause
 import io.github.sparkcyf.voicesipagent.voice.IncomingCallHandler
 import io.github.sparkcyf.voicesipagent.voice.LegDirection
 import io.github.sparkcyf.voicesipagent.voice.Party
+import io.github.sparkcyf.voicesipagent.voice.PjsuaGuard
 import io.github.sparkcyf.voicesipagent.voice.redactNumber
 import org.pjsip.pjsua2.Account
 import org.pjsip.pjsua2.AccountConfig
@@ -93,7 +94,13 @@ class PjsipEndpoint(
                     serverAddrs = addrs
                     try {
                         createAccount()
-                        rtpCheck = PjsuaLib.every(5000) { calls.values.toList().forEach { it.checkRtp(System.currentTimeMillis()) } }
+                        rtpCheck = PjsuaLib.every(5000) {
+                            calls.values.toList().forEach { leg ->
+                                PjsuaGuard.guard({ t -> log.warn("rtp check failed", t) }) {
+                                    leg.checkRtp(System.currentTimeMillis())
+                                }
+                            }
+                        }
                         log.info("pjsua2 endpoint started: $config")
                     } catch (e: Exception) {
                         log.warn("account setup failed", e)
@@ -357,8 +364,18 @@ class PjsipEndpoint(
     }
 
     internal inner class GwAccount : Account() {
-        override fun onRegState(prm: OnRegStateParam) = this@PjsipEndpoint.onRegState(prm)
-        override fun onIncomingCall(prm: OnIncomingCallParam) = onIncoming(this, prm)
+        override fun onRegState(prm: OnRegStateParam) {
+            PjsuaGuard.guard({ t ->
+                log.warn("pjsua callback onRegState failed", t)
+                setStatus(EndpointStatus(false, "registration status failed"))
+            }) { this@PjsipEndpoint.onRegState(prm) }
+        }
+
+        override fun onIncomingCall(prm: OnIncomingCallParam) {
+            PjsuaGuard.guard({ t -> log.warn("pjsua callback onIncomingCall failed", t) }) {
+                onIncoming(this, prm)
+            }
+        }
     }
 }
 
