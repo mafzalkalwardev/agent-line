@@ -12,6 +12,7 @@ import {
   IconOverview,
   IconReports,
   IconSim,
+  IconGateway,
   IconSetupGuide,
 } from "./admin-nav-icons";
 
@@ -19,6 +20,7 @@ const links = [
   { href: "/admin/overview", label: "Overview", Icon: IconOverview },
   { href: "/admin/agents", label: "Agents", Icon: IconAgents },
   { href: "/admin/sim-lines", label: "SIM lines", Icon: IconSim },
+  { href: "/admin/gateway-phones", label: "Gateway phones", Icon: IconGateway },
   { href: "/admin/connection", label: "Connection", Icon: IconConnection },
   { href: "/admin/setup-guide", label: "Setup guide", Icon: IconSetupGuide },
   { href: "/admin/reports", label: "Reports", Icon: IconReports },
