@@ -11,8 +11,9 @@ import { ApiError, api, type CallRecord, type Channel, type Customer } from "./a
 import { Dialpad } from "./dialpad";
 import { useAgent } from "./providers";
 import { useCallAudio } from "./use-call-audio";
-import { CallStatusBanner } from "./call-status-banner";
-import { ConnectionBanner } from "./connection-banner";
+import { AgentStatusBar } from "./agent-status-bar";
+import { CallResultBadge } from "./ui/call-result-badge";
+import { formatFriendlyDateTime } from "@/lib/format-call-time";
 import type { PbxState, StreamState } from "./desk-types";
 import { LineRack } from "./line-rack";
 
@@ -43,6 +44,7 @@ export function Desk() {
   const reduce = useReducedMotion() === true;
   const params = useSearchParams();
   const routeCustomerId = params?.get("customer") ?? null;
+  const routeDial = params?.get("dial") ?? null;
   const [flow, dispatch] = useReducer(reduceDeskFlow, initialDeskFlow);
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [customerHistory, setCustomerHistory] = useState<CallRecord[]>([]);
@@ -80,6 +82,11 @@ export function Desk() {
   useEffect(() => {
     void refreshChannels();
   }, []);
+
+  useEffect(() => {
+    if (!routeDial) return;
+    setDigits(decodeURIComponent(routeDial));
+  }, [routeDial]);
 
   useEffect(() => {
     if (me.role !== "agent" || flow.channels.length > 0) return;
@@ -435,7 +442,7 @@ export function Desk() {
         <section className="panel stack">
           <h1 className="display">Team and reports</h1>
           <p>Manage agents, lines, and call reports from one place.</p>
-          <Link className="primary button-link" href="/admin">Open admin</Link>
+          <Link className="primary button-link" href="/admin/overview">Open admin</Link>
           <Link href="/history">Review call history</Link>
         </section>
       </main>
@@ -465,6 +472,17 @@ export function Desk() {
     reconciling: "Updating call status",
   };
 
+  const connectionIssue =
+    stream !== "live"
+      ? "Live updates are reconnecting. Calling is paused until the feed recovers."
+      : !lineBoardReady
+        ? "SIM line board has not finished loading."
+        : pbx === "down"
+          ? "Asterisk is offline on the server."
+          : !lineFree && stage === "ready"
+            ? `Line ${own?.slot ?? me.simSlot} is in use.`
+            : null;
+
   return (
     <main className="desk agent-workspace">
       <LineRack channels={flow.channels} mySlot={me.simSlot ?? null} myName={me.displayName} stream={stream} pbx={pbx} />
@@ -475,37 +493,42 @@ export function Desk() {
         layout
         transition={{ duration: reduce ? 0 : 0.25, ease: [0.22, 1, 0.36, 1] }}
       >
-        <div className="call-heading">
-          <div>
-            <p className="eyebrow">{incoming ? "Incoming call" : stage === "active" ? "Live call" : "Calling desk"}</p>
-            <h1 className="display">
-              {stage === "loading" ? "Loading your desk" : stage === "ready" ? "Ready to call" :
-                stage === "reconciling" ? "Checking call status" :
-                  stage === "answering" ? "Connecting your call" :
-                    incoming ? `${customer?.name || activeNumber || "Customer"} is calling` :
-                      stage === "ending" ? "Ending this call" :
-                        stage === "active" ? `On a call with ${customer?.name || activeNumber || "customer"}` :
-                          `Calling ${customer?.name || activeNumber || "customer"}`}
-            </h1>
+        <motion.div className="call-heading-row">
+          <AgentStatusBar
+            stage={stage}
+            lineLabel={`Line ${own?.slot ?? me.simSlot ?? "—"} · ${me.simNumber}`}
+            numberLabel={
+              stage === "ready"
+                ? digits || "Enter number"
+                : customer?.name || activeNumber || digits || "—"
+            }
+            connectionIssue={connectionIssue}
+          />
+          <div className="call-heading-actions">
+            {stage === "active" && callStartedAt ? <time className="call-clock">{clock(talkSeconds(callStartedAt, null, now))}</time> : null}
+            <button type="button" className="btn-quiet shortcut-trigger" aria-expanded={showShortcutHelp} aria-label="Keyboard shortcuts" onClick={() => setShowShortcutHelp((open) => !open)}>?</button>
           </div>
-          {stage === "active" && callStartedAt ? <time className="call-clock">{clock(talkSeconds(callStartedAt, null, now))}</time> : null}
-        </div>
-        <CallStatusBanner stage={stage} />
-        <ConnectionBanner
-          stream={stream}
-          pbx={pbx}
-          lineBoardReady={lineBoardReady}
-          lineFree={lineFree}
-          ownSlot={me.simSlot ?? null}
-        />
-        <p className={`status-chip status-${stage}`}>{statusText[stage]} · Line {own?.slot ?? me.simSlot} · {me.simNumber}</p>
+        </motion.div>
+        {showShortcutHelp ? (
+          <div className="keyboard-help-popover stack">
+            <ul>
+              <li><kbd>0</kbd>–<kbd>9</kbd>, <kbd>*</kbd>, <kbd>#</kbd> — enter digits when not typing in a field</li>
+              <li><kbd>Enter</kbd> — place call</li>
+              <li><kbd>/</kbd> or <kbd>d</kbd> — focus number field</li>
+              <li><kbd>Backspace</kbd> — delete last digit</li>
+              <li><kbd>Esc</kbd> — clear number, decline, cancel, or hang up</li>
+              <li><kbd>a</kbd> — answer incoming call</li>
+              <li><kbd>h</kbd> — hang up / cancel outbound</li>
+              <li><kbd>1</kbd>–<kbd>4</kbd> — set call result on a live call</li>
+              <li><kbd>?</kbd> — show or hide this list</li>
+            </ul>
+          </div>
+        ) : null}
 
-        {stage === "loading" ? <p className="hint">Connecting to Asterisk and loading your assigned line…</p> : null}
         {stage === "reconciling" ? <p className="hint">The call record and line status do not match yet. The call button will return when they agree.</p> : null}
 
         {stage === "ready" ? (
           <>
-            <p className="hint">Enter a customer number. You’ll call from {me.simNumber}.</p>
             <div className="dialpad-wrap">
               <Dialpad
                 ref={dialInputRef}
@@ -529,24 +552,6 @@ export function Desk() {
                 }
               />
             </div>
-            <details
-              className="keyboard-help"
-              open={showShortcutHelp}
-              onToggle={(event) => setShowShortcutHelp(event.currentTarget.open)}
-            >
-              <summary>Keyboard shortcuts</summary>
-              <ul>
-                <li><kbd>0</kbd>–<kbd>9</kbd>, <kbd>*</kbd>, <kbd>#</kbd> — enter digits when not typing in a field</li>
-                <li><kbd>Enter</kbd> — place call</li>
-                <li><kbd>/</kbd> or <kbd>d</kbd> — focus number field</li>
-                <li><kbd>Backspace</kbd> — delete last digit</li>
-                <li><kbd>Esc</kbd> — clear number, decline, cancel, or hang up</li>
-                <li><kbd>a</kbd> — answer incoming call</li>
-                <li><kbd>h</kbd> — hang up / cancel outbound</li>
-                <li><kbd>1</kbd>–<kbd>4</kbd> — set call result on a live call</li>
-                <li><kbd>?</kbd> — show or hide this list</li>
-              </ul>
-            </details>
             {needsConfirm ? (
               <button className="primary btn-lg" type="button" disabled={flow.operation !== null} onClick={() => void dial(true)}>
                 Confirm international call
@@ -689,10 +694,16 @@ export function Desk() {
             <h3 className="display section-heading">Recent calls</h3>
             {flow.calls.length === 0 ? <p className="hint">No calls yet.</p> : null}
             {flow.calls.slice(0, 7).map((call) => (
-              <Link className="history-item" href={call.customer ? `/?customer=${call.customer.id}` : "/history"} key={call.id}>
-                <span>{call.customer?.name || call.remoteNumber}<small>{call.direction === "inbound" ? "Incoming" : "Outgoing"} · {outcomeLabel(call.disposition)}</small></span>
+              <button
+                type="button"
+                className="history-item history-item-button"
+                key={call.id}
+                onClick={() => setDigits(call.remoteNumber.replace(/\s/g, ""))}
+              >
+                <span className="text-nowrap">{call.customer?.name || call.remoteNumber}</span>
+                <small className="history-item-meta">{formatFriendlyDateTime(call.startedAt, now)} · <CallResultBadge disposition={call.disposition} endedAt={call.endedAt} /></small>
                 <strong>{formatTalk(talkSeconds(call.startedAt, call.endedAt, now))}</strong>
-              </Link>
+              </button>
             ))}
           </>
         )}

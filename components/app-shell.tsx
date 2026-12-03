@@ -3,7 +3,6 @@
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import type { AgentUser } from "./api";
-import { AdminNav } from "./admin-nav";
 import { AgentNav } from "./agent-nav";
 
 export function AppShell({
@@ -19,7 +18,7 @@ export function AppShell({
   const adminSurface = pathname?.startsWith("/admin") ?? false;
   return (
     <div className={`shell ${adminSurface ? "shell-admin" : "shell-agent"}`}>
-      {adminSurface ? <AdminNav user={user} onSignOut={onSignOut} /> : <AgentNav user={user} onSignOut={onSignOut} />}
+      {!adminSurface ? <AgentNav user={user} onSignOut={onSignOut} /> : null}
       {children}
     </div>
   );

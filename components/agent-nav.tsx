@@ -2,9 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
-import { api, type AgentUser } from "./api";
-import { ThemeToggle } from "./theme-toggle";
+import type { AgentUser } from "./api";
+import { AgentUserMenu } from "./agent-user-menu";
 
 const links = [
   { href: "/", label: "Calls" },
@@ -14,44 +13,17 @@ const links = [
 
 export function AgentNav({ user, onSignOut }: { user: AgentUser; onSignOut: () => void }) {
   const pathname = usePathname();
-  const [signingOut, setSigningOut] = useState(false);
-  const [error, setError] = useState("");
   return (
     <header className="topbar agent-topbar">
-      <div>
-        <p className="display wordmark">
-          Agent Line
-          <span>Order desk</span>
-        </p>
-      </div>
-      <nav className="topbar-nav" aria-label="Main">
+      <p className="display agent-tabs-title">Agent Line</p>
+      <nav className="topbar-nav agent-tabs" aria-label="Main">
         {links.map((link) => (
           <Link key={link.href} href={link.href} aria-current={pathname === link.href ? "page" : undefined}>
             {link.label}
           </Link>
         ))}
-        <ThemeToggle />
-        <button
-          className="text-button"
-          type="button"
-          disabled={signingOut}
-          aria-label={`Sign out ${user.displayName}`}
-          onClick={async () => {
-            setSigningOut(true);
-            setError("");
-            try {
-              await api("/api/logout", { method: "POST" });
-              onSignOut();
-            } catch (reason) {
-              setError(reason instanceof Error ? reason.message : "Sign out failed. Try again.");
-              setSigningOut(false);
-            }
-          }}
-        >
-          {signingOut ? "Signing out…" : `Sign out · ${user.displayName}`}
-        </button>
       </nav>
-      {error ? <p className="nav-error" role="alert">{error}</p> : null}
+      <AgentUserMenu user={user} onSignOut={onSignOut} />
     </header>
   );
 }

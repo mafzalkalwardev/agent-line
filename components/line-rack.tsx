@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useMemo, useState } from "react";
 import type { Channel } from "./api";
 import type { PbxState, StreamState } from "./desk-types";
@@ -22,7 +21,7 @@ export function LineRack({
   const [showAll, setShowAll] = useState(false);
   const configured = useMemo(() => channels.filter((c) => c.e164), [channels]);
   const unconfigured = useMemo(() => channels.filter((c) => !c.e164), [channels]);
-  const freeCount = channels.filter((c) => c.state === "idle").length;
+  const freeCount = configured.filter((c) => c.state === "idle").length;
   const visible =
     showAll || unconfigured.length === 0
       ? channels
@@ -31,14 +30,11 @@ export function LineRack({
   return (
     <aside className="rack-panel panel stack agent-rail" aria-label="Team phone lines">
       <div className="rack-header">
-        <div>
-          <p className="eyebrow">Exchange</p>
-          <h2 className="display">SIM lines</h2>
-        </div>
+        <h2 className="display">SIM lines</h2>
         <span className={`connection-dot ${stream}`} aria-label={stream === "live" ? "Live line updates" : "Reconnecting live updates"} />
       </div>
       <p className="rack-summary">
-        {channels.length === 0 ? "Loading SIM lines…" : `${freeCount} of ${channels.length} lines free`}
+        {channels.length === 0 ? "Loading SIM lines…" : configured.length === 0 ? "No lines configured" : `${freeCount} of ${configured.length} lines free`}
       </p>
       <div className="rack rack-compact">
         {visible.map((channel) => (
@@ -59,22 +55,14 @@ export function LineRack({
       </div>
       {unconfigured.length > 0 ? (
         <button type="button" className="btn-quiet rack-toggle" onClick={() => setShowAll((open) => !open)}>
-          {showAll ? "Show active lines only" : `Show all ${configured.length} configured + empty slots`}
+          {showAll ? "Hide empty slots" : `Show ${unconfigured.length} empty slot${unconfigured.length === 1 ? "" : "s"}`}
         </button>
       ) : null}
-      <div className="stack system-status system-status-compact">
-        <p>
-          <span className={`connection-dot ${stream}`} />
-          Live: {stream === "live" ? "Connected" : stream === "connecting" ? "Connecting" : "Reconnecting"}
-        </p>
-        <p>
-          <span className={`connection-dot ${pbx}`} />
-          Asterisk: {pbx === "up" ? "Connected" : pbx === "connecting" ? "Checking" : "Offline"}
-        </p>
-      </div>
-      <Link className="button-link btn-quiet" href="/history">
-        Recent calls
-      </Link>
+      <p className="rack-connection hint">
+        <span className={`connection-dot ${stream}`} />
+        {stream === "live" ? "Connected" : stream === "connecting" ? "Connecting…" : "Reconnecting…"}
+        {pbx === "down" ? " · PBX offline" : ""}
+      </p>
     </aside>
   );
 }
