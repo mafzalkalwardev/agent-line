@@ -1,6 +1,6 @@
 # Agent Line — frontend redesign plan
 
-**Status:** Awaiting approval (plan only — no implementation in this document).
+**Status:** Implemented on `main` (Phases 0–7). Verify screenshots on 390 / 1366 / 1920 before closing redesign work.
 
 **Constraints (from product rules):**
 

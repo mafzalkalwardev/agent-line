@@ -8,9 +8,19 @@ describe("desk-shortcuts", () => {
   });
 
   it("detects editable targets", () => {
-    const input = document.createElement("input");
+    class FakeInput extends EventTarget {
+      tagName = "INPUT";
+      isContentEditable = false;
+    }
+    class FakeDiv extends EventTarget {
+      tagName = "DIV";
+      isContentEditable = false;
+    }
+    Object.setPrototypeOf(FakeInput.prototype, HTMLElement.prototype);
+    Object.setPrototypeOf(FakeDiv.prototype, HTMLElement.prototype);
+    const input = new FakeInput() as unknown as HTMLElement;
+    const div = new FakeDiv() as unknown as HTMLElement;
     expect(isEditableTarget(input)).toBe(true);
-    const div = document.createElement("div");
     expect(isEditableTarget(div)).toBe(false);
   });
 });

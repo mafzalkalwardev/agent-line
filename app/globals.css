@@ -77,9 +77,96 @@ body {
   background: var(--paper);
   background-image: radial-gradient(ellipse 120% 70% at 50% -30%, color-mix(in srgb, var(--accent) 11%, transparent), transparent 55%);
   color: var(--ink);
-  line-height: 1.45;
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
   font-family: var(--font-body), "Segoe UI", sans-serif;
 }
+
+.eyebrow { font-size: var(--text-xs); }
+
+.ui-input { width: 100%; }
+
+.ui-badge--success { border-color: var(--success-border); color: var(--success-text); background: var(--success-bg); }
+.ui-badge--warn { border-color: var(--warn-border); color: var(--warn-text); background: var(--warn-bg); }
+.ui-badge--accent { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--ink); background: var(--paper-deep); }
+.ui-badge--danger { border-color: var(--danger-border); color: var(--danger); background: var(--danger-surface); }
+
+.shell-agent .agent-workspace,
+.shell-agent .crm-page,
+.shell-agent .history-page {
+  max-height: calc(100vh - var(--topbar-height));
+  overflow: auto;
+}
+
+@media (min-width: 1024px) {
+  .shell-agent .agent-workspace {
+    height: calc(100vh - var(--topbar-height));
+    max-height: calc(100vh - var(--topbar-height));
+    overflow: hidden;
+    align-content: stretch;
+  }
+  .agent-workspace .ticket,
+  .agent-workspace .docket,
+  .agent-workspace .agent-rail {
+    max-height: calc(100vh - var(--topbar-height) - var(--space-8));
+    overflow: auto;
+  }
+}
+
+.agent-workspace {
+  grid-template-columns: var(--agent-rail-width) minmax(320px, 1fr) var(--agent-docket-width);
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+
+.rack-compact { gap: var(--space-1); max-height: min(42vh, 360px); overflow: auto; }
+.system-status-compact p { margin: 0; font-size: var(--text-sm); }
+.rack-toggle { width: 100%; font-size: var(--text-sm); }
+
+.dialpad-wrap {
+  width: 100%;
+  max-width: var(--agent-keypad-max);
+  margin-inline: auto;
+}
+
+.connection-banner {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-sm);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: var(--text-sm);
+}
+
+.connection-banner strong { font-size: var(--text-md); color: var(--ink); }
+
+.call-status-banner { margin-bottom: var(--space-1); }
+
+.in-call-tools > * { flex: 1 1 120px; }
+
+.incoming-hero { font-size: clamp(26px, 2.4vw, 34px); }
+.incoming-actions > .answer { flex: 2 1 60%; }
+.incoming-actions > .danger { flex: 1 1 35%; }
+
+.toast-stack {
+  position: fixed;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  z-index: 50;
+  display: grid;
+  gap: var(--space-2);
+  max-width: min(360px, calc(100vw - var(--space-8)));
+}
+
+.toast-item { margin: 0; box-shadow: var(--shadow-md); }
+
+.shell-admin .admin-surface { min-height: calc(100vh - var(--topbar-height)); }
+.admin-topbar { flex-wrap: wrap; }
+.admin-sidebar-nav { flex: 1 1 100%; }
+
+.agent-desk-cta { display: grid; gap: var(--space-3); }
 
 button, input, select, textarea { font: inherit; color: inherit; }
 

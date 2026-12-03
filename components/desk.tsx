@@ -9,11 +9,12 @@ import { formatTalk, talkSeconds } from "@/lib/stats";
 import { initialDeskFlow, reduceDeskFlow, selectActiveCall, selectCallStage } from "@/lib/desk-flow";
 import { ApiError, api, type CallRecord, type Channel, type Customer } from "./api";
 import { Dialpad } from "./dialpad";
-import { SimLamp } from "./sim-lamp";
 import { useAgent } from "./providers";
 import { useCallAudio } from "./use-call-audio";
-
-type StreamState = "connecting" | "live" | "reconnecting";
+import { CallStatusBanner } from "./call-status-banner";
+import { ConnectionBanner } from "./connection-banner";
+import type { PbxState, StreamState } from "./desk-types";
+import { LineRack } from "./line-rack";
 
 function clock(seconds: number): string {
   const safe = Math.max(0, seconds);
@@ -55,7 +56,7 @@ export function Desk() {
   const [needsConfirm, setNeedsConfirm] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const [stream, setStream] = useState<StreamState>("connecting");
-  const [pbx, setPbx] = useState<"connecting" | "up" | "down">("connecting");
+  const [pbx, setPbx] = useState<PbxState>("connecting");
   const actionLock = useRef(false);
   const dialInputRef = useRef<HTMLInputElement>(null);
   const [showShortcutHelp, setShowShortcutHelp] = useState(false);
@@ -351,7 +352,8 @@ export function Desk() {
     }
   }
 
-  const dialDisabled = !lineBoardReady || !lineFree || flow.operation !== null || linesFull || stream === "reconnecting";
+  const dialDisabled =
+    !lineBoardReady || !lineFree || flow.operation !== null || linesFull || stream === "reconnecting" || pbx === "down";
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -464,30 +466,8 @@ export function Desk() {
   };
 
   return (
-    <main className="desk">
-      <aside className="rack-panel panel stack" aria-label="Team phone lines">
-        <div className="rack-header">
-          <div><p className="eyebrow">Exchange</p><h2 className="display">SIM lines</h2></div>
-          <span className={`connection-dot ${stream}`} aria-label={stream === "live" ? "Live line updates" : "Reconnecting live updates"} />
-        </div>
-        <p className="rack-summary">{flow.channels.filter((channel) => channel.state === "idle").length} of {flow.channels.length} lines free</p>
-        <div className="rack">
-          {flow.channels.map((channel) => (
-            <SimLamp key={channel.slot} state={channel.state} mine={channel.slot === me.simSlot} slot={channel.slot}>
-              <strong><span className="status-dot" />Line {channel.slot}{channel.isPrimary ? <span className="primary-mark">Primary</span> : null}</strong>
-              <small>{channel.e164 || "Number not set"}</small>
-              <small className="line-state">{channel.state === "idle" ? "Free" : channel.state === "ringing" ? (channel.direction === "inbound" ? "Incoming" : "Calling") : "On call"}</small>
-              {channel.slot === me.simSlot ? <small>Your line · {me.displayName}</small> : channel.agentName ? <small>{channel.agentName}</small> : null}
-            </SimLamp>
-          ))}
-          {flow.channels.length === 0 ? <p className="hint">Loading SIM lines…</p> : null}
-        </div>
-        <div className="stack system-status">
-          <p><span className={`connection-dot ${stream}`} />Live updates: {stream === "live" ? "Connected" : stream === "connecting" ? "Connecting" : "Reconnecting"}</p>
-          <p><span className={`connection-dot ${pbx}`} />Asterisk: {pbx === "up" ? "Connected" : pbx === "connecting" ? "Checking" : "Offline"}</p>
-        </div>
-        <Link className="button-link btn-quiet" href="/history">Recent calls</Link>
-      </aside>
+    <main className="desk agent-workspace">
+      <LineRack channels={flow.channels} mySlot={me.simSlot ?? null} myName={me.displayName} stream={stream} pbx={pbx} />
 
       <motion.section
         className={`ticket stack ${incoming ? "ticket-ringing" : stage === "active" ? "ticket-live" : ""}`}
@@ -510,6 +490,14 @@ export function Desk() {
           </div>
           {stage === "active" && callStartedAt ? <time className="call-clock">{clock(talkSeconds(callStartedAt, null, now))}</time> : null}
         </div>
+        <CallStatusBanner stage={stage} />
+        <ConnectionBanner
+          stream={stream}
+          pbx={pbx}
+          lineBoardReady={lineBoardReady}
+          lineFree={lineFree}
+          ownSlot={me.simSlot ?? null}
+        />
         <p className={`status-chip status-${stage}`}>{statusText[stage]} · Line {own?.slot ?? me.simSlot} · {me.simNumber}</p>
 
         {stage === "loading" ? <p className="hint">Connecting to Asterisk and loading your assigned line…</p> : null}
@@ -518,25 +506,29 @@ export function Desk() {
         {stage === "ready" ? (
           <>
             <p className="hint">Enter a customer number. You’ll call from {me.simNumber}.</p>
-            <Dialpad
-              ref={dialInputRef}
-              value={digits}
-              onChange={(value) => {
-                setDigits(value);
-                setNeedsConfirm(false);
-              }}
-              onCall={() => void dial(false)}
-              disabled={dialDisabled}
-              callLabel={
-                !lineBoardReady
-                  ? "Loading lines…"
-                  : linesFull
-                    ? "All lines are busy"
-                    : !lineFree
-                      ? "Line in use"
-                      : "Call customer"
-              }
-            />
+            <div className="dialpad-wrap">
+              <Dialpad
+                ref={dialInputRef}
+                value={digits}
+                onChange={(value) => {
+                  setDigits(value);
+                  setNeedsConfirm(false);
+                }}
+                onCall={() => void dial(false)}
+                disabled={dialDisabled}
+                callLabel={
+                  !lineBoardReady
+                    ? "Loading lines…"
+                    : pbx === "down"
+                      ? "PBX offline"
+                      : linesFull
+                        ? "All lines are busy"
+                        : !lineFree
+                          ? "Line in use"
+                          : "Call customer"
+                }
+              />
+            </div>
             <details
               className="keyboard-help"
               open={showShortcutHelp}
@@ -565,9 +557,9 @@ export function Desk() {
 
         {stage === "incoming" || stage === "answering" ? (
           <>
-            <p className="call-number">{activeNumber}</p>
-            <p className="hint">Incoming on {me.simNumber}</p>
-            <div className="row call-actions">
+            <p className="call-number incoming-hero">{activeNumber}</p>
+            <p className="hint">{customer?.name ? `Customer: ${customer.name}` : "Unknown caller"} · Line {me.simNumber}</p>
+            <div className="row call-actions incoming-actions">
               <button className="answer btn-lg" type="button" disabled={stage === "answering" || flow.operation !== null} onClick={() => void answerIncoming()}>
                 {stage === "answering" ? "Connecting…" : "Answer"}
               </button>
@@ -595,6 +587,14 @@ export function Desk() {
             <div className="audio-status" aria-live="polite">
               <span>{browserAudio.status || "Call audio is available in this browser."}</span>
               <button type="button" className="btn-quiet" onClick={() => primeCallAudio()}>Enable sound</button>
+            </div>
+            <div className="row in-call-tools" role="group" aria-label="In-call controls">
+              <button type="button" className="btn-quiet" disabled title="Hold is not available on this desk yet.">
+                Hold
+              </button>
+              <button type="button" className="btn-quiet" disabled title="Mute is not available on this desk yet.">
+                Mute
+              </button>
             </div>
             <button className="danger hangup btn-lg" type="button" disabled={(stage !== "active" && stage !== "reconciling") || flow.operation !== null} onClick={() => void finish(true)}>
               {stage === "ending" ? "Hanging up…" : stage === "reconciling" ? "Retry Hang up" : "Hang up"}

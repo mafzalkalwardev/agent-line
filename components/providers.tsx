@@ -1,10 +1,12 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { api, type AgentUser } from "./api";
 import { ProductAnswers } from "./answers";
+import { AppShell } from "./app-shell";
 import { LoginScreen } from "./login-screen";
-import { Nav } from "./nav";
+import { ToastProvider } from "./ui/toast";
 
 const SessionContext = createContext<AgentUser | null>(null);
 
@@ -12,6 +14,15 @@ export function useAgent(): AgentUser {
   const user = useContext(SessionContext);
   if (!user) throw new Error("Sign in first.");
   return user;
+}
+
+function PostLoginRoute({ user, children }: { user: AgentUser; children: ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  useEffect(() => {
+    if (user.role === "admin" && pathname === "/") router.replace("/admin");
+  }, [pathname, router, user.role]);
+  return children;
 }
 
 export function Providers({ children }: { children: ReactNode }) {
@@ -36,10 +47,11 @@ export function Providers({ children }: { children: ReactNode }) {
 
   return (
     <SessionContext.Provider value={user}>
-      <div className="shell">
-        <Nav user={user} onSignOut={() => setUser(null)} />
-        {children}
-      </div>
+      <ToastProvider>
+        <AppShell user={user} onSignOut={() => setUser(null)}>
+          <PostLoginRoute user={user}>{children}</PostLoginRoute>
+        </AppShell>
+      </ToastProvider>
     </SessionContext.Provider>
   );
 }

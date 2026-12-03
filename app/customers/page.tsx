@@ -4,11 +4,13 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, type Customer } from "@/components/api";
+import { useToast } from "@/components/ui/toast";
 
 type Draft = Pick<Customer, "name" | "mobile" | "city" | "orderRef" | "notes">;
 const blank: Draft = { name: "", mobile: "", city: "", orderRef: "", notes: "" };
 
 export default function CustomersPage() {
+  const { push: toast } = useToast();
   const params = useSearchParams();
   const editId = params?.get("edit") ?? null;
   const [query, setQuery] = useState("");
@@ -69,7 +71,9 @@ export default function CustomersPage() {
         method: editing ? "PATCH" : "POST",
         body: JSON.stringify(draft),
       });
-      setMessage(editing ? "Customer record updated." : "Customer added to the CRM.");
+      const savedMessage = editing ? "Customer record updated." : "Customer added to the CRM.";
+      setMessage(savedMessage);
+      toast(savedMessage);
       setEditing(null);
       setDraft(blank);
       await load(query);

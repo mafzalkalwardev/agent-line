@@ -1,0 +1,27 @@
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 15px;
+  --text-lg: 18px;
+  --text-xl: 20px;
+  --text-2xl: 24px;
+  --text-3xl: 30px;
+  --leading-tight: 1.2;
+  --leading-normal: 1.45;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --content-max: 120rem;
+  --agent-keypad-max: 360px;
+  --agent-rail-width: 200px;
+  --agent-docket-width: 280px;
+  --topbar-height: 56px;
+}

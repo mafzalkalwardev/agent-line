@@ -1,6 +1,17 @@
 # Agents
 
+# Project
+Web dialer (Asterisk, SIM lines) with separate Admin and User logins.
+
+# Rules
+- Frontend work must not change telephony logic, API contracts, database or auth.
+- Use the existing stack. Ask before adding a dependency.
+- Reuse shared components and design tokens. No one-off colors or sizes.
+- Run the build, lint and tests after each phase.
+- Never place real calls while testing. Use mock data.
+
 - Read `PROJECT_STATUS.md` and `MEMORY.md` before editing.
+- Frontend redesign: see `REDESIGN.md` and `.agents/skills/frontend-redesign/SKILL.md`.
 - Query graphify before a broad file search, once `.planning/graphs/graph.json` exists.
 - Keep the theme in `DESIGN.md`. Change it only when the user asks.
 - Prefer the free stack recorded in `MEMORY.md`.

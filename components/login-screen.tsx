@@ -5,6 +5,7 @@ import gsap from "gsap";
 import { api, type AgentUser } from "./api";
 import { ProductAnswers } from "./answers";
 import { ThemeToggle } from "./theme-toggle";
+import { Button } from "./ui/button";
 
 export function LoginScreen({ onSuccess }: { onSuccess: (user: AgentUser) => void }) {
   const [username, setUsername] = useState("");
@@ -44,7 +45,7 @@ export function LoginScreen({ onSuccess }: { onSuccess: (user: AgentUser) => voi
         <ThemeToggle />
       </div>
       <form
-        className="login-card stack"
+        className="login-card ui-card stack"
         onSubmit={(event) => {
           event.preventDefault();
           if (submitting) return;
@@ -78,9 +79,9 @@ export function LoginScreen({ onSuccess }: { onSuccess: (user: AgentUser) => voi
           />
         </label>
         {error ? <p className="error" role="alert">{error}</p> : null}
-        <button className="primary btn-lg login-submit" type="submit" disabled={submitting}>
+        <Button variant="primary" size="lg" className="login-submit" type="submit" disabled={submitting}>
           {submitting ? "Signing in…" : "Sign in"}
-        </button>
+        </Button>
       </form>
       <ProductAnswers />
       </div>

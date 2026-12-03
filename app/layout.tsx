@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { IBM_Plex_Sans } from "next/font/google";
 import { Providers } from "@/components/providers";
+import "./tokens.css";
 import "./globals.css";
 
 const body = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-body" });
