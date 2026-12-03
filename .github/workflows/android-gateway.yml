@@ -53,7 +53,7 @@ jobs:
           export ANDROID_HOME="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           bash sip-pjsua2/native/build-pjsua2.sh
       - name: Assemble the debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: ./gradlew :app:assembleDebug --stacktrace || ./gradlew :app:assembleDebug --stacktrace --refresh-dependencies
       - uses: actions/upload-artifact@v4
         with:
           name: agentline-gateway-debug
