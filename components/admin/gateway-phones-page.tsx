@@ -30,14 +30,24 @@ type Provisioning = {
   expiresAt: string;
   qrPayload: string;
 };
+type GatewayApp = {
+  ready: boolean;
+  version: string;
+  versionCode: number;
+  sha256: string;
+  size: number;
+  filename: string;
+  downloadPath: string;
+};
+type GatewayInvite = { slot: number; username: string; expiresAt: string; url: string };
 type OneTimePassword = { slot: number; username: string; password: string; transport?: Transport };
 
 const SERVER = "89.168.127.135";
 const SIP_PORT = 5060;
 
-function errorText(error: unknown, fallback: string): string {
+function errorText(error: unknown, fallback: string, conflictMessage = "This line is unavailable for that action. Refresh the list and try again."): string {
   if (error instanceof ApiError && error.status === 409) {
-    return "This line already has a gateway phone or is unavailable. Refresh the list and choose a free line.";
+    return conflictMessage;
   }
   return error instanceof Error ? error.message : fallback;
 }
@@ -77,6 +87,10 @@ export function GatewayPhonesPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [pageError, setPageError] = useState("");
   const [notice, setNotice] = useState("");
+  const [appInfo, setAppInfo] = useState<GatewayApp | null>(null);
+  const [appError, setAppError] = useState("");
+  const [inviteBySlot, setInviteBySlot] = useState<Record<number, GatewayInvite>>({});
+  const [copiedInviteSlot, setCopiedInviteSlot] = useState<number | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [newSlot, setNewSlot] = useState(1);
   const [newTransport, setNewTransport] = useState<Transport>("udp");
@@ -109,6 +123,9 @@ export function GatewayPhonesPage() {
 
   useEffect(() => {
     void loadPhones();
+    void api<GatewayApp>("/api/gateway/app")
+      .then((result) => { setAppInfo(result); setAppError(""); })
+      .catch((error: unknown) => setAppError(errorText(error, "Gateway app availability could not be checked.")));
     const timer = window.setInterval(() => void loadPhones(true), 15_000);
     return () => window.clearInterval(timer);
   }, [loadPhones]);
@@ -148,7 +165,7 @@ export function GatewayPhonesPage() {
       setCopied(false);
       setNotice(`Gateway phone gw${String(result.phone.slot).padStart(2, "0")} created.`);
     } catch (error) {
-      setModalError(errorText(error, "Gateway phone could not be created."));
+      setModalError(errorText(error, "Gateway phone could not be created.", "This line already has a gateway phone. Refresh the list and choose a free line."));
     } finally {
       setBusy(null);
     }
@@ -194,6 +211,12 @@ export function GatewayPhonesPage() {
     try {
       await api<{ ok: true }>(`/api/admin/gateway-phones/${phone.slot}`, { method: "DELETE" });
       setPhones((current) => current.filter((item) => item.slot !== phone.slot));
+      setInviteBySlot((current) => {
+        const next = { ...current };
+        delete next[phone.slot];
+        return next;
+      });
+      if (copiedInviteSlot === phone.slot) setCopiedInviteSlot(null);
       setNotice(`Gateway phone on line ${phone.slot} deleted.`);
       setConfirmDelete(null);
     } catch (error) {
@@ -228,13 +251,86 @@ export function GatewayPhonesPage() {
     }
   }
 
+  async function createInvite(phone: GatewayPhone) {
+    setBusy(`invite-${phone.slot}`);
+    setPageError("");
+    setNotice("");
+    try {
+      const invite = await api<GatewayInvite>(`/api/admin/gateway-phones/${phone.slot}/invite`, { method: "POST" });
+      setInviteBySlot((current) => ({ ...current, [phone.slot]: invite }));
+      try {
+        await navigator.clipboard.writeText(invite.url);
+        setCopiedInviteSlot(phone.slot);
+        setNotice(`Invite link for ${invite.username} copied. It expires ${dateTime(invite.expiresAt)}.`);
+      } catch {
+        setCopiedInviteSlot(null);
+        setNotice(`Invite link created for ${invite.username}. Copy it from the row below; it expires ${dateTime(invite.expiresAt)}.`);
+      }
+    } catch (error) {
+      setPageError(errorText(error, `An invite link could not be created for line ${phone.slot}.`));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function copyInvite(invite: GatewayInvite) {
+    try {
+      await navigator.clipboard.writeText(invite.url);
+      setCopiedInviteSlot(invite.slot);
+      setNotice(`Invite link for ${invite.username} copied.`);
+      setPageError("");
+    } catch {
+      setPageError("Clipboard access was blocked. Select the invite URL in its row and copy it manually.");
+    }
+  }
+
+  async function revokeInvite(phone: GatewayPhone) {
+    setBusy(`revoke-${phone.slot}`);
+    setPageError("");
+    setNotice("");
+    try {
+      const result = await api<{ revoked: boolean }>(`/api/admin/gateway-phones/${phone.slot}/invite`, { method: "DELETE" });
+      setInviteBySlot((current) => {
+        const next = { ...current };
+        delete next[phone.slot];
+        return next;
+      });
+      setCopiedInviteSlot(null);
+      setNotice(result.revoked
+        ? `Invite for line ${phone.slot} revoked. Any unused setup QR for that line was revoked too.`
+        : `There was no active invite for line ${phone.slot}.`);
+    } catch (error) {
+      setPageError(errorText(error, `Invite for line ${phone.slot} could not be revoked.`));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function downloadApp() {
+    if (appInfo?.ready && appInfo.downloadPath) window.location.assign(appInfo.downloadPath);
+  }
+
   return (
     <div className="admin-page stack gateway-phones-page">
       <PageHeader
         title="Gateway phones"
         description="Manage SIP accounts for phones connected to each GSM SIM line. Registration status refreshes every 15 seconds."
-        actions={<Button variant="primary" onClick={() => { setModalError(""); setPageError(""); setNotice(""); setShowAdd(true); }} disabled={freeSlots.length === 0}>Add phone</Button>}
+        actions={<div className="gateway-header-actions">
+          <Button variant="secondary" onClick={downloadApp} disabled={!appInfo?.ready || !appInfo.downloadPath}>Download app</Button>
+          <Button variant="primary" onClick={() => { setModalError(""); setPageError(""); setNotice(""); setShowAdd(true); }} disabled={freeSlots.length === 0}>Add phone</Button>
+        </div>}
       />
+
+      <section className={`panel gateway-app-status ${appInfo?.ready ? "is-ready" : ""}`} aria-label="Gateway app download">
+        <div className="gateway-app-copy">
+          <strong>Gateway app</strong>
+          {appInfo?.ready ? <p className="hint">Version {appInfo.version} · SHA-256 <code>{appInfo.sha256}</code></p> : null}
+          {appError ? <p className="error" role="alert">{appError}</p> : null}
+          {!appError && !appInfo ? <p className="hint">Checking whether the app download is ready…</p> : null}
+          {appInfo && !appInfo.ready ? <p className="hint" role="status">The app download is not ready on this server yet. The download button is disabled until the APK is published.</p> : null}
+        </div>
+        <Badge tone={appInfo?.ready ? "success" : "neutral"}>{appInfo?.ready ? "Ready" : "Not published"}</Badge>
+      </section>
 
       {pageError ? <p className="error gateway-feedback" role="alert">{pageError}</p> : null}
       {notice ? <p className="success-message gateway-feedback" role="status">{notice}</p> : null}
@@ -259,10 +355,18 @@ export function GatewayPhonesPage() {
                   <td>{phone.address || "—"}</td>
                   <td>{dateTime(phone.lastSeen)}</td>
                   <td><div className="gateway-row-actions">
-                    <Button disabled={rowBusy || !phone.enabled} onClick={() => void makeQr(phone)}>{busy === `qr-${phone.slot}` ? "Creating…" : "QR code"}</Button>
+                    <Button disabled={rowBusy || !phone.enabled} onClick={() => void makeQr(phone)}>{busy === `qr-${phone.slot}` ? "Creating…" : "Show QR"}</Button>
+                    <Button disabled={rowBusy} onClick={() => void createInvite(phone)}>{busy === `invite-${phone.slot}` ? "Creating…" : "Copy invite link"}</Button>
+                    <Button disabled={rowBusy} onClick={() => void revokeInvite(phone)}>{busy === `revoke-${phone.slot}` ? "Revoking…" : "Revoke invite"}</Button>
                     <Button disabled={rowBusy} onClick={() => void resetPassword(phone)}>{busy === `password-${phone.slot}` ? "Resetting…" : "Reset password"}</Button>
                     <Button disabled={rowBusy} onClick={() => void setEnabled(phone, !phone.enabled)}>{busy === `enabled-${phone.slot}` ? "Updating…" : phone.enabled ? "Disable" : "Enable"}</Button>
                     <Button variant="danger" disabled={rowBusy} onClick={() => { setPageError(""); setConfirmDelete(phone); }}>Delete</Button>
+                    {inviteBySlot[phone.slot] ? <div className="gateway-invite-inline">
+                      <label className="sr-only" htmlFor={`gateway-invite-${phone.slot}`}>Invite link for line {phone.slot}</label>
+                      <input id={`gateway-invite-${phone.slot}`} readOnly value={inviteBySlot[phone.slot].url} onFocus={(event) => event.currentTarget.select()} />
+                      <Button onClick={() => void copyInvite(inviteBySlot[phone.slot])}>{copiedInviteSlot === phone.slot ? "Copied" : "Copy again"}</Button>
+                      <a className="button-link" target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(inviteBySlot[phone.slot].url)}`}>Share on WhatsApp</a>
+                    </div> : null}
                   </div></td>
                 </tr>;
               })}
