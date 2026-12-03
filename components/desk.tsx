@@ -242,6 +242,7 @@ export function Desk() {
   async function dial(confirmInternational = false) {
     const number = digits.trim();
     if (actionLock.current || stage !== "ready" || !lineFree || number.length < 3) return;
+    if (flow.operation) return;
     actionLock.current = true;
     dispatch({ type: "operation.start", kind: "dialing", callId: null });
     setMessage("");

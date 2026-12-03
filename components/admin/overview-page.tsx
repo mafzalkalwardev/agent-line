@@ -8,7 +8,6 @@ import { CallResultBadge } from "../ui/call-result-badge";
 import { callDirectionLabel } from "@/lib/call-result";
 import { formatFriendlyDateTime } from "@/lib/format-call-time";
 import { formatTalk, talkSeconds, type CallSummary } from "@/lib/stats";
-import { isShopToday } from "@/lib/shop-timezone";
 
 type GatewayStatus = {
   trunkMode: string;
@@ -59,7 +58,6 @@ export function OverviewPage() {
   }, [load]);
 
   const recentCalls = callList.slice(0, 10);
-  const callsTodayShop = callList.filter((c) => isShopToday(c.startedAt, now)).length;
 
   const configured = channels.filter((c) => c.e164);
   const free = configured.filter((c) => c.state === "idle").length;
@@ -94,9 +92,9 @@ export function OverviewPage() {
       ) : null}
       {summary ? (
         <div className="stats admin-overview-stats">
-          <article className="stat" title={`Server stats API (UTC server day): ${summary.today.calls}. Overview uses shop timezone (America/New_York).`}>
+          <article className="stat">
             <p>Calls today</p>
-            <strong className="display">{callsTodayShop}</strong>
+            <strong className="display">{summary.today.calls}</strong>
           </article>
           <article className="stat"><p>Talk today</p><strong className="display">{formatTalk(summary.today.talkSeconds)}</strong></article>
           <article className="stat"><p>Lines free</p><strong className="display">{configured.length ? `${free} / ${configured.length}` : "—"}</strong></article>

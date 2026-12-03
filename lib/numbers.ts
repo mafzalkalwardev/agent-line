@@ -43,7 +43,7 @@ export function parseNumber(input: string): ParsedNumber {
   else return empty;
 
   nsn = nsn.replace(/^0+/, "");
-  if (nsn.length < 8 || nsn.length > 12) return empty;
+  if (!/^3\d{9}$/.test(nsn)) return empty;
 
   return {
     kind: "pakistani",

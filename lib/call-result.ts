@@ -28,7 +28,7 @@ export type CallResultInput = {
  * | set     | any other string       | ended         | Ended                       |
  */
 export function callResultKind(call: CallResultInput): CallResultKind {
-  if (!call.endedAt) return "in_progress";
+  if (!call.endedAt?.trim()) return "in_progress";
   const raw = call.disposition?.trim() ?? "";
   if (raw === "answered") return "answered";
   if (raw === "no_answer") return "no_answer";

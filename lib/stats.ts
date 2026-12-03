@@ -1,3 +1,5 @@
+import { parseCallInstant } from "./call-instant";
+
 export interface StatCall {
   startedAt: string;
   endedAt: string | null;
@@ -33,9 +35,11 @@ export interface CallSummary {
 }
 
 export function talkSeconds(startedAt: string, endedAt: string | null, now: Date): number {
-  const start = Date.parse(startedAt);
-  const end = endedAt ? Date.parse(endedAt) : now.getTime();
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return 0;
+  const start = parseCallInstant(startedAt);
+  let end = parseCallInstant(endedAt);
+  if (start === null) return 0;
+  if (end === null) end = now.getTime();
+  if (end < start) return 0;
   return Math.round((end - start) / 1000);
 }
 

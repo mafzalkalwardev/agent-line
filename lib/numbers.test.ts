@@ -44,4 +44,9 @@ describe("parseNumber", () => {
   it("rejects an empty value", () => {
     expect(parseNumber("  ").kind).toBe("invalid");
   });
+
+  it("rejects Pakistani numbers with an extra digit", () => {
+    expect(parseNumber("030012345678").kind).toBe("invalid");
+    expect(parseNumber("03001234567").kind).toBe("pakistani");
+  });
 });

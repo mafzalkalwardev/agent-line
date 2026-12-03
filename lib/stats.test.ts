@@ -53,6 +53,43 @@ describe("call stats", () => {
     expect(summary.lines[0]?.talkSeconds).toBe(150);
     expect(summary.lines[1]?.calls).toBe(1);
     expect(formatTalk(summary.today.talkSeconds)).toBe("3 min 30 sec");
+  });
+
+  it("buckets today and hourly charts in the business timezone", () => {
+    const now = new Date("2026-12-03T04:30:00.000Z");
+    const shop = summarizeCalls(
+      [
+        {
+          startedAt: "2026-12-02T23:30:00.000Z",
+          endedAt: "2026-12-03T00:00:00.000Z",
+          direction: "outbound",
+          simSlot: 1,
+          simNumber: "+923000000001",
+          agentName: "A",
+        },
+      ],
+      lines,
+      now,
+      "America/New_York",
+    );
+    const utc = summarizeCalls(
+      [
+        {
+          startedAt: "2026-12-02T23:30:00.000Z",
+          endedAt: "2026-12-03T00:00:00.000Z",
+          direction: "outbound",
+          simSlot: 1,
+          simNumber: "+923000000001",
+          agentName: "A",
+        },
+      ],
+      lines,
+      now,
+      "UTC",
+    );
+    expect(shop.today.calls).toBe(1);
+    expect(utc.today.calls).toBe(0);
+    expect(shop.hours[18]?.calls).toBe(1);
     expect(talkSeconds("2026-12-01T10:00:00.000Z", "2026-12-01T10:02:30.000Z", now)).toBe(150);
   });
 });

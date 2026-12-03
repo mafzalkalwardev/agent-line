@@ -12,6 +12,7 @@ import { findCustomerByCaller } from "./customers";
 import { getDb, type AppDb } from "./db";
 import { gatewayConfig, loadLocalEnv } from "./env";
 import { issuePassword } from "./line-users";
+import { normalizeCallInstant } from "./call-instant";
 import { parseNumber } from "./numbers";
 import { originateFields, planOutbound, simulateExtension, type TrunkMode } from "./outbound";
 import {
@@ -229,6 +230,19 @@ export class Runtime {
   async placeCall(user: UserRow, input: { number?: string; customerId?: number; confirmInternational?: boolean }) {
     if (user.role !== "agent") throw new HttpError(403, "forbidden", "Sign in as an agent to place a call.");
     if (!user.simSlot) throw new HttpError(400, "invalid", "An admin has not assigned a number to you.");
+    const openForAgent = this.db
+      .select()
+      .from(calls)
+      .where(isNull(calls.endedAt))
+      .all()
+      .filter((row) => row.agentId === user.id);
+    if (openForAgent.length > 0) {
+      throw new HttpError(409, "line_busy", "Finish the open call on your line before placing another.");
+    }
+    const ownLine = this.board.find((channel) => channel.slot === user.simSlot);
+    if (ownLine && ownLine.state !== "idle") {
+      throw new HttpError(409, "line_busy", "Your line is not idle.");
+    }
     const mode = this.trunkMode();
     if (mode === "gateway") {
       const gateway = gatewayConfig();
@@ -253,6 +267,21 @@ export class Runtime {
     if (!plan.ok) {
       const status = plan.reason === "lines_full" ? 409 : plan.reason === "confirm_international" ? 428 : 400;
       throw new HttpError(status, plan.reason, plan.message);
+    }
+    const duplicateWindowMs = 4000;
+    const since = new Date(Date.now() - duplicateWindowMs).toISOString();
+    const recentDup = this.db
+      .select()
+      .from(calls)
+      .all()
+      .find(
+        (row) =>
+          row.agentId === user.id &&
+          row.remoteNumber === plan.parsed.stored &&
+          row.startedAt >= since,
+      );
+    if (recentDup) {
+      throw new HttpError(409, "duplicate_call", "That number was just dialed. Wait a moment before retrying.");
     }
     const call = this.db
       .insert(calls)
@@ -591,6 +620,7 @@ export class Runtime {
     const simRows = this.db.select().from(sims).all();
     const agentRows = this.db.select().from(users).all();
     const rows = this.db.select().from(calls).all();
+    const timeZone = process.env.AGENT_LINE_TIMEZONE ?? "America/New_York";
     return summarizeCalls(
       rows.map((row) => ({
         startedAt: row.startedAt,
@@ -602,7 +632,7 @@ export class Runtime {
       })),
       simRows.map((sim) => ({ slot: sim.slot, e164: sim.e164 })),
       now,
-      Intl.DateTimeFormat().resolvedOptions().timeZone,
+      timeZone,
     );
   }
 
@@ -672,7 +702,7 @@ export class Runtime {
       simNumber: call.simNumber,
       remoteNumber: call.remoteNumber,
       startedAt: call.startedAt,
-      endedAt: call.endedAt,
+      endedAt: normalizeCallInstant(call.endedAt),
       disposition: call.disposition,
       note: call.note,
       agent: agent ? this.present(agent) : null,
@@ -837,7 +867,14 @@ export class Runtime {
     }
     if (frame.Event === "Hangup") {
       const name = frame.Channel || "";
-      const callId = this.callIdForChannel(name);
+      let callId = this.callIdForChannel(name);
+      if (!callId) {
+        const boardCallId = this.board.find((channel) => channel.callId && channel.state !== "idle")?.callId;
+        if (boardCallId) {
+          const open = this.db.select().from(calls).where(eq(calls.id, boardCallId)).get();
+          if (open && !open.endedAt) callId = boardCallId;
+        }
+      }
       if (callId) {
         void this.finishIfLineGone(callId, name);
         return;
@@ -847,6 +884,8 @@ export class Runtime {
       const caller = frame.CallerIDNum ? parseNumber(frame.CallerIDNum).stored : "";
       const ringing = this.board.find((channel) => channel.state === "ringing" && caller && channel.remoteNumber === caller);
       if (ringing?.callId) void this.finishIfLineGone(ringing.callId, frame.Channel || "", "no_answer");
+      const busy = this.board.find((channel) => channel.state === "busy" && channel.callId);
+      if (busy?.callId) void this.finishIfLineGone(busy.callId, name);
     }
   }
 
