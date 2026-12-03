@@ -552,7 +552,7 @@ function TechnicianView({
 
 export function SetupGuidePage() {
   const searchParams = useSearchParams();
-  const viewTechnician = searchParams.get("view") === "technician";
+  const viewTechnician = searchParams?.get("view") === "technician";
 
   const [stepIndex, setStepIndexState] = useState(0);
   const [confirms, setConfirmsState] = useState<Record<string, boolean | null>>({});
