@@ -18,7 +18,7 @@ function outcome(call: CallRecord) {
 export default function HistoryPage() {
   const me = useAgent();
   const params = useSearchParams();
-  const customerId = params.get("customer");
+  const customerId = params?.get("customer") ?? null;
   const [calls, setCalls] = useState<CallRecord[]>([]);
   const [query, setQuery] = useState("");
   const [direction, setDirection] = useState("all");

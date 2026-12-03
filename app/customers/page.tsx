@@ -10,7 +10,7 @@ const blank: Draft = { name: "", mobile: "", city: "", orderRef: "", notes: "" }
 
 export default function CustomersPage() {
   const params = useSearchParams();
-  const editId = params.get("edit");
+  const editId = params?.get("edit") ?? null;
   const [query, setQuery] = useState("");
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [draft, setDraft] = useState<Draft>(blank);
