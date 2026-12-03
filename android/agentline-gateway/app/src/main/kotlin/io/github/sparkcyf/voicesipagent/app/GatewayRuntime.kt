@@ -1176,6 +1176,7 @@ class GatewayRuntime private constructor(context: Context) {
     fun applyProvision(account: ProvisionedLine) {
         if (account.password.isEmpty() || account.host.isBlank() || account.username.isBlank()) return
         settingsStore.saveLine(LineIdentity(account.slot, account.label, account.simNumber))
+        settingsStore.savePortalHttpsPort(account.httpsPort)
         applySettings { cur ->
             cur.copy(
                 server = account.host,

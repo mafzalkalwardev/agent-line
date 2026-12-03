@@ -1,0 +1,246 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import type Database from "better-sqlite3";
+import { GatewayPhoneError } from "./gateway-phones";
+
+export const HEALTH_COMMANDS = ["report", "retry_shizuku", "reregister_sip"] as const;
+export type HealthCommand = (typeof HEALTH_COMMANDS)[number];
+export type HealthSummary = "ok" | "capture_degraded" | "sip_down" | "offline" | "unknown";
+
+const MAX_LOGS = 200;
+const SECRET_LINE = /password\s*[:=]|token\s*[:=]|authorization\s*[:=]|bearer\s+\S+/i;
+const MAX_LOG_CHARS = 240;
+const HISTORY_KEEP = 50;
+const OFFLINE_AFTER_MS = 3 * 60 * 1000;
+const MAX_QUEUED_COMMANDS = 5;
+export const MAX_HEALTH_BYTES = 80_000;
+
+export function allowHealthPost(
+  previous: number[],
+  now: number,
+  limit = 80,
+  windowMs = 10 * 60 * 1000,
+): { ok: boolean; hits: number[] } {
+  const hits = previous.filter((stamp) => now - stamp < windowMs);
+  if (hits.length >= limit) return { ok: false, hits };
+  hits.push(now);
+  return { ok: true, hits };
+}
+
+export interface HealthSnapshot {
+  slot: number;
+  username: string;
+  summary: HealthSummary;
+  reportedAt: string | null;
+  latest: Record<string, unknown> | null;
+  history: { reportedAt: string; summary: HealthSummary }[];
+}
+
+export function isHealthCommand(value: string): value is HealthCommand {
+  return (HEALTH_COMMANDS as readonly string[]).includes(value);
+}
+
+export function summarizeHealthReport(report: Record<string, unknown>): HealthSummary {
+  const sipRegistered = report.sipRegistered === true;
+  if (!sipRegistered) return "sip_down";
+  const shizuku = typeof report.shizuku === "string" ? report.shizuku : "";
+  const capture = report.capture === true;
+  if (!capture || shizuku !== "CONNECTED") return "capture_degraded";
+  return "ok";
+}
+
+export function displaySummary(summary: HealthSummary, reportedAt: string | null, now: Date): HealthSummary {
+  if (!reportedAt) return "unknown";
+  const age = now.getTime() - Date.parse(reportedAt);
+  if (!Number.isFinite(age) || age > OFFLINE_AFTER_MS) return "offline";
+  return summary;
+}
+
+export function laterTimestamp(left: string | null, right: string | null): string | null {
+  if (!left) return right;
+  if (!right) return left;
+  return left > right ? left : right;
+}
+
+/** Drop secret keys and blank any log line that contains a known secret. */
+export function scrubHealthReport(report: unknown, secrets: string[]): Record<string, unknown> {
+  const hidden = secrets.map((item) => item.trim()).filter((item) => item.length >= 4);
+  const source = report && typeof report === "object" && !Array.isArray(report) ? { ...(report as Record<string, unknown>) } : {};
+  const logs = Array.isArray(source.logs) ? source.logs : [];
+  delete source.logs;
+  const cleaned = scrubValue(source, hidden);
+  if (!cleaned || typeof cleaned !== "object" || Array.isArray(cleaned)) return {};
+  const body = cleaned as Record<string, unknown>;
+  body.logs = logs
+    .filter((line): line is string => typeof line === "string")
+    .map((line) => line.slice(0, MAX_LOG_CHARS))
+    .filter((line) => !SECRET_LINE.test(line) && !hidden.some((secret) => line.includes(secret)))
+    .slice(-MAX_LOGS);
+  return body;
+}
+
+function scrubValue(value: unknown, secrets: string[]): unknown {
+  if (typeof value === "string") {
+    let text = value;
+    for (const secret of secrets) text = text.split(secret).join("[redacted]");
+    return text;
+  }
+  if (Array.isArray(value)) return value.map((item) => scrubValue(item, secrets));
+  if (!value || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (/password|token|secret|authorization/i.test(key)) continue;
+    out[key] = scrubValue(item, secrets);
+  }
+  return out;
+}
+
+function hashesEqual(left: string, right: string): boolean {
+  const a = createHash("sha256").update(left).digest();
+  const b = createHash("sha256").update(right).digest();
+  return timingSafeEqual(a, b);
+}
+
+interface PhoneAuthRow {
+  slot: number;
+  username: string;
+  password: string;
+  enabled: number;
+}
+
+export class GatewayHealthBook {
+  constructor(
+    private readonly db: Database.Database,
+    private readonly now = () => new Date(),
+  ) {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS gateway_health (
+        slot INTEGER PRIMARY KEY,
+        username TEXT NOT NULL,
+        reported_at TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        report_json TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS gateway_health_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        slot INTEGER NOT NULL,
+        reported_at TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        report_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS gateway_health_history_slot ON gateway_health_history(slot, id);
+      CREATE TABLE IF NOT EXISTS gateway_commands (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        slot INTEGER NOT NULL,
+        command TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        delivered_at TEXT
+      );
+    `);
+  }
+
+  accept(username: string, password: string, report: unknown): { commands: HealthCommand[] } {
+    const row = this.phone(username);
+    if (!row || !row.enabled || !hashesEqual(password, row.password)) {
+      throw new GatewayPhoneError("That phone sign-in failed.", 401);
+    }
+    const clean = scrubHealthReport(report, [password]);
+    const summary = summarizeHealthReport(clean);
+    const reportedAt = this.now().toISOString();
+    const json = JSON.stringify(clean);
+    this.db
+      .prepare(
+        `INSERT INTO gateway_health (slot, username, reported_at, summary, report_json)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(slot) DO UPDATE SET
+           username = excluded.username,
+           reported_at = excluded.reported_at,
+           summary = excluded.summary,
+           report_json = excluded.report_json`,
+      )
+      .run(row.slot, row.username, reportedAt, summary, json);
+    this.db
+      .prepare(
+        `INSERT INTO gateway_health_history (slot, reported_at, summary, report_json) VALUES (?, ?, ?, ?)`,
+      )
+      .run(row.slot, reportedAt, summary, json);
+    this.db
+      .prepare(
+        `DELETE FROM gateway_health_history
+         WHERE slot = ? AND id NOT IN (
+           SELECT id FROM gateway_health_history WHERE slot = ? ORDER BY id DESC LIMIT ?
+         )`,
+      )
+      .run(row.slot, row.slot, HISTORY_KEEP);
+    return { commands: this.takeCommands(row.slot) };
+  }
+
+  enqueue(slot: number, command: string): { id: number; command: HealthCommand } {
+    if (!isHealthCommand(command)) throw new GatewayPhoneError("That command is not allowed.");
+    const phone = this.db.prepare("SELECT slot FROM gateway_phones WHERE slot = ?").get(slot) as { slot: number } | undefined;
+    if (!phone) throw new GatewayPhoneError("That line has no gateway phone.", 404);
+    const waiting = this.db
+      .prepare("SELECT COUNT(*) AS n FROM gateway_commands WHERE slot = ? AND delivered_at IS NULL")
+      .get(slot) as { n: number };
+    if (waiting.n >= MAX_QUEUED_COMMANDS) throw new GatewayPhoneError("That phone already has pending commands.", 409);
+    const createdAt = this.now().toISOString();
+    const result = this.db
+      .prepare("INSERT INTO gateway_commands (slot, command, created_at) VALUES (?, ?, ?)")
+      .run(slot, command, createdAt);
+    return { id: Number(result.lastInsertRowid), command };
+  }
+
+  snapshot(slot: number): HealthSnapshot {
+    const latest = this.db.prepare("SELECT * FROM gateway_health WHERE slot = ?").get(slot) as
+      | { username: string; reported_at: string; summary: string; report_json: string }
+      | undefined;
+    const history = this.db
+      .prepare(
+        "SELECT reported_at, summary FROM gateway_health_history WHERE slot = ? ORDER BY id DESC LIMIT ?",
+      )
+      .all(slot, HISTORY_KEEP) as { reported_at: string; summary: string }[];
+    const summary = displaySummary((latest?.summary as HealthSummary) ?? "unknown", latest?.reported_at ?? null, this.now());
+    return {
+      slot,
+      username: latest?.username ?? "",
+      summary,
+      reportedAt: latest?.reported_at ?? null,
+      latest: latest ? (JSON.parse(latest.report_json) as Record<string, unknown>) : null,
+      history: history.map((row) => ({ reportedAt: row.reported_at, summary: row.summary as HealthSummary })),
+    };
+  }
+
+  summaries(): Map<number, { summary: HealthSummary; reportedAt: string | null }> {
+    const rows = this.db.prepare("SELECT slot, reported_at, summary FROM gateway_health").all() as {
+      slot: number;
+      reported_at: string;
+      summary: string;
+    }[];
+    return new Map(
+      rows.map((row) => [
+        row.slot,
+        {
+          summary: displaySummary(row.summary as HealthSummary, row.reported_at, this.now()),
+          reportedAt: row.reported_at,
+        },
+      ]),
+    );
+  }
+
+  private takeCommands(slot: number): HealthCommand[] {
+    const rows = this.db
+      .prepare("SELECT id, command FROM gateway_commands WHERE slot = ? AND delivered_at IS NULL ORDER BY id")
+      .all(slot) as { id: number; command: string }[];
+    if (rows.length === 0) return [];
+    const stamp = this.now().toISOString();
+    const mark = this.db.prepare("UPDATE gateway_commands SET delivered_at = ? WHERE id = ?");
+    for (const row of rows) mark.run(stamp, row.id);
+    return rows.map((row) => row.command).filter(isHealthCommand);
+  }
+
+  private phone(username: string): PhoneAuthRow | undefined {
+    if (!/^gw\d{2}$/.test(username)) return undefined;
+    return this.db.prepare("SELECT slot, username, password, enabled FROM gateway_phones WHERE username = ?").get(username) as
+      | PhoneAuthRow
+      | undefined;
+  }
+}

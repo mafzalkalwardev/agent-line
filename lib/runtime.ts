@@ -5,7 +5,8 @@ import { eq, isNull } from "drizzle-orm";
 import { audioExten, audioUuid, callIdFromUuid } from "./audio-id";
 import { AmiClient, type AmiFrame } from "./ami";
 import { writeAsteriskGenerated } from "./asterisk-files";
-import { GatewayPhoneBook, parseGatewayContacts, renderGatewayPhones, sqliteClient } from "./gateway-phones";
+import { GatewayHealthBook, laterTimestamp } from "./gateway-health";
+import { GatewayPhoneBook, GatewayPhoneError, parseGatewayContacts, renderGatewayPhones, sqliteClient } from "./gateway-phones";
 import { hangupCallAudio, startCallAudio, stopCallAudio } from "./call-audio-server";
 import { hashPassword, readSession, signSession, sipPassword, verifyPassword } from "./auth";
 import { initialBoard, reduceBoard, toHuntChannels, type BoardChannel } from "./board";
@@ -1164,10 +1165,16 @@ export class Runtime {
   }
 
   private phoneBook: GatewayPhoneBook | undefined;
+  private healthBook: GatewayHealthBook | undefined;
 
   private gatewayPhones(): GatewayPhoneBook {
     if (!this.phoneBook) this.phoneBook = new GatewayPhoneBook(sqliteClient(this.db));
     return this.phoneBook;
+  }
+
+  private gatewayHealth(): GatewayHealthBook {
+    if (!this.healthBook) this.healthBook = new GatewayHealthBook(sqliteClient(this.db));
+    return this.healthBook;
   }
 
   async listGatewayPhones() {
@@ -1178,9 +1185,35 @@ export class Runtime {
       live.filter((contact) => contact.registered).map((contact) => ({ ...contact, seenAt })),
     );
     const numbers = new Map(this.db.select().from(sims).all().map((sim) => [sim.slot, sim.e164]));
+    const summaries = this.gatewayHealth().summaries();
     return {
-      phones: this.gatewayPhones().list(live).map((phone) => ({ ...phone, simNumber: numbers.get(phone.slot) ?? "" })),
+      phones: this.gatewayPhones().list(live).map((phone) => {
+        const health = summaries.get(phone.slot);
+        return {
+          ...phone,
+          simNumber: numbers.get(phone.slot) ?? "",
+          lastSeen: laterTimestamp(phone.lastSeen, health?.reportedAt ?? null),
+          summary: health?.summary ?? "unknown",
+          reportedAt: health?.reportedAt ?? null,
+        };
+      }),
     };
+  }
+
+  acceptGatewayHealth(username: string, password: string, report: unknown) {
+    const body = report && typeof report === "object" && !Array.isArray(report) ? report : {};
+    return this.gatewayHealth().accept(username, password, body);
+  }
+
+  gatewayPhoneHealth(slot: number) {
+    const phone = this.gatewayPhones().list().find((item) => item.slot === slot);
+    if (!phone) throw new GatewayPhoneError("That line has no gateway phone.", 404);
+    const snap = this.gatewayHealth().snapshot(slot);
+    return { ...snap, username: phone.username };
+  }
+
+  enqueueGatewayCommand(slot: number, command: string) {
+    return this.gatewayHealth().enqueue(slot, command);
   }
 
   createGatewayPhone(slot: number, transport: string) {
