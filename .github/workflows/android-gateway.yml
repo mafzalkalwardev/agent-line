@@ -52,7 +52,24 @@ jobs:
           chmod +x gradlew sip-pjsua2/native/build-pjsua2.sh
           export ANDROID_HOME="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           bash sip-pjsua2/native/build-pjsua2.sh
+      - name: Decode the CI signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_KEYSTORE_BASE64}" ]; then
+            echo "CI signing secret ANDROID_KEYSTORE_BASE64 is missing."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/gateway.jks"
+          test -s "${RUNNER_TEMP}/gateway.jks"
       - name: Assemble the debug APK
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/gateway.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew :app:assembleDebug --stacktrace || ./gradlew :app:assembleDebug --stacktrace --refresh-dependencies
       - name: Lint NewApi against minSdk 30
         run: ./gradlew :agentline:lint :voice-api:lint :gateway:lint :sip:lint :telephony:lintDebug :privileged:lintDebug :sip-pjsua2:lintDebug :app:lintDebug --stacktrace

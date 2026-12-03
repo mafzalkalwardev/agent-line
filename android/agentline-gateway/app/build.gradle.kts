@@ -3,6 +3,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+var ciSigningConfigured = false
+
 android {
     namespace = "io.github.sparkcyf.voicesipagent.app"
     compileSdk {
@@ -15,8 +17,8 @@ android {
             ?: "com.induswebagency.agentline.gateway"
         minSdk = 30
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.0.3"
+        versionCode = 13
+        versionName = "1.0.4"
         // Filter all transitive JNI libraries as well as PJSIP's own module outputs.
         ndk {
             //abiFilters += listOf("arm64-v8a", "x86_64")
@@ -28,6 +30,19 @@ android {
     // release APK is built unsigned.
     val signingProps = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
         .associateWith { providers.gradleProperty("vsa.signing.$it").orNull }
+    val ciStore = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    val ciStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    val ciAlias = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    val ciKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    val ciSigning = if (ciStore != null && ciStorePassword != null && ciAlias != null && ciKeyPassword != null) {
+        signingConfigs.create("ci") {
+            storeFile = file(ciStore)
+            storePassword = ciStorePassword
+            keyAlias = ciAlias
+            keyPassword = ciKeyPassword
+        }
+    } else null
+    ciSigningConfigured = ciSigning != null
     val releaseSigning = if (signingProps.values.all { it != null }) {
         signingConfigs.create("release") {
             storeFile = file(signingProps.getValue("storeFile")!!)
@@ -38,8 +53,11 @@ android {
     } else null
 
     buildTypes {
+        debug {
+            if (ciSigning != null) signingConfig = ciSigning
+        }
         release {
-            signingConfig = releaseSigning
+            signingConfig = releaseSigning ?: ciSigning
             optimization {
                 enable = true
             }
@@ -55,6 +73,14 @@ android {
     }
     packaging {
         resources.excludes += "META-INF/*.kotlin_module"
+    }
+}
+
+tasks.matching { it.name == "assembleDebug" || it.name == "assembleRelease" }.configureEach {
+    doFirst {
+        if (System.getenv("CI") == "true" && !ciSigningConfigured) {
+            throw GradleException("CI signing key is not configured.")
+        }
     }
 }
 

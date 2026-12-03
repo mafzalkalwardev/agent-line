@@ -276,8 +276,10 @@ class PjsipEndpoint(
         }
         val code = prm.code
         val ok = code / 100 == 2 && prm.expiration > 0
-        val s = if (ok) EndpointStatus(true, "registered (pjsua2, ${prm.expiration}s)")
-        else EndpointStatus(false, "register failed: $code ${prm.reason}")
+        if (ok) PjsuaLib.clearTlsNote()
+        val detail = if (ok) "registered (pjsua2, ${prm.expiration}s)"
+        else registrationFailureDetail(code, prm.reason, if (config.transport == SipTransport.TLS) PjsuaLib.lastTlsNote else null)
+        val s = EndpointStatus(ok, detail)
         if (s.ready != status.ready || !s.ready) log.info("registration: $code ${prm.reason}")
         // pjsip renews no sooner than 5 s after a response, which is what a grant this short gets.
         if (ok && s.ready != status.ready && prm.expiration < config.registerRefreshMarginSec + 5) {

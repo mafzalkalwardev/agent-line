@@ -73,8 +73,9 @@ type GatewayApp = {
 type GatewayInvite = { slot: number; username: string; expiresAt: string; url: string };
 type OneTimePassword = { slot: number; username: string; password: string; transport?: Transport };
 
-const SERVER = "89.168.127.135";
-const SIP_PORT = 5060;
+function sipPortFor(transport: Transport | undefined): string {
+  return transport === "tls" ? "5061" : "5060";
+}
 
 function errorText(error: unknown, fallback: string, conflictMessage = "This line is unavailable for that action. Refresh the list and try again."): string {
   if (error instanceof ApiError && error.status === 409) {
@@ -156,7 +157,7 @@ export function GatewayPhonesPage() {
   const [copiedInviteSlot, setCopiedInviteSlot] = useState<number | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [newSlot, setNewSlot] = useState(1);
-  const [newTransport, setNewTransport] = useState<Transport>("udp");
+  const [newTransport, setNewTransport] = useState<Transport>("tls");
   const [modalError, setModalError] = useState("");
   const [oneTimePassword, setOneTimePassword] = useState<OneTimePassword | null>(null);
   const [copied, setCopied] = useState(false);
@@ -285,6 +286,26 @@ export function GatewayPhonesPage() {
       setCopied(false);
     } catch (error) {
       setPageError(errorText(error, "Password could not be reset."));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function changeTransport(phone: GatewayPhone, transport: Transport) {
+    if (transport === phone.transport) return;
+    setBusy(`transport-${phone.slot}`);
+    setPageError("");
+    setNotice("");
+    try {
+      const result = await api<{ phone: GatewayPhone; url: string; expiresAt: string; username: string }>(`/api/admin/gateway-phones/${phone.slot}/transport`, {
+        method: "POST",
+        body: JSON.stringify({ transport }),
+      });
+      setPhones((current) => current.map((item) => item.slot === phone.slot ? { ...item, ...result.phone } : item));
+      setInviteBySlot((current) => ({ ...current, [phone.slot]: { slot: phone.slot, username: result.username, expiresAt: result.expiresAt, url: result.url } }));
+      setNotice(`Line ${phone.slot} now uses ${transport.toUpperCase()} on port ${sipPortFor(transport)}. A new invite link is ready.`);
+    } catch (error) {
+      setPageError(errorText(error, `Line ${phone.slot} could not switch to ${transport.toUpperCase()}.`));
     } finally {
       setBusy(null);
     }
@@ -477,7 +498,14 @@ export function GatewayPhonesPage() {
                   <th scope="row">Line {phone.slot} <span className="hint">(slot {phone.slot})</span></th>
                   <td className="gateway-username">{phone.username}</td>
                   <td>{phone.simNumber || <span className="hint">Not set</span>}</td>
-                  <td>{phone.transport.toUpperCase()}</td>
+                  <td>
+                    <label className="sr-only" htmlFor={`gateway-transport-${phone.slot}`}>Transport for line {phone.slot}</label>
+                    <select id={`gateway-transport-${phone.slot}`} value={phone.transport} disabled={rowBusy} onChange={(event) => void changeTransport(phone, event.target.value as Transport)}>
+                      <option value="tls">TLS</option>
+                      <option value="udp">UDP</option>
+                      <option value="tcp">TCP</option>
+                    </select>
+                  </td>
                   <td><Badge tone={phone.enabled ? "success" : "neutral"}>{phone.enabled ? "Enabled" : "Disabled"}</Badge></td>
                   <td><Badge tone={phone.registration === "registered" && phone.enabled ? "success" : "neutral"}>{phone.registration === "registered" && phone.enabled ? "Online" : "Offline"}</Badge></td>
                   <td><Badge tone={healthSummaryTone(phone.summary)}>{healthSummaryLabel(phone.summary)}</Badge></td>
@@ -571,7 +599,7 @@ export function GatewayPhonesPage() {
           </label>
           <label className="gateway-form-field">Transport
             <select value={newTransport} onChange={(event) => setNewTransport(event.target.value as Transport)}>
-              <option value="udp">UDP</option><option value="tcp">TCP</option><option value="tls">TLS</option>
+              <option value="tls">TLS</option><option value="udp">UDP</option><option value="tcp">TCP</option>
             </select>
           </label>
           {modalError ? <p className="error" role="alert">{modalError}</p> : null}
@@ -583,7 +611,8 @@ export function GatewayPhonesPage() {
         <div className="gateway-modal-body stack">
           <p className="warning-banner" role="note"><strong>You won’t see this password again.</strong> Copy it now and store it in your approved password manager. Closing this dialog clears it from the page.</p>
           <dl className="gateway-credentials">
-            <div><dt>Server</dt><dd>{SERVER}</dd></div><div><dt>Port</dt><dd>{SIP_PORT}</dd></div>
+            <div><dt>Port</dt><dd>{sipPortFor(oneTimePassword.transport)}</dd></div>
+            <div><dt>Server</dt><dd>The invite link carries the certificate hostname.</dd></div>
             <div><dt>Username</dt><dd>{oneTimePassword.username}</dd></div><div><dt>Line</dt><dd>{oneTimePassword.slot}</dd></div>
             {oneTimePassword.transport ? <div><dt>Transport</dt><dd>{oneTimePassword.transport.toUpperCase()}</dd></div> : null}
           </dl>

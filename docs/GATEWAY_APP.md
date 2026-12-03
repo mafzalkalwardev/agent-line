@@ -52,7 +52,22 @@ ufw status
 
 Oracle security list, inbound, same ports: TCP 443, UDP 5060, TCP 5060, TCP 5061, UDP 10000–10100. Do not open TCP 5038 (AMI) or TCP 8088.
 
-`ASTERISK_EXTERNAL_IP` is the Oracle public address. `PORTAL_PUBLIC_ORIGIN` is the `https://` URL written into invite links. Restart the portal process after the APK copy (`npm start` or the service manager already used on that host).
+`ASTERISK_EXTERNAL_IP` is the Oracle public address. `PORTAL_PUBLIC_ORIGIN` is the `https://` URL written into invite links. `ASTERISK_PUBLIC_HOST` is the name on the TLS certificate (`agentline.induswebagency.com` on this server). TLS phones are invited on port 5061. UDP and TCP stay on 5060. Restart the portal process after the APK copy (`npm start` or the service manager already used on that host).
+
+Pakistan ISP filters drop SIP payloads on UDP 5060 and TCP 5060. Gateway phones use TLS. After the portal is on this commit, on the VPS:
+
+```sh
+cd /opt/agent-line
+git pull
+npm ci
+npm test
+npm run build
+docker compose up -d --build
+sudo CERT_NAME=agentline.induswebagency.com bash scripts/install-asterisk-tls-cert.sh
+node scripts/fetch-gateway-apk.mjs
+```
+
+Then restart the portal the same way as the previous deploy. The cert script copies the nginx Let's Encrypt files to `asterisk/keys` (mounted at `/etc/asterisk/keys`), sets `asterisk` ownership, runs `pjsip reload`, and installs a certbot deploy hook that does that again on renew. It does not print the key. In the admin Gateway phones table, switch line 3 from UDP to TLS and send the new invite. The phone must be 1.0.4 or newer so it verifies that certificate with the system trust store.
 
 Confirm:
 

@@ -3,7 +3,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { renderGateway, renderInfinix } from "./asterisk-files";
-import { GatewayPhoneBook, buildProvisionUri, parseGatewayContacts, renderGatewayPhones } from "./gateway-phones";
+import { GatewayPhoneBook, buildProvisionUri, gatewaySipHost, gatewaySipPort, parseGatewayContacts, renderGatewayPhones } from "./gateway-phones";
 import { renderInvitePage } from "./gateway-invite-page";
 
 describe("renderGatewayPhones", () => {
@@ -20,6 +20,11 @@ describe("renderGatewayPhones", () => {
     expect(phones).toContain("direct_media=no");
     expect(phones).toContain("qualify_frequency=30");
     expect(phones).toContain("transport=transport-tcp");
+    expect(phones).not.toContain("media_encryption=");
+    const tls = renderGatewayPhones([{ slot: 3, username: "gw03", password: "phone-secret", transport: "tls" }]);
+    expect(tls).toContain("transport=transport-tls");
+    expect(tls).toContain("media_encryption=sdes");
+    expect(tls).toContain("media_encryption_optimistic=yes");
     expect(phones).toContain("context=from-gw");
     expect(phones).not.toContain("media_address=");
     expect(renderGatewayPhones([])).not.toContain("password=");
@@ -38,6 +43,7 @@ describe("gateway phone accounts", () => {
     const book = new GatewayPhoneBook(db, () => new Date("2026-12-03T12:00:00.000Z"));
     const created = book.create({ slot: 2 });
     expect(created.phone.username).toBe("gw02");
+    expect(created.phone.transport).toBe("tls");
     expect(created.phone.registration).toBe("unregistered");
     expect(created.password.length).toBeGreaterThan(16);
     expect(JSON.stringify(book.list())).not.toContain(created.password);
@@ -97,6 +103,9 @@ describe("gateway phone accounts", () => {
     const db = new Database(path.join(os.tmpdir(), `gw-invite-${process.pid}-${Date.now()}.db`));
     const book = new GatewayPhoneBook(db, () => new Date("2026-12-03T12:00:00.000Z"));
     const created = book.create({ slot: 7 });
+    expect(created.phone.transport).toBe("tls");
+    expect(book.setTransport(7, "udp").transport).toBe("udp");
+    expect(book.setTransport(7, "tls").transport).toBe("tls");
     const invite = book.createInvite({ slot: 7, host: "agentline.example", port: 5060 });
     expect(invite.path).toMatch(/^\/g\/[A-Za-z0-9_-]+$/);
     const page = book.invitePage(invite.token);
@@ -120,6 +129,10 @@ describe("gateway phone accounts", () => {
   });
 
   it("builds a link the phone parser can read", () => {
+    expect(gatewaySipPort("tls", {})).toBe(5061);
+    expect(gatewaySipPort("udp", {})).toBe(5060);
+    expect(gatewaySipHost("tls", ["89.168.127.135", "agentline.example"])).toBe("agentline.example");
+    expect(() => gatewaySipHost("tls", ["89.168.127.135"])).toThrow(/TLS certificate/);
     const uri = buildProvisionUri({
       host: "agentline.example",
       port: 5060,

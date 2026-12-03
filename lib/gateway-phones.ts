@@ -115,6 +115,33 @@ export function assertPublicHost(host: string): string {
   return name;
 }
 
+export function isIpLiteral(host: string): boolean {
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.startsWith("[");
+}
+
+function configuredPort(raw: string | undefined, fallback: number): number {
+  const port = Number(raw);
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : fallback;
+}
+
+/** UDP and TCP stay on 5060. TLS is 5061 unless ASTERISK_TLS_PORT overrides it. */
+export function gatewaySipPort(transport: string, env: NodeJS.ProcessEnv = process.env): number {
+  return assertTransport(transport) === "tls"
+    ? configuredPort(env.ASTERISK_TLS_PORT, 5061)
+    : configuredPort(env.ASTERISK_SIP_PORT, 5060);
+}
+
+/** TLS invites must name the certificate host. An IP will not match a public certificate. */
+export function gatewaySipHost(transport: string, candidates: string[]): string {
+  const hosts = candidates.map((item) => item.trim()).filter((item) => item && item !== "0.0.0.0");
+  if (assertTransport(transport) === "tls") {
+    const domain = hosts.find((item) => !isIpLiteral(item));
+    if (!domain) throw new GatewayPhoneError("Set ASTERISK_PUBLIC_HOST to the name on the TLS certificate.");
+    return assertPublicHost(domain);
+  }
+  return assertPublicHost(hosts[0] || "127.0.0.1");
+}
+
 export function buildProvisionUri(input: {
   host: string;
   port: number;
@@ -152,7 +179,7 @@ auth=${account.username}-auth
 identify_by=username
 disallow=all
 allow=ulaw,alaw
-dtmf_mode=rfc4733
+${account.transport === "tls" ? "media_encryption=sdes\nmedia_encryption_optimistic=yes\n" : ""}dtmf_mode=rfc4733
 direct_media=no
 rtp_symmetric=yes
 force_rport=yes
@@ -326,7 +353,7 @@ export class GatewayPhoneBook {
 
   create(input: { slot: number; transport?: string }): { phone: GatewayPhoneView; password: string } {
     const slot = assertGatewaySlot(input.slot);
-    const transport = assertTransport(input.transport ?? "udp");
+    const transport = assertTransport(input.transport ?? "tls");
     if (this.row(slot)) throw new GatewayPhoneError(`Line ${slot} already has a gateway phone.`, 409);
     const password = sipPassword();
     const stamp = this.now().toISOString();
@@ -352,6 +379,20 @@ export class GatewayPhoneBook {
       )
       .run(password, stamp, row.slot);
     return { slot: row.slot, username: row.username, password };
+  }
+
+  setTransport(slot: number, transport: string): GatewayPhoneView {
+    const target = assertGatewaySlot(slot);
+    this.requireRow(target);
+    const next = assertTransport(transport);
+    this.db.prepare("UPDATE gateway_phones SET transport = ?, updated_at = ? WHERE slot = ?").run(next, this.now().toISOString(), target);
+    return this.present(this.requireRow(target));
+  }
+
+  /** Transport for a still-valid provisioning token, without consuming it. */
+  transportForToken(token: string): GatewayTransport | undefined {
+    const row = this.findByToken(token.trim());
+    return row ? assertTransport(row.transport) : undefined;
   }
 
   setEnabled(slot: number, enabled: boolean): GatewayPhoneView {
@@ -411,15 +452,19 @@ export class GatewayPhoneBook {
     };
   }
 
-  redeem(token: string, host: string, port: number, simNumber = "", tlsVerify = false): RedeemedLine {
-    const raw = token.trim();
-    if (!/^[A-Za-z0-9_-]{16,128}$/.test(raw)) throw new GatewayPhoneError("That provisioning link is not valid.");
+  private findByToken(raw: string): PhoneRow | undefined {
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(raw)) return undefined;
     const hashed = hashToken(raw);
     const rows = this.db.prepare("SELECT * FROM gateway_phones WHERE token_hash IS NOT NULL").all() as PhoneRow[];
     const row = rows.find((item) => item.token_hash && hashesMatch(item.token_hash, hashed));
-    if (!row || !row.enabled || !row.token_expires_at || row.token_expires_at < this.now().toISOString()) {
-      throw new GatewayPhoneError("That provisioning link is not valid.");
-    }
+    if (!row || !row.enabled || !row.token_expires_at || row.token_expires_at < this.now().toISOString()) return undefined;
+    return row;
+  }
+
+  redeem(token: string, host: string, port: number, simNumber = "", tlsVerify = false): RedeemedLine {
+    const raw = token.trim();
+    const row = this.findByToken(raw);
+    if (!row) throw new GatewayPhoneError("That provisioning link is not valid.");
     const activated = row.activated_at ?? this.now().toISOString();
     const stamp = this.now().toISOString();
     this.db

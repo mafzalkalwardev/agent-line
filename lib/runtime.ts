@@ -1216,8 +1216,18 @@ export class Runtime {
     return this.gatewayHealth().enqueue(slot, command);
   }
 
+  gatewayPhoneTransport(slot: number) {
+    const phone = this.gatewayPhones().list().find((item) => item.slot === slot);
+    if (!phone) throw new GatewayPhoneError("That line has no gateway phone.", 404);
+    return phone.transport;
+  }
+
+  gatewayTransportForToken(token: string) {
+    return this.gatewayPhones().transportForToken(token);
+  }
+
   createGatewayPhone(slot: number, transport: string) {
-    const created = this.gatewayPhones().create({ slot, transport: transport || "udp" });
+    const created = this.gatewayPhones().create({ slot, transport: transport || "tls" });
     this.syncAsteriskFiles();
     void this.reloadPjsip();
     return created;
@@ -1235,6 +1245,14 @@ export class Runtime {
     this.syncAsteriskFiles();
     void this.reloadPjsip();
     return { phone };
+  }
+
+  setGatewayPhoneTransport(slot: number, transport: string, input: { host: string; port: number; httpsPort?: number }) {
+    const phone = this.gatewayPhones().setTransport(slot, transport);
+    this.syncAsteriskFiles();
+    void this.reloadPjsip();
+    const invite = this.gatewayPhones().createInvite({ slot, ...input });
+    return { phone, invite };
   }
 
   createGatewayInvite(slot: number, input: { host: string; port: number; httpsPort?: number }) {
@@ -1256,8 +1274,8 @@ export class Runtime {
     return ticket;
   }
 
-  redeemGatewayPhone(token: string, host: string, port: number) {
-    const redeemed = this.gatewayPhones().redeem(token, host, port, "", process.env.ASTERISK_TLS_VERIFY === "1");
+  redeemGatewayPhone(token: string, host: string, port: number, tlsVerify = false) {
+    const redeemed = this.gatewayPhones().redeem(token, host, port, "", tlsVerify);
     const sim = this.db.select().from(sims).where(eq(sims.slot, redeemed.slot)).get();
     this.syncAsteriskFiles();
     void this.reloadPjsip();

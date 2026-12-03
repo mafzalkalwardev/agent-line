@@ -15,4 +15,5 @@ services:
       - "10000-10100:10000-10100/udp"
     volumes:
       - ./asterisk/generated:/etc/asterisk/generated
+      - ./asterisk/keys:/etc/asterisk/keys
     restart: unless-stopped
