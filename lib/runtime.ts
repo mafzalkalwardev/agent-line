@@ -83,11 +83,6 @@ export class Runtime {
           role: "admin",
         });
       }
-      const demoPassword = process.env.DEMO_AGENT_PASSWORD;
-      if (demoPassword) {
-        this.insertUser({ username: "agent1", displayName: "Agent 1", password: demoPassword, role: "agent" });
-        this.insertUser({ username: "agent2", displayName: "Agent 2", password: demoPassword, role: "agent" });
-      }
     }
     if (this.db.select().from(sims).all().length === 0) {
       for (let slot = 1; slot <= 10; slot += 1) {
@@ -95,15 +90,23 @@ export class Runtime {
           .insert(sims)
           .values({
             slot,
-            e164: `+9230000000${String(slot).padStart(2, "0")}`,
-            dialPrefix: `${slot}*`,
+            e164: "",
+            dialPrefix: "",
             isPrimary: slot === 1,
           })
           .run();
       }
     }
     const mode = this.db.select().from(settings).where(eq(settings.key, "trunk_mode")).get();
-    if (!mode) this.db.insert(settings).values({ key: "trunk_mode", value: "simulate" }).run();
+    if (!mode) {
+      const gateway = gatewayConfig();
+      const defaultMode = gateway.host && gateway.username && gateway.password
+        ? "gateway"
+        : process.env.INFINIX_SIP_PASSWORD
+          ? "infinix"
+          : "gateway";
+      this.db.insert(settings).values({ key: "trunk_mode", value: defaultMode }).run();
+    }
     this.syncAsteriskFiles();
   }
 
@@ -124,7 +127,7 @@ export class Runtime {
   trunkMode(): TrunkMode {
     const row = this.db.select().from(settings).where(eq(settings.key, "trunk_mode")).get();
     if (row?.value === "gateway" || row?.value === "infinix") return row.value;
-    return "simulate";
+    return "gateway";
   }
 
   userFromToken(token: string | null): UserRow | null {
@@ -225,6 +228,16 @@ export class Runtime {
   async placeCall(user: UserRow, input: { number?: string; customerId?: number; confirmInternational?: boolean }) {
     if (user.role !== "agent") throw new HttpError(403, "forbidden", "Sign in as an agent to place a call.");
     if (!user.simSlot) throw new HttpError(400, "invalid", "An admin has not assigned a number to you.");
+    const mode = this.trunkMode();
+    if (mode === "gateway") {
+      const gateway = gatewayConfig();
+      if (!gateway.host || !gateway.username || !gateway.password) {
+        throw new HttpError(409, "gateway_not_configured", "An admin must configure the GSM gateway before calls can be placed.");
+      }
+    }
+    if (mode === "infinix" && !process.env.INFINIX_SIP_PASSWORD) {
+      throw new HttpError(409, "phone_not_configured", "An admin must configure the Infinix SIP account before calls can be placed.");
+    }
     const customer = input.customerId
       ? this.db.select().from(customers).where(eq(customers.id, input.customerId)).get()
       : undefined;
@@ -432,6 +445,15 @@ export class Runtime {
   saveTrunkMode(mode: string): TrunkMode {
     if (mode !== "simulate" && mode !== "gateway" && mode !== "infinix") {
       throw new HttpError(400, "invalid", "Trunk mode is simulate, infinix, or gateway.");
+    }
+    if (mode === "simulate" && process.env.NODE_ENV === "production") {
+      throw new HttpError(400, "invalid", "Simulation mode is available only in development.");
+    }
+    if (mode === "gateway") {
+      const gateway = gatewayConfig();
+      if (!gateway.host || !gateway.username || !gateway.password) {
+        throw new HttpError(400, "gateway_not_configured", "Enter the GSM gateway host, SIP username, and password before selecting this route.");
+      }
     }
     this.db.update(settings).set({ value: mode }).where(eq(settings.key, "trunk_mode")).run();
     this.syncAsteriskFiles();

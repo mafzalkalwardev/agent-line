@@ -17,7 +17,7 @@ Inbound. The gateway, or the simulate trunk, enters `from-gateway` or `sim-inbou
 
 Outbound. `POST /api/calls` canonicalizes the number. A `00` number returns a confirm prompt and does not originate. Otherwise `lib/sim-hunt` picks the primary SIM when it is idle, else the lowest idle slot. If every slot is busy the API returns lines-full and the button waits. On a free slot the portal inserts a call row and AMI-originates the agent’s endpoint into `click-to-call`, which dials `Local/...@simulate-trunk` or `PJSIP/<prefix><national>@gateway`. The dial string does not replace caller ID with any number other than the selected SIM. The gateway’s own SIM is the caller ID the customer sees.
 
-Trunk swap. `TRUNK_MODE` is `simulate` or `gateway`. Only the dial string changes. Agent pages keep the same components.
+Trunk mode is `infinix` or `gateway` in the operator interface. New databases default to the gateway route; actual calls are blocked until the selected real phone connection is configured. The simulator remains internal to development tests. Gateway mode currently targets one IP-based PJSIP peer; per-SIM outbound routing is the saved SIM dial prefix plus the national number. A box requiring per-port SIP registrations or vendor-specific management needs an adapter. See `docs/GSM_GATEWAY_QUICKSTART.md`.
 
 ## Data store
 

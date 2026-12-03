@@ -192,6 +192,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
     }
     if (path === "admin/simulate" && method === "POST") {
       requireAdmin(user);
+      if (process.env.NODE_ENV === "production") throw new HttpError(404, "not_found", "That path does not exist.");
       const body = await readJson(request);
       const placed = await runtime.simulateInbound(Number(body.slot), str(body, "callerNumber"));
       return json(placed, 201);

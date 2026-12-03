@@ -37,7 +37,7 @@ export function initialBoard(count = 10): BoardChannel[] {
   return Array.from({ length: count }, (_, index) => ({
     slot: index + 1,
     e164: "",
-    dialPrefix: `${index + 1}*`,
+    dialPrefix: "",
     isPrimary: index === 0,
     state: "idle",
     agentName: null,

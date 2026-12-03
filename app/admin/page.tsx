@@ -6,7 +6,7 @@ import { AdminPortal } from "@/components/admin-portal";
 import { api, type AgentUser, type Channel } from "@/components/api";
 import { useAgent } from "@/components/providers";
 
-type TrunkMode = "simulate" | "gateway" | "infinix";
+type TrunkMode = "gateway" | "infinix";
 
 interface GatewayForm {
   host: string;
@@ -17,7 +17,7 @@ interface GatewayForm {
   infinix?: { username: string; host: string; port: string; ready: boolean };
 }
 
-const blankGateway: GatewayForm = { host: "", port: "5060", username: "", passwordSet: false, trunkMode: "simulate" };
+const blankGateway: GatewayForm = { host: "", port: "5060", username: "", passwordSet: false, trunkMode: "gateway" };
 const blankAgent = { username: "", displayName: "", password: "", simSlot: "" };
 
 export default function AdminPage() {
@@ -25,8 +25,6 @@ export default function AdminPage() {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [gateway, setGateway] = useState<GatewayForm>(blankGateway);
   const [password, setPassword] = useState("");
-  const [caller, setCaller] = useState("03001234567");
-  const [slot, setSlot] = useState(1);
   const [agentForm, setAgentForm] = useState(blankAgent);
   const [agents, setAgents] = useState<AgentUser[]>([]);
   const [loading, setLoading] = useState(true);
@@ -52,7 +50,6 @@ export default function AdminPage() {
       setChannels(lineData.channels);
       setGateway(gatewayData);
       setAgents(agentData.agents);
-      setSlot((current) => lineData.channels.some((line) => line.slot === current) ? current : lineData.channels[0]?.slot ?? 1);
     } catch (error) {
       if (mounted.current && request === requestId.current) setLoadError(error instanceof Error ? error.message : "Admin data could not be loaded.");
     } finally {
@@ -168,10 +165,6 @@ export default function AdminPage() {
     }
   }
 
-  const saveTestCall = () => runAction("simulate", async () => {
-    await api("/api/admin/simulate", { method: "POST", body: JSON.stringify({ slot, callerNumber: caller }) });
-  }, `Simulated incoming call started on line ${slot}.`);
-
   return (
     <main className="desk admin-desk admin-layout">
       <section className="admin-title panel stack">
@@ -253,7 +246,7 @@ export default function AdminPage() {
       <section className="panel stack admin-section" id="trunk">
         <div><p className="eyebrow">PBX connection</p><h2 className="display">Phone connection</h2><p className="hint">Choose where Asterisk sends calls. SIP credentials remain on the server.</p></div>
         <fieldset className="trunk-options"><legend>Call route</legend>
-          {([ ["simulate", "Simulation", "Test the desk without dialing a GSM phone."], ["infinix", "Infinix phone", "Use the connected dual-SIM Android phone."], ["gateway", "GSM gateway", "Use a SIP-connected GSM gateway."]] as const).map(([value, title, detail]) => (
+          {([ ["infinix", "Infinix phone", "Use the connected dual-SIM Android phone."], ["gateway", "GSM gateway", "Use a SIP-connected GSM gateway."]] as const).map(([value, title, detail]) => (
             <label className={`trunk-option ${gateway.trunkMode === value ? "selected" : ""}`} key={value}>
               <input type="radio" name="trunk-mode" value={value} checked={gateway.trunkMode === value} disabled={Boolean(busy)} onChange={() => setGateway({ ...gateway, trunkMode: value })} />
               <span><strong>{title}</strong><small>{detail}</small></span>
@@ -261,27 +254,15 @@ export default function AdminPage() {
           ))}
         </fieldset>
         <div className="gateway-fields">
-          <label className="stack">Gateway host<input autoComplete="off" value={gateway.host} disabled={Boolean(busy)} onChange={(event) => setGateway({ ...gateway, host: event.target.value })} placeholder="192.168.1.20" /></label>
+          <label className="stack">Gateway LAN IP or host<input autoComplete="off" value={gateway.host} disabled={Boolean(busy)} onChange={(event) => setGateway({ ...gateway, host: event.target.value })} placeholder="192.168.1.20" /></label>
           <label className="stack">SIP port<input inputMode="numeric" value={gateway.port} disabled={Boolean(busy)} onChange={(event) => setGateway({ ...gateway, port: event.target.value.replace(/\D/g, "").slice(0, 5) })} placeholder="5060" /></label>
           <label className="stack">SIP username<input autoComplete="off" value={gateway.username} disabled={Boolean(busy)} onChange={(event) => setGateway({ ...gateway, username: event.target.value })} /></label>
           <label className="stack">SIP password<input type="password" autoComplete="new-password" value={password} disabled={Boolean(busy)} onChange={(event) => setPassword(event.target.value)} placeholder={gateway.passwordSet ? "Set · leave blank to keep" : "Not set"} /></label>
         </div>
         <p className="secret-status">Gateway password: {gateway.passwordSet ? "configured" : "not configured"}. It is never sent back to this page.</p>
+        <p className="hint">This profile connects Asterisk to one IP-based SIP peer. Each SIM uses its saved dial prefix to select a modem on the box. A box that requires per-SIM SIP registrations needs a gateway-specific adapter.</p>
         <button className="primary" type="button" disabled={Boolean(busy) || loading} onClick={() => void saveGateway()}>{busy === "save-gateway" ? "Saving connection…" : "Save phone connection"}</button>
 
-        <details className="setup-details">
-          <summary>Infinix setup and test tools</summary>
-          <div className="stack setup-content">
-            <p>Line 1 uses the phone’s first SIM and line 2 its second SIM. Assign those two lines to agents and choose Infinix phone above.</p>
-            <p>Phone SIP account: <strong>{gateway.infinix?.username || "infinix"}</strong> at <strong>{gateway.infinix?.host || "Asterisk host"}:{gateway.infinix?.port || "5060"}</strong>. Password {gateway.infinix?.ready ? "is configured on the server" : "is not configured"}; it is not returned to the browser.</p>
-            <p>For a controlled test, this tool places a simulated incoming call through Asterisk; it does not dial a customer’s GSM number.</p>
-            <div className="test-call-form">
-              <label className="stack">Test line<select value={slot} disabled={Boolean(busy) || channels.length === 0} onChange={(event) => setSlot(Number(event.target.value))}>{channels.map((line) => <option key={line.slot} value={line.slot}>Line {line.slot} · {line.e164 || "No number"}</option>)}</select></label>
-              <label className="stack">Test caller number<input inputMode="tel" value={caller} disabled={Boolean(busy)} onChange={(event) => setCaller(event.target.value)} /></label>
-              <button type="button" disabled={Boolean(busy) || loading || !caller.trim()} onClick={() => void saveTestCall()}>{busy === "simulate" ? "Starting test…" : "Start simulated call"}</button>
-            </div>
-          </div>
-        </details>
       </section>
 
       <section className="admin-section" id="reports"><AdminPortal /></section>
