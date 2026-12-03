@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import http from "node:http";
 import net from "node:net";
 import { formatUuid } from "./audio-id";
-import { AUDIO_KIND, FRAME_BYTES, UUID_KIND, decodePackets, encodePacket, silenceFrame } from "./audio-packet";
+import { AUDIO_KIND, FRAME_BYTES, HANGUP_KIND, UUID_KIND, decodePackets, encodePacket, silenceFrame } from "./audio-packet";
 
 const AUDIO_PORT = 9092;
 const BROWSER_PORT = 9093;
@@ -67,6 +67,21 @@ function bytes(input: Buffer | string | Uint8Array): Buffer {
   return (typeof input === "string" ? Buffer.from(input) : Buffer.from(input)) as Buffer;
 }
 
+/**
+ * A newer AudioSocket (the answered Infinix leg) took this call's audio.
+ * Hang the older one up cleanly. Leaving it open but no longer pumped makes
+ * Asterisk's AudioSocket hit its 2 s idle timeout and hang up its channel,
+ * which drops the whole call about 3 s after pickup.
+ */
+export function releaseAsterisk(socket: net.Socket): void {
+  if (socket.destroyed) return;
+  try {
+    socket.end(encodePacket(HANGUP_KIND, Buffer.alloc(0)));
+  } catch {
+    socket.destroy();
+  }
+}
+
 function attachAsterisk(socket: net.Socket): void {
   let buffer = Buffer.alloc(0);
   let uuid = "";
@@ -78,7 +93,9 @@ function attachAsterisk(socket: net.Socket): void {
       if (!uuid && packet.type === UUID_KIND && packet.payload.length >= 16) {
         uuid = formatUuid(packet.payload);
         const room = roomFor(uuid);
+        const previous = room.asterisk;
         room.asterisk = socket;
+        if (previous && previous !== socket) releaseAsterisk(previous);
         startPump(room);
         console.log(`phone audio ${uuid}`);
         continue;

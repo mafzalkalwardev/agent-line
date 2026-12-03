@@ -14,6 +14,7 @@ import { gatewayConfig, loadLocalEnv } from "./env";
 import { issuePassword } from "./line-users";
 import { normalizeCallInstant } from "./call-instant";
 import { infinixRegistered } from "./infinix-registration";
+import { lineSignalFromDialStatus, mergeLineSignal, type LineSignal, type LineSignalState } from "./line-signal";
 import { parseNumber } from "./numbers";
 import { originateFields, planOutbound, simulateExtension, type TrunkMode } from "./outbound";
 import {
@@ -58,6 +59,7 @@ export class Runtime {
   amiState: "down" | "up" = "down";
   issuedPasswords = new Map<number, string>();
   private shopPhoneRegistered: boolean | null = null;
+  private lineSignals = new Map<number, LineSignal>();
   private shopPhoneCheckedAt = 0;
 
   constructor(db?: AppDb) {
@@ -122,6 +124,7 @@ export class Runtime {
       ami: this.amiState,
       trunkMode,
       shopPhoneRegistered: trunkMode === "infinix" ? this.readShopPhoneRegistered() : null,
+      lineSignals: [...this.lineSignals.values()],
       now: new Date().toISOString(),
     };
   }
@@ -741,7 +744,25 @@ export class Runtime {
       note: call.note,
       agent: agent ? this.present(agent) : null,
       customer: customer ? publicCustomer(customer) : null,
+      lineSignal: this.lineSignals.get(call.id)?.state ?? null,
     };
+  }
+
+  /** Record what the shop phone line is doing so the desk can play ringback/busy tones. */
+  private noteLineSignal(callId: number | null | undefined, state: LineSignalState | null): void {
+    if (!callId || !state) return;
+    const previous = this.lineSignals.get(callId)?.state;
+    const next = mergeLineSignal(previous, state);
+    if (next === previous) return;
+    this.lineSignals.delete(callId);
+    this.lineSignals.set(callId, { callId, state: next, at: new Date().toISOString() });
+    while (this.lineSignals.size > 20) {
+      const oldest = this.lineSignals.keys().next().value;
+      if (oldest === undefined) break;
+      this.lineSignals.delete(oldest);
+    }
+    console.log(`call ${callId} line ${next}`);
+    this.publish();
   }
 
   private finishCall(id: number, disposition?: string, note?: string, customerId?: number, drop = false): void {
@@ -892,6 +913,19 @@ export class Runtime {
     if (frame.Event === "UserEvent" && frame.UserEvent === "SimReport" && frame.Direction === "inbound") {
       const callId = this.noteInbound(frame.Slot, frame.Caller);
       if (callId && frame.Channel) this.liveChannels.set(callId, frame.Channel);
+      return;
+    }
+    if (frame.Event === "UserEvent" && frame.UserEvent === "LineDialResult") {
+      const callId = frame.AudioId ? callIdFromUuid(frame.AudioId) : null;
+      this.noteLineSignal(callId, lineSignalFromDialStatus(frame.DialStatus));
+      return;
+    }
+    if (frame.Event === "Newstate" && frame.ChannelStateDesc === "Ringing" && sipUser(frame.Channel) === "infinix") {
+      // The phone sent SIP 180: the GSM callee is really ringing now.
+      const slot = this.board.find(
+        (channel) => channel.state === "ringing" && channel.direction === "outbound" && channel.callId,
+      );
+      this.noteLineSignal(slot?.callId, "ringing");
       return;
     }
     if (frame.Event === "Newstate" && frame.ChannelStateDesc === "Up") {
@@ -1093,6 +1127,7 @@ export class Runtime {
       agentName: agent?.displayName ?? "Agent",
       agentUsername: agent?.sipUsername ?? "",
     });
+    this.noteLineSignal(slot.callId, "answered");
     this.publish();
   }
 

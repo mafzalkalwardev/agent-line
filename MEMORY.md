@@ -20,6 +20,10 @@
 - 2026-12-02 — The Infinix X697 / Android 11 also fails on Voice SIP Agent 0.4.3 built-in 8 kHz: four `Cannot create AudioRecord` errors after cellular answer, then app ends the leg with `NETWORK_ERROR`. Device check confirmed app 0.4.3, Shizuku 13.5.4, built-in stack, Direct telephony, audioReady, earpiece mute off. Call redirection requires Android 13+; no more calls on this unchanged handset path. Prefer a tested GSM/SIP gateway or another handset whose cellular tap is verified.
 - 2026-12-02 — `line-call` and `line-hold` must not have an absolute connected-call timer; `TIMEOUT(absolute)=0` disables that cap. The browser Hang up API waits for Asterisk's line channels to clear before completing the call record and UI. Pushed as `ab9b5dd`; still deploy and verify live before closing #7.
 
+- 2026-12-03 — "Drops ~3 s after pickup" on the Infinix matches Voice SIP Agent 0.4.3 `CellularLeg.openAudio`: after the GSM callee answers it retries the call-audio tap 4 times (300+600+900+1200 ms = 3.0 s) and then `abortAudio("audio setup failed")` hangs up with NETWORK_ERROR. That is the phone app, not Asterisk; confirm with the app log (`cell N audio open failed … retry 1..4`, `audio unavailable`). No relay or dialplan change can fix a handset whose call-audio tap will not open.
+- 2026-12-03 — Never loop AudioSocket on the originate Local leg (`line-hold`). If it ever runs (early media), it and `infinix-media` share one AUDIO_ID; the audio server now hangs the older socket up cleanly instead of leaving it unpumped, because an idle AudioSocket hangs its channel up after 2 s and takes the answered call with it.
+- 2026-12-03 — Voice SIP Agent does not implement early media (its README says so; 180 has no SDP), so the browser cannot hear the network's real ringback or busy tone. The desk plays ringback only after the phone's SIP 180 (`Newstate Ringing` on PJSIP/infinix) and plays a busy or unreachable tone from `UserEvent LineDialResult` (Dial `DIALSTATUS`).
+
 ## Stack
 
 - Next.js App Router, React, GSAP, and Framer Motion — the free-stack default for a web app, and the PRD already names Next.js.

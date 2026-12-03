@@ -1,3 +1,4 @@
+import type { LineSignalState } from "@/lib/line-signal";
 export interface AgentUser {
   id: number;
   username: string;
@@ -41,6 +42,8 @@ export interface CallRecord {
   note: string;
   agent: AgentUser | null;
   customer: Customer | null;
+  /** Shop phone line state for tones; absent on older servers. */
+  lineSignal?: LineSignalState | null;
 }
 
 export { ApiError, type ApiRequestInit } from "@/lib/api-client";

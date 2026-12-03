@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
 import { hangupFailureMessage } from "@/lib/desk-errors";
 import { instantCallFailureHint, isInstantFailedOutbound } from "@/lib/instant-call-failure";
+import { lineSignalMessage, toneForSignal, type LineSignal, type LineSignalState } from "@/lib/line-signal";
 import { formatTalk, talkSeconds } from "@/lib/stats";
 import { initialDeskFlow, reduceDeskFlow, selectActiveCall, selectCallStage } from "@/lib/desk-flow";
 import { ApiError, api, type CallRecord, type Channel, type Customer } from "./api";
@@ -79,6 +80,7 @@ export function Desk() {
   const [pbx, setPbx] = useState<PbxState>("connecting");
   const [trunkMode, setTrunkMode] = useState<string | null>(null);
   const [shopPhoneRegistered, setShopPhoneRegistered] = useState<boolean | null>(null);
+  const [lineSignals, setLineSignals] = useState<Record<number, LineSignalState>>({});
   const actionLock = useRef(false);
   const lastDialCallId = useRef<number | null>(null);
   const dialInputRef = useRef<HTMLInputElement>(null);
@@ -91,6 +93,7 @@ export function Desk() {
     prime: primeCallAudio,
     startRingback,
     stopRingback,
+    playEndTone,
   } = browserAudio;
   const readyRef = useRef(flow.ready);
 
@@ -139,7 +142,11 @@ export function Desk() {
           ami?: "up" | "down";
           trunkMode?: string;
           shopPhoneRegistered?: boolean | null;
+          lineSignals?: LineSignal[];
         };
+        if (payload.lineSignals) {
+          setLineSignals(Object.fromEntries(payload.lineSignals.map((signal) => [signal.callId, signal.state])));
+        }
         if (payload.channels) {
           receivedSnapshot = true;
           dispatch({ type: "channels.sync", channels: payload.channels });
@@ -273,9 +280,19 @@ export function Desk() {
     if (id === null) return;
     const call = flow.calls.find((row) => row.id === id);
     if (!call?.endedAt) return;
-    if (isInstantFailedOutbound(call)) setMessage(instantCallFailureHint(trunkMode));
+    const signal = lineSignals[id] ?? call.lineSignal ?? undefined;
+    const tone = toneForSignal(signal);
+    if (tone === "busy" || tone === "unreachable") {
+      // Voice SIP Agent does not pass the network's own busy tone through.
+      playEndTone(tone);
+      setMessage(lineSignalMessage(signal));
+    } else if (signal === "no_answer") {
+      setMessage(lineSignalMessage(signal));
+    } else if (isInstantFailedOutbound(call)) {
+      setMessage(instantCallFailureHint(trunkMode));
+    }
     lastDialCallId.current = null;
-  }, [flow.calls, trunkMode]);
+  }, [flow.calls, trunkMode, lineSignals, playEndTone]);
 
   useEffect(() => {
     if (stage !== "reconciling") {
@@ -319,14 +336,22 @@ export function Desk() {
     };
   }, [hearId, listenCall, stopCallAudio, stopRingback]);
 
+  const liveSignal = live ? (lineSignals[live.id] ?? live.lineSignal ?? undefined) : undefined;
+  // Infinix: ring only once the phone reports SIP 180 (the callee is really
+  // ringing) and stop on answer. Other trunks keep ringing while dialing.
+  const ringNow =
+    stage === "incoming" ||
+    (stage === "dialing" && (trunkMode !== "infinix" || liveSignal === "ringing"));
   useEffect(() => {
-    if (stage === "dialing" || stage === "incoming") {
-      primeCallAudio();
+    if (stage === "dialing" || stage === "incoming") primeCallAudio();
+  }, [stage, primeCallAudio]);
+  useEffect(() => {
+    if (ringNow) {
       startRingback();
       return () => stopRingback();
     }
-    if (stage !== "active") stopRingback();
-  }, [stage, primeCallAudio, startRingback, stopRingback]);
+    if (stage !== "active" || liveSignal === "answered") stopRingback();
+  }, [ringNow, stage, liveSignal, startRingback, stopRingback]);
 
   async function dial(confirmInternational = false) {
     const number = digits.trim();

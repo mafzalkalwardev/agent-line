@@ -1,3 +1,4 @@
+export const HANGUP_KIND = 0x00;
 export const AUDIO_KIND = 0x10;
 export const UUID_KIND = 0x01;
 export const FRAME_BYTES = 320;
