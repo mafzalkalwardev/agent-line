@@ -6,6 +6,7 @@ and TCP 22 is open. Leave this process running.
 """
 import argparse
 import os
+import re
 import shutil
 import socket
 import struct
@@ -19,7 +20,7 @@ HEAD = struct.Struct("!BHHH")
 PBX_IPS = (b"89.168.127.135", b"10.0.0.22", b"127.0.0.1")
 PHONE = "192.168.1.9"
 UPDATE_URL = "https://agentline.89.168.127.135.nip.io/phone/sip-bridge.py"
-BRIDGE_BUILD = "2026-12-02-hold5"
+BRIDGE_BUILD = "2026-12-03-hold6"
 
 
 def lan_ip():
@@ -377,6 +378,114 @@ def adb_quote(password, lan):
     broadcast(["--es", "op", "status"])
 
 
+VSA_PACKAGE = "io.github.sparkcyf.voicesipagent"
+VSA_RECEIVER = VSA_PACKAGE + "/" + VSA_PACKAGE + ".app.AdbControlReceiver"
+SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+SHIZUKU_START = "/storage/emulated/0/Android/data/moe.shizuku.privileged.api/start.sh"
+
+
+def adb_run(adb, *args, timeout=25):
+    try:
+        result = subprocess.run([adb, *args], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"error: {exc}"
+    return ((result.stdout or "") + (result.stderr or "")).strip()
+
+
+def vsa_op(adb, *args):
+    return adb_run(adb, "shell", "am", "broadcast", "-n", VSA_RECEIVER, "--es", "op", *args)
+
+
+def package_version(adb, package):
+    out = adb_run(adb, "shell", "dumpsys", "package", package)
+    for line in out.splitlines():
+        if "versionName=" in line:
+            return line.strip()
+    return "not installed"
+
+
+def phone_reset(password, lan, restart_shizuku=False, sip_stack=None, report=None):
+    """Put the phone back into the state calls last stayed up in, then check it.
+
+    Voice SIP Agent hangs the GSM call up ~3 s after answer when it cannot open
+    the call-audio tap (4 retries: 300+600+900+1200 ms). The combination the app
+    README and our first fix (54b081b) found working: Shizuku running, Direct
+    telephony (audio_method 2), earpiece mute off, a fresh app process, and
+    takeover re-enabled. Only run this when no call is up: it restarts the app.
+    """
+    adb = shutil.which("adb")
+    if not adb:
+        print("[phone] adb not found. Install Google platform-tools and add it to PATH,", flush=True)
+        print("[phone] then plug the phone in by USB with USB debugging allowed.", flush=True)
+        return False
+    devices = [line for line in adb_run(adb, "devices").splitlines()[1:] if line.strip().endswith("device")]
+    if not devices:
+        print("[phone] no phone on adb. Plug in USB, unlock it, and tap Allow USB debugging.", flush=True)
+        return False
+    log = []
+
+    def note(label, text):
+        text = (text or "").strip()
+        print(f"[phone] {label}: {text}", flush=True)
+        log.append(f"{label}: {text}")
+
+    note("android", adb_run(adb, "shell", "getprop", "ro.build.version.release"))
+    note("model", adb_run(adb, "shell", "getprop", "ro.product.model"))
+    note("voice sip agent", package_version(adb, VSA_PACKAGE))
+    note("shizuku", package_version(adb, SHIZUKU_PACKAGE))
+    before = vsa_op(adb, "status")
+    note("status before", before)
+    if restart_shizuku or "shizuku=CONNECTED" not in before:
+        # Shizuku stops on every reboot. Over USB adb its own start script works.
+        note("shizuku start", adb_run(adb, "shell", "sh", SHIZUKU_START, timeout=60)[-400:])
+        time.sleep(2)
+    # A fresh app process drops a call-audio helper left stuck by an earlier call.
+    adb_run(adb, "shell", "am", "force-stop", VSA_PACKAGE)
+    time.sleep(1)
+    adb_run(adb, "shell", "monkey", "-p", VSA_PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
+    time.sleep(5)
+    if sip_stack:
+        note("sip stack", vsa_op(adb, "sip-stack", "--es", "stack", sip_stack))
+    adb_quote(password, lan)
+    # The first build that kept calls up toggled takeover after provisioning so
+    # Telecom re-binds the gateway. Safe here because no call is up.
+    vsa_op(adb, "takeover", "--ez", "on", "false")
+    time.sleep(1)
+    vsa_op(adb, "takeover", "--ez", "on", "true")
+    time.sleep(3)
+    after = vsa_op(adb, "status")
+    note("status after", after)
+    problems = []
+    if "shizuku=CONNECTED" not in after:
+        problems.append("Shizuku is not connected: open Shizuku on the phone and tap Start, then open Voice SIP Agent once.")
+    if "audio_method=2" not in after:
+        problems.append("Direct telephony did not stick: set Cellular audio = Direct telephony in Voice SIP Agent.")
+    if "audioReady=true" not in after:
+        problems.append("Call audio access is not ready: check Shizuku and the app's Phone/Microphone permissions.")
+    if "sip=ready" not in after:
+        problems.append("SIP is not registered yet: keep this window open and check again in a minute.")
+    # Wi-Fi calling sends the call over IMS (audio mode 3) and the app hangs up a few seconds after answer.
+    note("wifi calling (1 = on)", adb_run(adb, "shell", "settings", "get", "global", "wfc_ims_enabled"))
+    note("shell record permission", adb_run(adb, "shell", "appops", "get", "com.android.shell", "RECORD_AUDIO"))
+    if problems:
+        for problem in problems:
+            print("[phone] FIX: " + problem, flush=True)
+    else:
+        print("[phone] OK: Shizuku, Direct telephony, earpiece unmuted, SIP ready.", flush=True)
+    if report:
+        lines = adb_run(adb, "logcat", "-d", "-t", "600", "-s", "VoiceSipAgent:*", timeout=40)
+        try:
+            with open(report, "w", encoding="utf-8") as handle:
+                handle.write(f"bridge build {BRIDGE_BUILD}\n")
+                handle.write("\n".join(log))
+                handle.write("\n\nproblems:\n" + ("\n".join(problems) or "none") + "\n")
+                handle.write("\n--- recent Voice SIP Agent log ---\n" + lines + "\n")
+            print(f"[phone] wrote {report} (has dialed numbers; share it privately)", flush=True)
+        except OSError as exc:
+            print(f"[phone] could not write {report}: {exc}", flush=True)
+    return not problems
+
+
 def open_windows_firewall():
     """Let the phone's SIP and RTP reach this laptop.
 
@@ -451,6 +560,12 @@ def maybe_self_update():
         with urllib.request.urlopen(UPDATE_URL, timeout=8) as resp:
             remote = resp.read()
         local = open(path, "rb").read()
+        match = re.search(rb'BRIDGE_BUILD = "([^"]+)"', remote or b"")
+        remote_build = match.group(1).decode("ascii", "ignore") if match else ""
+        # Never let an older desk copy overwrite a newer local file (e.g. a fix
+        # downloaded from GitHub before the desk is redeployed).
+        if remote_build and remote_build <= BRIDGE_BUILD:
+            return
         if remote and remote != local and b"def rewrite_for_phone" in remote:
             open(path, "wb").write(remote)
             print("updated sip-bridge.py from desk; restarting", flush=True)
@@ -464,6 +579,14 @@ def main():
     parser.add_argument("--key", required=True)
     parser.add_argument("--no-update", action="store_true")
     parser.add_argument("--no-firewall", action="store_true")
+    parser.add_argument(
+        "--phone-only",
+        action="store_true",
+        help="re-apply the working phone settings over adb, print a check, and exit (no desk link)",
+    )
+    parser.add_argument("--restart-shizuku", action="store_true", help="restart Shizuku over USB adb first")
+    parser.add_argument("--sip-stack", choices=("pjsua2", "builtin"), help="also switch Voice SIP Agent's SIP stack")
+    parser.add_argument("--diag", metavar="FILE", help="save the phone check and recent Voice SIP Agent log to FILE")
     args = parser.parse_args()
     if not args.no_update:
         maybe_self_update()
@@ -475,6 +598,9 @@ def main():
         raise SystemExit(f"This computer's route to the phone is {lan}, not the 192.168.1.x Wi-Fi")
     print(f"laptop address {lan}", flush=True)
     print(f"bridge build {BRIDGE_BUILD}", flush=True)
+    if args.phone_only:
+        ok = phone_reset(password, lan, args.restart_shizuku, args.sip_stack, args.diag)
+        raise SystemExit(0 if ok else 1)
     fix_key(args.key)
     if not args.no_firewall:
         open_windows_firewall()
@@ -489,7 +615,12 @@ def main():
             client = Client(lan)
             if not provisioned:
                 provisioned = True
-                threading.Thread(target=adb_quote, args=(password, lan), daemon=True).start()
+                # Startup only: no call can be up through a bridge that just started.
+                threading.Thread(
+                    target=phone_reset,
+                    args=(password, lan, args.restart_shizuku, args.sip_stack, args.diag),
+                    daemon=True,
+                ).start()
             client.run(sock)
         except SystemExit as exc:
             print(exc, flush=True)

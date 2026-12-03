@@ -21,6 +21,7 @@ export function useCallAudio(): {
   listen: (callId: number) => Promise<void>;
   startRingback: () => void;
   stopRingback: () => void;
+  playEndTone: (kind: "busy" | "unreachable") => void;
   stop: () => void;
 } {
   const [status, setStatus] = useState("");
@@ -33,6 +34,7 @@ export function useCallAudio(): {
   const micStop = useRef<(() => void) | null>(null);
   const ringbackStop = useRef<(() => void) | null>(null);
   const heardLiveAudio = useRef(false);
+  const toneContextRef = useRef<AudioContext | null>(null);
 
   const context = useCallback(() => {
     const Ctor = audioCtor();
@@ -147,7 +149,43 @@ export function useCallAudio(): {
     [closeSocket, context, stopRingback],
   );
 
-  return { status, soundOn, prime, listen, startRingback, stopRingback, stop };
+  // Busy/unreachable play after the call has ended, when stop() has already
+  // closed the call's AudioContext, so they use their own short-lived one.
+  const playEndTone = useCallback((kind: "busy" | "unreachable") => {
+    const Ctor = audioCtor();
+    if (!Ctor) return;
+    void toneContextRef.current?.close();
+    const tone = new Ctor();
+    toneContextRef.current = tone;
+    const seconds = playCadence(tone, kind === "busy" ? 0.5 : 0.25, kind === "busy" ? 4 : 8);
+    window.setTimeout(() => {
+      if (toneContextRef.current === tone) toneContextRef.current = null;
+      void tone.close();
+    }, seconds * 1000 + 300);
+  }, []);
+
+  return { status, soundOn, prime, listen, startRingback, stopRingback, playEndTone, stop };
+}
+
+/** Busy (0.5 s on/off) or unreachable/reorder (0.25 s on/off) at 480+620 Hz. Returns length in seconds. */
+function playCadence(context: AudioContext, step: number, cycles: number): number {
+  const gain = context.createGain();
+  gain.gain.value = 0.12;
+  gain.connect(context.destination);
+  void context.resume();
+  const start = context.currentTime + 0.05;
+  for (let cycle = 0; cycle < cycles; cycle += 1) {
+    const on = start + cycle * step * 2;
+    for (const freq of [480, 620]) {
+      const osc = context.createOscillator();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      osc.connect(gain);
+      osc.start(on);
+      osc.stop(on + step);
+    }
+  }
+  return cycles * step * 2;
 }
 
 /** Classic ringback: ~1s tone, ~3s pause (loops until stop). */
