@@ -292,11 +292,15 @@ internal class PjsipCall(
             transition(LegState.ENDED, cause)
             log.info("call $id media ${port.stats()}")
         } finally {
-            PjsuaLib.post {
+            // Never delete a Call inside its own director callback. A provisioning restart is not
+            // inside that callback, so the wrapper is freed before the account is destroyed.
+            owner.deferNativeRelease {
                 try { am?.delete() } finally {
                     try { cp?.delete() } finally { c?.delete() }
                 }
             }
+            if (owner.inPjsuaCallback == 0) owner.flushNativeReleases()
+            else PjsuaLib.post { owner.flushNativeReleases() }
         }
     }
 
@@ -329,10 +333,15 @@ internal class PjsipCall(
     }
 
     private fun callback(name: String, body: () -> Unit) {
-        PjsuaGuard.guard({ t ->
-            log.warn("pjsua callback $name failed", t)
-            if (name == "onCallState" && state != LegState.ENDED) finish(localCause ?: HangupCause.NETWORK_ERROR)
-        }, body)
+        owner.inPjsuaCallback++
+        try {
+            PjsuaGuard.guard({ t ->
+                log.warn("pjsua callback $name failed", t)
+                if (name == "onCallState" && state != LegState.ENDED) finish(localCause ?: HangupCause.NETWORK_ERROR)
+            }, body)
+        } finally {
+            owner.inPjsuaCallback--
+        }
     }
 
     /** pjsua2 call object; forwards callbacks to the leg. Deleted only after the callback returns. */

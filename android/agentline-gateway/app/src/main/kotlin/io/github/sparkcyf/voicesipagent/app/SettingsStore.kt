@@ -173,8 +173,21 @@ class SettingsStore(context: Context) {
 
     fun lastCaptureRestartMs(): Long = prefs.getLong("capture_restart_at", 0L)
 
-    fun noteCaptureRestart(atMs: Long) {
-        prefs.edit().putLong("capture_restart_at", atMs).apply()
+    fun captureRestartAttempt(): Int = prefs.getInt("capture_restart_attempt", 0)
+
+    /**
+     * Persists the restart before `am instrument` kills the process. [commit] is required:
+     * [android.content.SharedPreferences.Editor.apply] can still be queued when the process dies,
+     * and the next process would restart capture again immediately.
+     */
+    fun noteCaptureRestart(atMs: Long, attempt: Int): Boolean =
+        prefs.edit()
+            .putLong("capture_restart_at", atMs)
+            .putInt("capture_restart_attempt", attempt.coerceAtLeast(1))
+            .commit()
+
+    fun clearCaptureRestarts() {
+        prefs.edit().remove("capture_restart_at").putInt("capture_restart_attempt", 0).apply()
     }
 
     /** Portal HTTPS port from provisioning. Null means 443. Not a SIP port. */

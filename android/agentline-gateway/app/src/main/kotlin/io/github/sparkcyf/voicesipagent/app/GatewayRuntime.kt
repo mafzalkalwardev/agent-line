@@ -241,6 +241,11 @@ class GatewayRuntime private constructor(context: Context) {
             }
         }
         AppLog.i("runtime starting ($settings)")
+        val captureAttempt = settingsStore.captureRestartAttempt()
+        if (captureAttempt > 0) {
+            AppLog.w("capture delegation restarted the process (attempt $captureAttempt); " +
+                "SIP stays down until the new registration succeeds")
+        }
         shizuku.addListener { state, svc ->
             val detail = shizuku.detail
             worker.execute {
@@ -850,7 +855,10 @@ class GatewayRuntime private constructor(context: Context) {
         sipEpoch++
         val previous = sip
         sip = null
+        // Provisioning and every other endpoint restart pass through here. Ready stays false until
+        // the replacement account's registration callback, including the process start after capture delegation.
         _health.update { it.copy(sip = EndpointStatus(false, "not registered")) }
+        if (previous != null) AppLog.i("SIP endpoint stopping; registration is down until the new account registers")
         // pjsip keeps TLS connections open after their listener closes and reuses them for new accounts,
         // so another certificate policy needs a new library; recreating the transport is not enough.
         val tlsChanged = settings.let { n ->
@@ -1235,29 +1243,48 @@ class GatewayRuntime private constructor(context: Context) {
 
     fun lastCall(): Pair<Long, String>? = settingsStore.loadLastCall()
 
+    /** Ringing, dialing, or an open bridge. `am instrument` would kill the process and drop the call. */
+    private fun callInProgress(): Boolean {
+        val h = _health.value
+        return cellular.hasCalls || h.calls.count > 0 || h.calls.owned > 0 || h.calls.incoming ||
+            h.session != null || bridge?.session != null
+    }
+
     /**
      * If in-app capture has been off long enough, and no call is up, restart the delegation
-     * through the privileged helper. A cooldown survives the process restart that `am instrument` causes.
+     * through the privileged helper. `am instrument` kills this process, so the backoff is committed
+     * first and a call always cancels the restart. The replacement process registers SIP before it
+     * reports ready. A process that already holds the delegation is left alone.
      */
     fun watchCapture() {
         val captureOn = InProcessCallAudio.available(app)
         val now = System.currentTimeMillis()
+        if (captureOn && settingsStore.captureRestartAttempt() != 0) settingsStore.clearCaptureRestarts()
         captureLostSince = HealthWatchdog.nextLossSince(captureOn, captureLostSince, now)
         val helper = shizuku.state == ShizukuConnector.State.CONNECTED && shizuku.service != null
-        val inCall = _health.value.calls.count > 0 || _health.value.session != null
         val lastRestart = settingsStore.lastCaptureRestartMs().takeIf { it > 0L }
         val decision = HealthWatchdog.evaluate(
             WatchInput(
                 captureOn = captureOn,
                 helperConnected = helper,
-                inCall = inCall,
+                inCall = callInProgress(),
                 nowMs = now,
                 captureLostSinceMs = captureLostSince,
                 lastRestartMs = lastRestart,
+                restartAttempt = settingsStore.captureRestartAttempt(),
+                alreadyDelegated = CaptureDelegationInstrumentation.running,
             ),
         )
         if (decision.action == WatchdogAction.NONE) {
-            lastWatchdogLog = null
+            if (decision.reason.startsWith("call ") || decision.reason.startsWith("restart backoff") ||
+                decision.reason.startsWith("capture delegation already")) {
+                if (decision.reason != lastWatchdogLog) {
+                    lastWatchdogLog = decision.reason
+                    AppLog.w("capture watchdog: ${decision.reason}")
+                }
+            } else {
+                lastWatchdogLog = null
+            }
             return
         }
         if (decision.reason != lastWatchdogLog) {
@@ -1268,10 +1295,18 @@ class GatewayRuntime private constructor(context: Context) {
             WatchdogAction.NONE -> Unit
             WatchdogAction.RESTART_HELPER -> Unit
             WatchdogAction.RESTART_CAPTURE -> {
+                if (callInProgress()) {
+                    AppLog.w("capture watchdog: call ringing or active; not restarting the process or SIP")
+                    return
+                }
                 val svc = shizuku.service ?: return
-                AppLog.i("capture watchdog: ${decision.reason}")
-                settingsStore.noteCaptureRestart(now)
+                val attempt = settingsStore.captureRestartAttempt() + 1
+                if (!settingsStore.noteCaptureRestart(now, attempt)) {
+                    AppLog.w("capture watchdog: not restarting; the backoff could not be saved")
+                    return
+                }
                 captureLostSince = now
+                AppLog.w("capture watchdog: ${decision.reason}")
                 runCatching { svc.startCaptureDelegation(app.packageName) }
                     .onFailure { AppLog.w("capture delegation restart failed", it) }
             }

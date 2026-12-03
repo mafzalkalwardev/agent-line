@@ -23,10 +23,12 @@ import io.github.sparkcyf.voicesipagent.privileged.shell.InProcessCallAudio
 class CaptureDelegationInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        running = true
         start()
     }
 
     override fun onStart() {
+        running = true
         val adopted = runCatching {
             uiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
                 .adoptShellPermissionIdentity(*DELEGATED)
@@ -63,5 +65,9 @@ class CaptureDelegationInstrumentation : Instrumentation() {
 
     companion object {
         val DELEGATED = arrayOf("android.permission.CAPTURE_AUDIO_OUTPUT", "android.permission.MODIFY_PHONE_STATE")
+
+        /** True in the process `am instrument` started. Another instrumentation start would kill it and drop SIP. */
+        @Volatile var running: Boolean = false
+            private set
     }
 }
