@@ -6,6 +6,7 @@ import { ApiError, api } from "../api";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { PageHeader } from "../ui/page-header";
+import { useToast } from "../ui/toast";
 
 type Transport = "udp" | "tcp" | "tls";
 type GatewayPhone = {
@@ -20,7 +21,37 @@ type GatewayPhone = {
   address: string | null;
   lastSeen: string | null;
   simNumber: string;
+  summary?: HealthSummary;
+  reportedAt?: string | null;
 };
+type HealthSummary = "ok" | "capture_degraded" | "sip_down" | "offline" | "unknown";
+type GatewayPhoneHealth = {
+  slot: number;
+  username: string;
+  summary: HealthSummary;
+  reportedAt: string | null;
+  latest: {
+    appVersion?: string;
+    android?: string;
+    manufacturer?: string;
+    model?: string;
+    shizuku?: string;
+    shizukuError?: string | null;
+    capture?: boolean | null;
+    dialer?: boolean | null;
+    dozeAllowlisted?: boolean | null;
+    sipRegistered?: boolean | null;
+    sipReason?: string | null;
+    network?: string | null;
+    batteryLevel?: number | null;
+    ignoringBatteryOptimizations?: boolean | null;
+    powerSave?: boolean | null;
+    sims?: { slot: number; carrier: string }[];
+    logs?: string[];
+  } | null;
+  history: { reportedAt: string; summary: HealthSummary }[];
+};
+type HealthCommand = "report" | "retry_shizuku" | "reregister_sip";
 type Provisioning = {
   slot: number;
   username: string;
@@ -58,6 +89,37 @@ function dateTime(value: string | null): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
+function relativeTime(value: string | null): string {
+  if (!value) return "Never";
+  const timestamp = new Date(value).getTime();
+  if (Number.isNaN(timestamp)) return value;
+  const seconds = (timestamp - Date.now()) / 1000;
+  const units: [Intl.RelativeTimeFormatUnit, number][] = [
+    ["year", 31_536_000], ["month", 2_592_000], ["week", 604_800],
+    ["day", 86_400], ["hour", 3_600], ["minute", 60], ["second", 1],
+  ];
+  const [unit, size] = units.find(([, secondsPerUnit]) => Math.abs(seconds) >= secondsPerUnit) ?? ["second", 1];
+  return new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(Math.round(seconds / size), unit);
+}
+
+function healthSummaryLabel(summary: HealthSummary | undefined): string {
+  if (summary === "ok") return "OK";
+  if (summary === "capture_degraded") return "Capture degraded";
+  if (summary === "sip_down") return "SIP down";
+  return summary === "offline" ? "Offline" : "Unknown";
+}
+
+function healthSummaryTone(summary: HealthSummary | undefined): "success" | "warn" | "danger" | "neutral" {
+  if (summary === "ok") return "success";
+  if (summary === "capture_degraded") return "warn";
+  if (summary === "sip_down") return "danger";
+  return "neutral";
+}
+
+function stateLabel(value: boolean | null | undefined, trueLabel = "Yes", falseLabel = "No"): string {
+  return value == null ? "Unknown" : value ? trueLabel : falseLabel;
+}
+
 function Modal({ title, onClose, children, className = "" }: { title: string; onClose: () => void; children: React.ReactNode; className?: string }) {
   const titleId = `gateway-modal-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   useEffect(() => {
@@ -81,6 +143,7 @@ function Modal({ title, onClose, children, className = "" }: { title: string; on
 }
 
 export function GatewayPhonesPage() {
+  const { push: toast } = useToast();
   const [phones, setPhones] = useState<GatewayPhone[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -99,6 +162,13 @@ export function GatewayPhonesPage() {
   const [copied, setCopied] = useState(false);
   const [provisioning, setProvisioning] = useState<Provisioning | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<GatewayPhone | null>(null);
+  const [healthSlot, setHealthSlot] = useState<number | null>(null);
+  const [healthData, setHealthData] = useState<GatewayPhoneHealth | null>(null);
+  const [healthLoading, setHealthLoading] = useState(false);
+  const [healthRefreshing, setHealthRefreshing] = useState(false);
+  const [healthError, setHealthError] = useState("");
+  const [healthCommandError, setHealthCommandError] = useState("");
+  const [healthCommandBusy, setHealthCommandBusy] = useState<HealthCommand | null>(null);
   const inFlight = useRef(false);
 
   const freeSlots = useMemo(() => Array.from({ length: 10 }, (_, index) => index + 1).filter((slot) => !phones.some((phone) => phone.slot === slot)), [phones]);
@@ -129,6 +199,39 @@ export function GatewayPhonesPage() {
     const timer = window.setInterval(() => void loadPhones(true), 15_000);
     return () => window.clearInterval(timer);
   }, [loadPhones]);
+
+  useEffect(() => {
+    if (healthSlot === null) return;
+    let active = true;
+    let timer: number | undefined;
+
+    async function refreshHealth(background = false) {
+      if (!active) return;
+      if (background) setHealthRefreshing(true);
+      else setHealthLoading(true);
+      try {
+        const result = await api<GatewayPhoneHealth>(`/api/admin/gateway-phones/${healthSlot}/health`);
+        if (active) {
+          setHealthData(result);
+          setHealthError("");
+        }
+      } catch (error) {
+        if (active) setHealthError(errorText(error, "Phone health could not be loaded."));
+      } finally {
+        if (active) {
+          setHealthLoading(false);
+          setHealthRefreshing(false);
+          timer = window.setTimeout(() => void refreshHealth(true), 30_000);
+        }
+      }
+    }
+
+    void refreshHealth();
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [healthSlot]);
 
   useEffect(() => {
     if (freeSlots.length && !freeSlots.includes(newSlot)) setNewSlot(freeSlots[0]);
@@ -310,6 +413,31 @@ export function GatewayPhonesPage() {
     if (appInfo?.ready && appInfo.downloadPath) window.location.assign(appInfo.downloadPath);
   }
 
+  function openHealth(phone: GatewayPhone) {
+    setHealthData(null);
+    setHealthError("");
+    setHealthCommandError("");
+    setHealthSlot(phone.slot);
+  }
+
+  async function queueHealthCommand(command: HealthCommand) {
+    if (healthSlot === null) return;
+    setHealthCommandBusy(command);
+    setHealthCommandError("");
+    try {
+      await api<{ id: number; command: HealthCommand }>(`/api/admin/gateway-phones/${healthSlot}/commands`, {
+        method: "POST",
+        body: JSON.stringify({ command }),
+      });
+      const label = command === "retry_shizuku" ? "Retry Shizuku" : command === "reregister_sip" ? "Re-register SIP" : "Health report";
+      toast(`${label} queued for line ${healthSlot}.`);
+    } catch (error) {
+      setHealthCommandError(error instanceof Error ? error.message : "The command could not be queued.");
+    } finally {
+      setHealthCommandBusy(null);
+    }
+  }
+
   return (
     <div className="admin-page stack gateway-phones-page">
       <PageHeader
@@ -340,7 +468,7 @@ export function GatewayPhonesPage() {
         <div className="gateway-table-scroll">
           <table className="gateway-table">
             <thead><tr>
-              <th scope="col">Line / slot</th><th scope="col">Username</th><th scope="col">SIM number</th><th scope="col">Transport</th><th scope="col">Enabled</th><th scope="col">Registration</th><th scope="col">IP address</th><th scope="col">Last seen</th><th scope="col">Actions</th>
+              <th scope="col">Line / slot</th><th scope="col">Username</th><th scope="col">SIM number</th><th scope="col">Transport</th><th scope="col">Enabled</th><th scope="col">Registration</th><th scope="col">Health</th><th scope="col">IP address</th><th scope="col">Last seen</th><th scope="col">Actions</th>
             </tr></thead>
             <tbody>
               {phones.map((phone) => {
@@ -352,14 +480,16 @@ export function GatewayPhonesPage() {
                   <td>{phone.transport.toUpperCase()}</td>
                   <td><Badge tone={phone.enabled ? "success" : "neutral"}>{phone.enabled ? "Enabled" : "Disabled"}</Badge></td>
                   <td><Badge tone={phone.registration === "registered" && phone.enabled ? "success" : "neutral"}>{phone.registration === "registered" && phone.enabled ? "Online" : "Offline"}</Badge></td>
+                  <td><Badge tone={healthSummaryTone(phone.summary)}>{healthSummaryLabel(phone.summary)}</Badge></td>
                   <td>{phone.address || "—"}</td>
-                  <td>{dateTime(phone.lastSeen)}</td>
+                  <td title={dateTime(phone.lastSeen)}>{relativeTime(phone.lastSeen)}</td>
                   <td><div className="gateway-row-actions">
                     <Button disabled={rowBusy || !phone.enabled} onClick={() => void makeQr(phone)}>{busy === `qr-${phone.slot}` ? "Creating…" : "Show QR"}</Button>
                     <Button disabled={rowBusy} onClick={() => void createInvite(phone)}>{busy === `invite-${phone.slot}` ? "Creating…" : "Copy invite link"}</Button>
                     <Button disabled={rowBusy} onClick={() => void revokeInvite(phone)}>{busy === `revoke-${phone.slot}` ? "Revoking…" : "Revoke invite"}</Button>
                     <Button disabled={rowBusy} onClick={() => void resetPassword(phone)}>{busy === `password-${phone.slot}` ? "Resetting…" : "Reset password"}</Button>
                     <Button disabled={rowBusy} onClick={() => void setEnabled(phone, !phone.enabled)}>{busy === `enabled-${phone.slot}` ? "Updating…" : phone.enabled ? "Disable" : "Enable"}</Button>
+                    <Button disabled={rowBusy} onClick={() => openHealth(phone)}>Health</Button>
                     <Button variant="danger" disabled={rowBusy} onClick={() => { setPageError(""); setConfirmDelete(phone); }}>Delete</Button>
                     {inviteBySlot[phone.slot] ? <div className="gateway-invite-inline">
                       <label className="sr-only" htmlFor={`gateway-invite-${phone.slot}`}>Invite link for line {phone.slot}</label>
@@ -370,12 +500,66 @@ export function GatewayPhonesPage() {
                   </div></td>
                 </tr>;
               })}
-              {!loading && phones.length === 0 ? <tr><td colSpan={9} className="empty-state">No gateway phones yet. Add a phone to provision the first line.</td></tr> : null}
-              {loading ? <tr><td colSpan={9} className="empty-state">Loading gateway phones…</td></tr> : null}
+              {!loading && phones.length === 0 ? <tr><td colSpan={10} className="empty-state">No gateway phones yet. Add a phone to provision the first line.</td></tr> : null}
+              {loading ? <tr><td colSpan={10} className="empty-state">Loading gateway phones…</td></tr> : null}
             </tbody>
           </table>
         </div>
       </section>
+
+      {healthSlot !== null ? <Modal title={`Phone health · line ${healthSlot}`} onClose={() => setHealthSlot(null)} className="gateway-health-modal">
+        <div className="gateway-modal-body stack">
+          <div className="gateway-health-heading">
+            <p className="hint">{healthData?.username ?? `gw${String(healthSlot).padStart(2, "0")}`} · {healthRefreshing ? "Refreshing…" : "Auto-refreshes every 30 seconds"}</p>
+            {healthData ? <Badge tone={healthSummaryTone(healthData.summary)}>{healthSummaryLabel(healthData.summary)}</Badge> : null}
+          </div>
+          {healthError ? <p className="error" role="alert">{healthError}</p> : null}
+          {healthLoading && !healthData ? <p className="hint" role="status">Loading phone health…</p> : null}
+          {healthData && !healthData.latest ? <p className="warning-banner" role="status">This phone has not sent a health report yet.</p> : null}
+          {healthData?.latest ? <>
+            <section className="gateway-health-section" aria-labelledby="gateway-health-current">
+              <h3 id="gateway-health-current">Current report <span className="hint">{healthData.reportedAt ? dateTime(healthData.reportedAt) : "No report time"}</span></h3>
+              <dl className="gateway-health-grid">
+                <div><dt>App version</dt><dd>{healthData.latest.appVersion || "Unknown"}</dd></div>
+                <div><dt>Android</dt><dd>{healthData.latest.android || "Unknown"}</dd></div>
+                <div><dt>Device</dt><dd>{[healthData.latest.manufacturer, healthData.latest.model].filter(Boolean).join(" ") || "Unknown"}</dd></div>
+                <div><dt>Shizuku</dt><dd>{healthData.latest.shizuku || "Unknown"}</dd></div>
+                <div className="gateway-health-wide"><dt>Shizuku last error</dt><dd>{healthData.latest.shizukuError || "None reported"}</dd></div>
+                <div><dt>Capture</dt><dd>{stateLabel(healthData.latest.capture, "Available", "Degraded")}</dd></div>
+                <div><dt>Dialer role</dt><dd>{stateLabel(healthData.latest.dialer, "Granted", "Not granted")}</dd></div>
+                <div><dt>Doze allowlisted</dt><dd>{stateLabel(healthData.latest.dozeAllowlisted)}</dd></div>
+                <div><dt>SIP</dt><dd>{stateLabel(healthData.latest.sipRegistered, "Registered", "Down")}</dd></div>
+                <div className="gateway-health-wide"><dt>SIP reason</dt><dd>{healthData.latest.sipReason || "None reported"}</dd></div>
+                <div><dt>Network</dt><dd>{healthData.latest.network || "Unknown"}</dd></div>
+                <div><dt>Battery</dt><dd>{healthData.latest.batteryLevel == null ? "Unknown" : `${healthData.latest.batteryLevel}%`}</dd></div>
+                <div><dt>Ignoring battery optimizations</dt><dd>{stateLabel(healthData.latest.ignoringBatteryOptimizations)}</dd></div>
+                <div><dt>Power save</dt><dd>{stateLabel(healthData.latest.powerSave)}</dd></div>
+                <div className="gateway-health-wide"><dt>SIM</dt><dd>{healthData.latest.sims?.length ? healthData.latest.sims.map((sim) => `SIM ${sim.slot + 1}: ${sim.carrier || "Unknown carrier"}`).join(" · ") : "No SIM details reported"}</dd></div>
+              </dl>
+            </section>
+
+            <section className="gateway-health-section" aria-labelledby="gateway-health-logs">
+              <h3 id="gateway-health-logs">Phone log tail</h3>
+              <pre className="gateway-health-logs">{healthData.latest.logs?.length ? healthData.latest.logs.join("\n") : "No log lines reported."}</pre>
+            </section>
+          </> : null}
+          {healthData ? <section className="gateway-health-section" aria-labelledby="gateway-health-history">
+            <h3 id="gateway-health-history">Health history</h3>
+            {healthData.history.length ? <ol className="gateway-health-history">
+              {healthData.history.map((item, index) => <li key={`${item.reportedAt}-${index}`}>
+                <time dateTime={item.reportedAt}>{dateTime(item.reportedAt)}</time>
+                <Badge tone={healthSummaryTone(item.summary)}>{healthSummaryLabel(item.summary)}</Badge>
+              </li>)}
+            </ol> : <p className="hint">No previous reports.</p>}
+          </section> : null}
+          {healthCommandError ? <p className="error" role="alert">{healthCommandError}</p> : null}
+          <div className="gateway-health-commands" aria-label="Phone health commands">
+            <Button disabled={healthCommandBusy !== null} onClick={() => void queueHealthCommand("report")}>{healthCommandBusy === "report" ? "Queueing…" : "Request report"}</Button>
+            <Button disabled={healthCommandBusy !== null} onClick={() => void queueHealthCommand("retry_shizuku")}>{healthCommandBusy === "retry_shizuku" ? "Queueing…" : "Retry Shizuku"}</Button>
+            <Button disabled={healthCommandBusy !== null} onClick={() => void queueHealthCommand("reregister_sip")}>{healthCommandBusy === "reregister_sip" ? "Queueing…" : "Re-register SIP"}</Button>
+          </div>
+        </div>
+      </Modal> : null}
 
       {showAdd ? <Modal title="Add gateway phone" onClose={() => { if (busy !== "add") { setShowAdd(false); setModalError(""); } }}>
         <form className="gateway-modal-body stack" onSubmit={(event) => void addPhone(event)}>

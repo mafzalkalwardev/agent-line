@@ -1356,7 +1356,7 @@ button.recent-call-item:hover { background: var(--paper-deep); }
   border-bottom: 1px solid var(--line);
 }
 .gateway-table-scroll { width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
-.gateway-table { min-width: 1540px; font-size: var(--text-sm); }
+.gateway-table { min-width: 1640px; font-size: var(--text-sm); }
 .gateway-table thead { background: var(--paper-deep); }
 .gateway-table th, .gateway-table td { vertical-align: middle; }
 .gateway-table thead th { white-space: nowrap; }
@@ -1403,6 +1403,22 @@ button.recent-call-item:hover { background: var(--paper-deep); }
 .gateway-credentials dt { color: var(--muted); font-size: var(--text-xs); }
 .gateway-credentials dd { margin: 2px 0 0; font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; }
 .gateway-qr-modal { width: min(100%, 440px); }
+.gateway-health-modal { width: min(100%, 860px); }
+.gateway-health-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.gateway-health-heading .hint { margin: 0; }
+.gateway-health-section { display: grid; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.gateway-health-section h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); margin: 0; font-size: var(--text-lg); }
+.gateway-health-section h3 .hint { font-size: var(--text-xs); font-weight: 400; }
+.gateway-health-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); margin: 0; }
+.gateway-health-grid > div { min-width: 0; padding: var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--card); }
+.gateway-health-grid dt { color: var(--muted); font-size: var(--text-xs); }
+.gateway-health-grid dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.gateway-health-grid .gateway-health-wide { grid-column: 1 / -1; }
+.gateway-health-logs { max-height: 260px; overflow: auto; margin: 0; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper-deep); color: var(--ink); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: var(--text-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.gateway-health-history { display: grid; gap: var(--space-1); max-height: 220px; overflow: auto; margin: 0; padding: 0; list-style: none; }
+.gateway-health-history li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-2); padding: var(--space-1) 0; border-bottom: 1px solid var(--line); }
+.gateway-health-history time { color: var(--muted); font-size: var(--text-sm); }
+.gateway-health-commands { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: flex-end; }
 .gateway-qr-content { justify-items: center; text-align: center; }
 .gateway-qr-code { max-width: 100%; padding: var(--space-2); background: #fff; border-radius: var(--radius-sm); }
 .gateway-qr-code svg { display: block; max-width: min(248px, calc(100vw - 100px)); height: auto; }
@@ -1419,11 +1435,13 @@ button.recent-call-item:hover { background: var(--paper-deep); }
   .gateway-header-actions { width: 100%; }
   .gateway-header-actions button { flex: 1; }
   .gateway-app-status { align-items: flex-start; }
+  .gateway-health-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .gateway-credentials { grid-template-columns: minmax(0, 1fr); }
   .gateway-modal-actions > button { flex: 1 1 130px; }
   .gateway-row-actions { min-width: 430px; }
   .gateway-invite-inline { grid-template-columns: minmax(0, 1fr) auto; }
   .gateway-invite-inline input { grid-column: 1 / -1; }
+  .gateway-health-commands > button { flex: 1 1 140px; }
 }
 @media (max-height: 820px) {
   .agent-workspace { --dial-compact: 1; }
