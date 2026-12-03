@@ -1,14 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
 import { api, type Channel } from "../api";
 import {
-  allSteps,
-  getSetupTrack,
-  stepStorageKey,
+  ANDROID_TECH_REQUIREMENTS,
+  GATEWAY_TECH_REQUIREMENTS,
+  getAndroidTechSteps,
+  getGatewayTechSteps,
+  OWNER_FAQ,
+  OWNER_WIZARD_STEPS,
+  ownerConfirmStorageKey,
+  ownerStepStorageKey,
+  REBOOT_HELP,
+  techStepStorageKey,
   type GuideStep,
-  type SetupTab,
+  type OwnerWizardStep,
 } from "@/lib/setup-guide-content";
 import { PageHeader } from "../ui/page-header";
 
@@ -19,18 +27,35 @@ type GatewayStatus = {
   infinix?: { ready: boolean };
 };
 
-function loadChecks(tab: SetupTab): Record<string, boolean> {
-  if (typeof window === "undefined") return {};
+type DownloadMeta = {
+  id: string;
+  version: string;
+  sizeBytes: number | null;
+  ready: boolean;
+};
+
+type AgentUser = { id: string; username: string; simSlot: number | null };
+
+const OWNER_STEP_COUNT = OWNER_WIZARD_STEPS.length;
+
+function formatFileSize(bytes: number | null | undefined): string {
+  if (bytes == null) return "—";
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function loadJson<T>(key: string, fallback: T): T {
+  if (typeof window === "undefined") return fallback;
   try {
-    return JSON.parse(localStorage.getItem(stepStorageKey(tab)) ?? "{}") as Record<string, boolean>;
+    return JSON.parse(localStorage.getItem(key) ?? "null") ?? fallback;
   } catch {
-    return {};
+    return fallback;
   }
 }
 
-function saveChecks(tab: SetupTab, checks: Record<string, boolean>) {
+function saveJson(key: string, value: unknown) {
   try {
-    localStorage.setItem(stepStorageKey(tab), JSON.stringify(checks));
+    localStorage.setItem(key, JSON.stringify(value));
   } catch {
     /* ignore */
   }
@@ -42,8 +67,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
     <button
       type="button"
       className="setup-copy"
-      onClick={(event) => {
-        event.stopPropagation();
+      onClick={() => {
         void navigator.clipboard?.writeText(text).then(() => {
           setCopied(true);
           window.setTimeout(() => setCopied(false), 1600);
@@ -55,20 +79,49 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
-type DownloadMeta = {
-  id: string;
-  version: string;
-  sizeBytes: number | null;
-  ready: boolean;
-};
-
-function formatFileSize(bytes: number | null | undefined): string {
-  if (bytes == null) return "—";
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+function DownloadButtons({
+  downloads,
+  downloadIndex,
+}: {
+  downloads: OwnerWizardStep["downloads"];
+  downloadIndex: Map<string, DownloadMeta>;
+}) {
+  if (!downloads?.length) return null;
+  return (
+    <ul className="setup-downloads">
+      {downloads.map((item) => {
+        const meta = downloadIndex.get(item.fileId);
+        const disabled = meta && !meta.ready;
+        return (
+          <li key={item.fileId}>
+            <a
+              className={`setup-download-btn ${disabled ? "is-disabled" : ""}`}
+              href={disabled ? undefined : `/api/admin/setup-downloads/${item.fileId}`}
+              aria-disabled={disabled || undefined}
+              onClick={(event) => {
+                if (disabled) event.preventDefault();
+              }}
+            >
+              Download {item.label}
+              {meta ? (
+                <span className="hint setup-download-meta">
+                  v{meta.version} · {formatFileSize(meta.sizeBytes)}
+                </span>
+              ) : null}
+            </a>
+            {disabled ? (
+              <span className="hint setup-download-missing">
+                Not on server yet — ask installer to refresh shop downloads.
+              </span>
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
-function StepCard({
+function TechStepCard({
   step,
   index,
   checked,
@@ -88,11 +141,7 @@ function StepCard({
   return (
     <article className={`panel setup-step ${checked ? "is-done" : ""} ${open ? "is-open" : ""}`}>
       <div className="setup-step-head">
-        <label
-          className="setup-check"
-          onClick={(event) => event.stopPropagation()}
-          onKeyDown={(event) => event.stopPropagation()}
-        >
+        <label className="setup-check" onClick={(event) => event.stopPropagation()}>
           <input
             type="checkbox"
             checked={checked}
@@ -148,7 +197,6 @@ function StepCard({
                         </span>
                       ) : null}
                     </a>
-                    {disabled ? <span className="hint setup-download-missing">Not on server yet — ask technician to run npm run fetch-setup-downloads.</span> : null}
                   </li>
                 );
               })}
@@ -161,7 +209,10 @@ function StepCard({
               ))}
             </ul>
           ) : null}
-          <DoneWhen text={step.success} />
+          <div className="setup-success">
+            <span className="setup-label setup-label-block">You are done when</span>
+            <span className="setup-success-text">{step.success}</span>
+          </div>
           {step.copies?.map((block) => (
             <div key={block.label} className="setup-code-block">
               <p className="setup-label">{block.label}</p>
@@ -175,62 +226,373 @@ function StepCard({
   );
 }
 
-function DoneWhen({ text }: { text: string }) {
+function OwnerAutoChecks({
+  stepId,
+  loading,
+  gateway,
+  ami,
+  configuredLines,
+  agentCount,
+  downloadIndex,
+  trunkOk,
+}: {
+  stepId: string;
+  loading: boolean;
+  gateway: GatewayStatus | null;
+  ami: "up" | "down" | "unknown";
+  configuredLines: number;
+  agentCount: number;
+  downloadIndex: Map<string, DownloadMeta>;
+  trunkOk: boolean;
+}) {
+  const lines: string[] = [];
+  if (loading) {
+    lines.push("Checking what the portal can see…");
+  } else if (stepId === "owner-install-apps") {
+    const needed = ["shizuku-apk", "voice-sip-agent-apk"];
+    const ready = needed.every((id) => downloadIndex.get(id)?.ready);
+    if (ready) lines.push("We can serve both install files from this portal.");
+    else lines.push("Some install files are missing on the server — ask your installer.");
+  } else if (stepId === "owner-portal") {
+    if (gateway?.infinix?.ready) lines.push("We see the phone account configured on the server.");
+    if (trunkOk) lines.push("We see Connection set to use the shop phone.");
+    if (configuredLines > 0) lines.push(`We see ${configuredLines} SIM number${configuredLines === 1 ? "" : "s"} saved.`);
+    if (agentCount > 0) lines.push(`We see ${agentCount} agent${agentCount === 1 ? "" : "s"} on file.`);
+    if (lines.length === 0) lines.push("We cannot verify portal setup yet — use the pages linked below.");
+  } else if (stepId === "owner-test-call") {
+    if (ami === "up") lines.push("Phone system online right now on the server.");
+    else if (ami === "down") lines.push("Phone system offline on the server — ask your installer.");
+    else lines.push("We could not reach live phone status.");
+  }
+  if (lines.length === 0) return null;
   return (
-    <div className="setup-success">
-      <span className="setup-label setup-label-block">You are done when</span>
-      <span className="setup-success-text">{text}</span>
-    </div>
+    <StackBlock>
+      <p className="setup-label">From the portal</p>
+      <ul className="setup-values">
+        {lines.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+    </StackBlock>
   );
 }
 
-function FaqList({ items }: { items: { question: string; answer: string }[] }) {
+function RebootHelp() {
   return (
-    <section className="stack setup-faq">
-      <h2 className="display setup-section-title">Common problems</h2>
-      {items.map((item) => (
-        <details key={item.question} className="panel setup-faq-item">
-          <summary>{item.question}</summary>
-          <p>{item.answer}</p>
+    <aside className="panel setup-reboot-help">
+      <p className="setup-label">{REBOOT_HELP.title}</p>
+      <p>{REBOOT_HELP.phone}</p>
+      <p>{REBOOT_HELP.laptop}</p>
+    </aside>
+  );
+}
+
+function StackBlock({ children }: { children: ReactNode }) {
+  return <div className="stack">{children}</div>;
+}
+
+function OwnerWizardView({
+  stepIndex,
+  setStepIndex,
+  confirms,
+  setConfirm,
+  downloadIndex,
+  gateway,
+  ami,
+  loading,
+  configuredLines,
+  agentCount,
+  installerBlocked,
+}: {
+  stepIndex: number;
+  setStepIndex: (n: number) => void;
+  confirms: Record<string, boolean | null>;
+  setConfirm: (id: string, value: boolean) => void;
+  downloadIndex: Map<string, DownloadMeta>;
+  gateway: GatewayStatus | null;
+  ami: "up" | "down" | "unknown";
+  loading: boolean;
+  configuredLines: number;
+  agentCount: number;
+  installerBlocked: boolean;
+}) {
+  const step = OWNER_WIZARD_STEPS[stepIndex];
+  const trunkOk = gateway?.trunkMode === "infinix";
+  const [showFixes, setShowFixes] = useState(false);
+
+  useEffect(() => {
+    setShowFixes(false);
+  }, [step.id]);
+
+  return (
+  <>
+      <PageHeader
+        title="Connect your phone"
+        description="Seven short steps for the shop owner. Your installer finishes server setup once on the technician page."
+        actions={
+          <Link className="btn btn-secondary" href="/admin/setup-guide?view=technician">
+            Technician setup
+          </Link>
+        }
+      />
+
+      {installerBlocked ? (
+        <section className="panel setup-installer-banner" role="alert">
+          <strong>Ask your installer to finish setup first.</strong>
+        </section>
+      ) : null}
+
+      <p className="setup-wizard-progress">
+        Step {stepIndex + 1} of {OWNER_STEP_COUNT}
+      </p>
+
+      <article className="panel setup-wizard-step stack">
+        <h2 className="display setup-section-title">{step.title}</h2>
+        <ol className="setup-wizard-actions">
+          {step.actions.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ol>
+
+        {step.downloads?.length ? (
+          <DownloadButtons downloads={step.downloads} downloadIndex={downloadIndex} />
+        ) : null}
+
+        {step.portalLinks?.length ? (
+          <p className="setup-portal-links">
+            {step.portalLinks.map((link, i) => (
+              <span key={link.href}>
+                {i > 0 ? " · " : null}
+                <Link href={link.href}>{link.label}</Link>
+              </span>
+            ))}
+          </p>
+        ) : null}
+
+        <OwnerAutoChecks
+          stepId={step.id}
+          loading={loading}
+          gateway={gateway}
+          ami={ami}
+          configuredLines={configuredLines}
+          agentCount={agentCount}
+          downloadIndex={downloadIndex}
+          trunkOk={trunkOk}
+        />
+
+        <div className="setup-picture-frame" aria-hidden>
+          <span className="hint">{step.pictureLabel}</span>
+        </div>
+
+        <details className="setup-screenshot-details">
+          <summary>Photos to take for your records</summary>
+          <ul className="setup-req">
+            {step.screenshotHints.map((hint) => (
+              <li key={hint}>{hint}</li>
+            ))}
+          </ul>
         </details>
-      ))}
-    </section>
+
+        <div className="setup-success">
+          <span className="setup-label setup-label-block">It worked if…</span>
+          <span className="setup-success-text">{step.workedIf}</span>
+        </div>
+
+        {step.confirmQuestions?.map((q) => (
+          <StackBlock key={q.id}>
+            <p className="setup-confirm-question">{q.text}</p>
+            <div className="setup-confirm-buttons">
+              <button
+                type="button"
+                className={confirms[q.id] === true ? "btn is-active" : "btn btn-secondary"}
+                onClick={() => setConfirm(q.id, true)}
+              >
+                Yes
+              </button>
+              <button
+                type="button"
+                className={confirms[q.id] === false ? "btn is-active" : "btn btn-secondary"}
+                onClick={() => setConfirm(q.id, false)}
+              >
+                No
+              </button>
+            </div>
+            {confirms[q.id] === true ? <p className="hint">You said yes — we do not auto-check this.</p> : null}
+          </StackBlock>
+        ))}
+
+        <button type="button" className="btn btn-secondary setup-didnt-work" onClick={() => setShowFixes((v) => !v)}>
+          It didn&apos;t work
+        </button>
+        {showFixes ? (
+          <ul className="setup-req">
+            {step.didntWork.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        ) : null}
+
+        {step.showRebootHelp ? <RebootHelp /> : null}
+      </article>
+
+      <nav className="setup-wizard-nav" aria-label="Wizard steps">
+        <button
+          type="button"
+          className="btn btn-secondary"
+          disabled={stepIndex === 0}
+          onClick={() => setStepIndex(stepIndex - 1)}
+        >
+          Back
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={stepIndex >= OWNER_STEP_COUNT - 1}
+          onClick={() => setStepIndex(stepIndex + 1)}
+        >
+          Next
+        </button>
+      </nav>
+
+      <section className="stack setup-faq">
+        <h2 className="display setup-section-title">Common problems</h2>
+        {OWNER_FAQ.map((item) => (
+          <details key={item.question} className="panel setup-faq-item">
+            <summary>{item.question}</summary>
+            <p>{item.answer}</p>
+          </details>
+        ))}
+      </section>
+
+      <RebootHelp />
+  </>
   );
 }
 
-function sectionDone(steps: GuideStep[], checks: Record<string, boolean>) {
+function TechnicianView({
+  techMode,
+  setTechMode,
+  checks,
+  toggleCheck,
+  downloadIndex,
+  openId,
+  setOpenId,
+}: {
+  techMode: "android" | "gateway";
+  setTechMode: (m: "android" | "gateway") => void;
+  checks: Record<string, boolean>;
+  toggleCheck: (id: string) => void;
+  downloadIndex: Map<string, DownloadMeta>;
+  openId: string | null;
+  setOpenId: (id: string | null) => void;
+}) {
+  const steps = techMode === "android" ? getAndroidTechSteps() : getGatewayTechSteps();
+  const requirements = techMode === "android" ? ANDROID_TECH_REQUIREMENTS : GATEWAY_TECH_REQUIREMENTS;
   const done = steps.filter((s) => checks[s.id]).length;
-  return { done, total: steps.length };
-}
+  const defaultOpen = steps.find((s) => !checks[s.id])?.id ?? steps[steps.length - 1]?.id;
+  const activeOpen = openId ?? defaultOpen;
 
-function defaultOpenId(steps: GuideStep[], checks: Record<string, boolean>): string | undefined {
-  return steps.find((s) => !checks[s.id])?.id ?? steps[steps.length - 1]?.id;
+  return (
+  <>
+      <PageHeader
+        title="Technician setup"
+        description="Server, relay, laptop link, firewall, certificates, and phone tuning. Done once by the installer."
+        actions={
+          <Link className="btn btn-secondary" href="/admin/setup-guide">
+            Connect your phone
+          </Link>
+        }
+      />
+
+      <StackBlock>
+        <div className="setup-tabs" role="tablist" aria-label="Technician path">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={techMode === "android"}
+            className={techMode === "android" ? "is-active" : ""}
+            onClick={() => setTechMode("android")}
+          >
+            Shop phone
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={techMode === "gateway"}
+            className={techMode === "gateway" ? "is-active" : ""}
+            onClick={() => setTechMode("gateway")}
+          >
+            GSM gateway
+          </button>
+        </div>
+        <p className="hint setup-section-progress">
+          {done} of {steps.length} marked on this device
+        </p>
+        <ul className="setup-req">
+          {requirements.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+        {steps.map((step, i) => (
+          <TechStepCard
+            key={step.id}
+            step={step}
+            index={i}
+            checked={Boolean(checks[step.id])}
+            open={step.id === activeOpen}
+            onOpen={() => setOpenId(step.id)}
+            onToggleCheck={() => toggleCheck(step.id)}
+            downloadIndex={downloadIndex}
+          />
+        ))}
+      </StackBlock>
+  </>
+  );
 }
 
 export function SetupGuidePage() {
-  const [tab, setTab] = useState<SetupTab>("android");
-  const track = useMemo(() => getSetupTrack(tab), [tab]);
-  const ordered = useMemo(() => allSteps(track), [track]);
+  const searchParams = useSearchParams();
+  const viewTechnician = searchParams.get("view") === "technician";
+
+  const [stepIndex, setStepIndexState] = useState(0);
+  const [confirms, setConfirmsState] = useState<Record<string, boolean | null>>({});
+  const [techMode, setTechMode] = useState<"android" | "gateway">("android");
+  const [techChecks, setTechChecks] = useState<Record<string, boolean>>({});
+  const [openTechId, setOpenTechId] = useState<string | null>(null);
 
   const [gateway, setGateway] = useState<GatewayStatus | null>(null);
   const [ami, setAmi] = useState<"up" | "down" | "unknown">("unknown");
   const [channels, setChannels] = useState<Channel[]>([]);
+  const [agentCount, setAgentCount] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [checks, setChecks] = useState<Record<string, boolean>>({});
-  const [openTechId, setOpenTechId] = useState<string | null>(null);
-  const [openShopId, setOpenShopId] = useState<string | null>(null);
   const [downloadIndex, setDownloadIndex] = useState<Map<string, DownloadMeta>>(new Map());
+
+  const setStepIndex = useCallback((n: number) => {
+    const clamped = Math.max(0, Math.min(OWNER_STEP_COUNT - 1, n));
+    setStepIndexState(clamped);
+    saveJson(ownerStepStorageKey(), clamped);
+  }, []);
+
+  const setConfirm = useCallback((id: string, value: boolean) => {
+    setConfirmsState((prev) => {
+      const next = { ...prev, [id]: value };
+      saveJson(ownerConfirmStorageKey(), next);
+      return next;
+    });
+  }, []);
 
   const loadStatus = useCallback(async () => {
     setLoading(true);
     try {
-      const [gatewayData, board] = await Promise.all([
+      const [gatewayData, board, agents] = await Promise.all([
         api<GatewayStatus>("/api/admin/gateway"),
         api<{ channels: Channel[]; ami: "up" | "down" }>("/api/channels"),
+        api<{ agents: AgentUser[] }>("/api/admin/agents"),
       ]);
       setGateway(gatewayData);
       setChannels(board.channels);
       setAmi(board.ami);
+      setAgentCount(agents.agents.length);
     } finally {
       setLoading(false);
     }
@@ -251,188 +613,53 @@ export function SetupGuidePage() {
   }, []);
 
   useEffect(() => {
-    setChecks(loadChecks(tab));
+    setStepIndexState(loadJson(ownerStepStorageKey(), 0));
+    setConfirmsState(loadJson<Record<string, boolean | null>>(ownerConfirmStorageKey(), {}));
+  }, []);
+
+  useEffect(() => {
+    setTechChecks(loadJson(techStepStorageKey(techMode), {}));
     setOpenTechId(null);
-    setOpenShopId(null);
-  }, [tab]);
+  }, [techMode]);
 
-  const configuredLines = channels.filter((c) => c.e164).length;
-  const primaryConfigured = channels.some((c) => c.isPrimary && c.e164);
-
-  const techProgress = useMemo(() => sectionDone(track.techSteps, checks), [track.techSteps, checks]);
-  const shopProgress = useMemo(() => sectionDone(track.shopSteps, checks), [track.shopSteps, checks]);
-
-  const techOpenId = openTechId ?? defaultOpenId(track.techSteps, checks);
-  const shopOpenId = openShopId ?? defaultOpenId(track.shopSteps, checks);
-
-  const doneCount = ordered.filter((s) => checks[s.id]).length;
-  const progress = ordered.length ? Math.round((doneCount / ordered.length) * 100) : 0;
-
-  const statusLine = useMemo(() => {
-    if (loading) return { label: "Checking…", next: "" };
-    const techIncomplete = techProgress.done < techProgress.total;
-  const techNote = techIncomplete
-    ? `Technician checklist on this page: ${techProgress.done} of ${techProgress.total} marked. That does not verify the laptop link or server — finish those before live calls.`
-    : "Technician checklist on this page is fully marked. Confirm the laptop link is still running before you test.";
-    if (tab === "android") {
-      const phoneReady = gateway?.infinix?.ready;
-      const trunkOk = gateway?.trunkMode === "infinix";
-      if (!phoneReady) {
-        return { label: "Phone line not ready on server", next: "Driven by Connection: server reports INFINIX_SIP_PASSWORD is not set. Ask your technician first." };
-      }
-      if (ami === "down") {
-        return { label: "Phone system offline", next: "Driven by /api/channels: Asterisk AMI is down on the server." };
-      }
-      if (!trunkOk) {
-        return { label: "Portal not set to Android phone", next: "Driven by saved trunk mode: Connection is not on Infinix phone." };
-      }
-      if (configuredLines === 0) {
-        return { label: "No SIM numbers saved yet", next: "Driven by /api/admin/sims: no lines have a saved mobile number." };
-      }
-      return {
-        label: "Portal checks: Infinix password, trunk mode, SIM numbers",
-        next: techNote,
-      };
-    }
-    const hostOk = Boolean(gateway?.host);
-    const passOk = gateway?.passwordSet;
-    if (!hostOk || !passOk) {
-      return { label: "Gateway details missing", next: "Driven by Connection: gateway host or SIP password is not saved." };
-    }
-    if (ami === "down") {
-      return { label: "Phone system offline", next: "Driven by /api/channels: Asterisk AMI is down on the server." };
-    }
-    if (gateway?.trunkMode !== "gateway") {
-      return { label: "Portal not set to GSM gateway", next: "Driven by saved trunk mode: Connection is not on GSM gateway." };
-    }
-    if (!primaryConfigured) {
-      return { label: "No primary line chosen", next: "Driven by SIM lines: no primary line has a number saved." };
-    }
-    return {
-      label: "Portal checks: gateway login, trunk mode, primary SIM",
-      next: techNote,
-    };
-  }, [loading, tab, gateway, ami, configuredLines, primaryConfigured, techProgress.done, techProgress.total]);
-
-  function toggleCheck(id: string) {
-    setChecks((prev) => {
+  const toggleTechCheck = (id: string) => {
+    setTechChecks((prev) => {
       const next = { ...prev, [id]: !prev[id] };
-      saveChecks(tab, next);
+      saveJson(techStepStorageKey(techMode), next);
       return next;
     });
-  }
+  };
 
-  function renderSteps(
-    steps: GuideStep[],
-    offset: number,
-    openId: string | undefined,
-    onOpen: (id: string) => void,
-  ) {
-    return steps.map((step, i) => (
-      <StepCard
-        key={step.id}
-        step={step}
-        index={offset + i}
-        checked={Boolean(checks[step.id])}
-        open={step.id === openId}
-        onOpen={() => onOpen(step.id)}
-        onToggleCheck={() => toggleCheck(step.id)}
-        downloadIndex={downloadIndex}
-      />
-    ));
-  }
+  const configuredLines = useMemo(() => channels.filter((c) => c.e164).length, [channels]);
+  const installerBlocked = !loading && !gateway?.infinix?.ready;
 
   return (
     <div className="admin-page stack setup-guide-page">
-      <PageHeader title={track.pageTitle} description={track.pageDescription} />
-
-      <div className="setup-tabs" role="tablist" aria-label="Setup path">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "android"}
-          className={tab === "android" ? "is-active" : ""}
-          onClick={() => setTab("android")}
-        >
-          Android phone
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "gateway"}
-          className={tab === "gateway" ? "is-active" : ""}
-          onClick={() => setTab("gateway")}
-        >
-          GSM gateway
-        </button>
-      </div>
-
-      <section className="panel setup-status" aria-live="polite">
-        <p className="setup-status-label">{statusLine.label}</p>
-        {statusLine.next ? <p className="setup-status-next">{statusLine.next}</p> : null}
-        <p className="hint setup-quick-links">
-          <Link href="/admin/connection">Connection</Link>
-          {" · "}
-          <Link href="/admin/sim-lines">SIM lines</Link>
-          {" · "}
-          <Link href="/admin/agents">Agents</Link>
-        </p>
-      </section>
-
-      <div className="setup-progress-wrap">
-        <div className="setup-progress-label">
-          <span>Overall progress on this device</span>
-          <span>
-            {doneCount} of {ordered.length} steps
-          </span>
-        </div>
-        <div className="setup-progress-track" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
-          <div className="setup-progress-fill" style={{ width: `${progress}%` }} />
-        </div>
-      </div>
-
-      <p className="setup-before-start">{track.beforeYouStart}</p>
-
-      <section className="stack">
-        <h2 className="display setup-section-title">What you need in the shop</h2>
-        <ul className="setup-req">
-          {track.shopRequirements.map((item) => (
-            <li key={item}>{item}</li>
-          ))}
-        </ul>
-      </section>
-
-      <details className="panel setup-tech-block">
-        <summary className="setup-tech-summary">
-          <span className="setup-tech-summary-row">
-            <strong>Technician setup</strong>
-            <span className="setup-section-progress">
-              {techProgress.done} of {techProgress.total} done
-            </span>
-          </span>
-          <span className="hint">Do this first. Server, link, and firewall.</span>
-        </summary>
-        <div className="stack setup-tech-inner">
-          <ul className="setup-req">
-            {track.techRequirements.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
-          {renderSteps(track.techSteps, 0, techOpenId, setOpenTechId)}
-        </div>
-      </details>
-
-      <section className="stack">
-        <div className="setup-section-head">
-          <h2 className="display setup-section-title">Shop setup</h2>
-          <span className="setup-section-progress">
-            {shopProgress.done} of {shopProgress.total} done
-          </span>
-        </div>
-        {renderSteps(track.shopSteps, track.techSteps.length, shopOpenId, setOpenShopId)}
-      </section>
-
-      <FaqList items={track.faq} />
+      {viewTechnician ? (
+        <TechnicianView
+          techMode={techMode}
+          setTechMode={setTechMode}
+          checks={techChecks}
+          toggleCheck={toggleTechCheck}
+          downloadIndex={downloadIndex}
+          openId={openTechId}
+          setOpenId={setOpenTechId}
+        />
+      ) : (
+        <OwnerWizardView
+          stepIndex={stepIndex}
+          setStepIndex={setStepIndex}
+          confirms={confirms}
+          setConfirm={setConfirm}
+          downloadIndex={downloadIndex}
+          gateway={gateway}
+          ami={ami}
+          loading={loading}
+          configuredLines={configuredLines}
+          agentCount={agentCount}
+          installerBlocked={installerBlocked}
+        />
+      )}
     </div>
   );
 }

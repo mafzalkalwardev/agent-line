@@ -1193,6 +1193,36 @@ th { font-size: 12px; font-weight: 600; color: var(--muted); }
   word-break: break-word;
 }
 .setup-copy { margin-top: var(--space-2); min-height: 40px; }
+.setup-wizard-progress { margin: 0; font-size: var(--text-sm); color: var(--muted); }
+.setup-wizard-step { gap: var(--space-3); }
+.setup-wizard-actions { margin: 0; padding-left: 1.25rem; display: grid; gap: var(--space-2); line-height: 1.45; }
+.setup-wizard-nav { display: flex; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
+.setup-picture-frame {
+  min-height: 7rem;
+  padding: var(--space-4);
+  border-radius: var(--radius-sm);
+  border: 2px dashed var(--line);
+  display: grid;
+  place-items: center;
+  text-align: center;
+  background: color-mix(in srgb, var(--paper-deep) 80%, transparent);
+}
+.setup-screenshot-details summary { cursor: pointer; font-weight: 600; }
+.setup-screenshot-details { font-size: var(--text-sm); }
+.setup-installer-banner {
+  border-color: color-mix(in srgb, var(--warn) 35%, var(--line));
+  background: color-mix(in srgb, var(--warn) 8%, var(--card));
+}
+.setup-reboot-help { font-size: var(--text-sm); line-height: 1.45; gap: var(--space-2); }
+.setup-reboot-help p { margin: 0; }
+.setup-confirm-question { margin: 0; font-weight: 600; }
+.setup-confirm-buttons { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.setup-confirm-buttons .btn.is-active {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 12%, var(--card));
+}
+.setup-didnt-work { align-self: flex-start; }
+.setup-portal-links { margin: 0; }
 @media (max-width: 390px) {
   .admin-layout { grid-template-columns: 1fr; }
   .admin-sidebar {
