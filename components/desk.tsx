@@ -41,7 +41,7 @@ export function Desk() {
   const me = useAgent();
   const reduce = useReducedMotion() === true;
   const params = useSearchParams();
-  const routeCustomerId = params.get("customer");
+  const routeCustomerId = params?.get("customer") ?? null;
   const [flow, dispatch] = useReducer(reduceDeskFlow, initialDeskFlow);
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [customerHistory, setCustomerHistory] = useState<CallRecord[]>([]);
