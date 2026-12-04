@@ -152,8 +152,9 @@ private fun readSip(socket: Socket): String {
         val n = input.read(buf)
         if (n < 0) break
         body.write(buf, 0, n)
-        val text = body.toString(Charsets.UTF_8)
+        // Charset overload of ByteArrayOutputStream.toString is API 33. The name overload works on Android 11.
+        val text = body.toString("UTF-8")
         if (sipMessageComplete(text)) return text
     }
-    return body.toString(Charsets.UTF_8)
+    return body.toString("UTF-8")
 }
