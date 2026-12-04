@@ -262,7 +262,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
           .all()
           .filter((row) => row.role === "agent")
           .map((row) => runtime.present(row)),
-        gatewaySlots: runtime.gatewayPhones().knownSlots(),
+        gatewaySlots: runtime.knownGatewaySlots(),
       });
     }
     if (path === "admin/agents" && method === "POST") {
