@@ -29,7 +29,8 @@ class AdbControlReceiverTest {
         val current = GatewaySettings(username = "latest-user", domain = "latest.invalid",
             inboundTarget = "old-target", allowedPrefixes = "123", sipDebugLog = true)
         assertEquals(current.copy(server = "new.invalid", password = "test-secret", inboundTarget = "",
-            sipTransport = "tls", srtp = "mandatory", port = 5061, audioMethod = 2, callAccess = 1,
+            sipTransport = "tls", srtp = "mandatory", port = 5061, audioMethod = 2, audioMethodExplicit = true,
+            callAccess = 1,
             holdSipWhenNotReady = false, tlsVerify = false), update!!(current))
 
         f.drain()

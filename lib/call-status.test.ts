@@ -68,11 +68,43 @@ describe("resolveFinishedCall", () => {
       direction: "inbound",
       answeredAt: null,
       storedDisposition: null,
-      signal: null,
+      signal: "unreachable",
       elapsedMs: 2_000,
       hangupCause: "127",
     });
     expect(interworking.callStatus).toBe("failed");
+  });
+
+  it("records an inbound caller who gives up while the desk is still ringing as missed", () => {
+    const cause127 = resolveFinishedCall({
+      direction: "inbound",
+      answeredAt: null,
+      storedDisposition: null,
+      signal: "ringing",
+      elapsedMs: 8_000,
+      hangupCause: "127",
+      causeText: "Interworking, unspecified",
+    });
+    expect(cause127).toEqual({ disposition: "no_answer", callStatus: "no_answer" });
+    const bare127 = resolveFinishedCall({
+      direction: "inbound",
+      answeredAt: null,
+      storedDisposition: null,
+      signal: null,
+      elapsedMs: 4_000,
+      hangupCause: "127",
+    });
+    expect(bare127.callStatus).toBe("no_answer");
+    const cause487 = resolveFinishedCall({
+      direction: "inbound",
+      answeredAt: null,
+      storedDisposition: null,
+      signal: null,
+      elapsedMs: 5_000,
+      hangupCause: "487",
+      causeText: "Request Terminated",
+    });
+    expect(cause487).toEqual({ disposition: "no_answer", callStatus: "no_answer" });
   });
 
   it("marks an inbound the caller cancelled before answer as cancelled", () => {

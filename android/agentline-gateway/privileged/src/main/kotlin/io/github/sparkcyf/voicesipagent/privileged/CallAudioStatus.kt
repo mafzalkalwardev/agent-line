@@ -17,6 +17,8 @@ data class CallAudioStatus(
     val directMuteIncompatible: Boolean = false,
     /** In-call recoveries (record re-creates, backend fallbacks); empty when none happened. */
     val recoveryDetail: String = "",
+    /** Backends that failed before the one that opened, or the open error when none opened. */
+    val openFailures: String = "",
     /** App-local query availability, deliberately excluded from the Binder payload. */
     val available: Boolean = true,
 ) {
@@ -38,6 +40,7 @@ data class CallAudioStatus(
         voiceCallStreamMuted?.let { putBoolean("voice_call_stream_muted", it) }
         putBoolean("direct_mute_incompatible", directMuteIncompatible)
         putString("recovery_detail", recoveryDetail)
+        putString("open_failures", openFailures)
     }
 
     companion object {
@@ -62,6 +65,7 @@ data class CallAudioStatus(
                 bundle.getBoolean("voice_call_stream_muted") else null,
             directMuteIncompatible = bundle.getBoolean("direct_mute_incompatible"),
             recoveryDetail = bundle.getString("recovery_detail").orEmpty(),
+            openFailures = bundle.getString("open_failures").orEmpty(),
         )
     }
 }

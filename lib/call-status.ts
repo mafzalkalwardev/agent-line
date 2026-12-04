@@ -41,6 +41,25 @@ export interface FinishedCallInput {
   dialStatus?: string | null;
 }
 
+const RINGING_ABANDON_CAUSES = new Set(["127", "487"]);
+
+/**
+ * Inbound caller hung up while the desk was still ringing.
+ *
+ * The gateway logs `cellular:ENDED -> sip:RINGING` and `sip ended: 487 CANCELLED`.
+ * Asterisk then reports cause 487, or cause 127 (Interworking) whose Cause-txt does not
+ * mention 487. PR #25 only treats the latter as a caller cancel when the text or DialStatus
+ * already says so, so a bare 127 was stored as failed. `no_answer` is the missed-call status.
+ */
+export function isInboundRingingAbandon(input: FinishedCallInput): boolean {
+  if (input.answeredAt || input.signal === "answered") return false;
+  if (input.direction !== "inbound") return false;
+  if (input.elapsedMs >= INBOUND_CANCEL_BEFORE_MS) return false;
+  const signal = input.signal ?? null;
+  if (signal === "busy" || signal === "unreachable" || signal === "no_answer") return false;
+  return RINGING_ABANDON_CAUSES.has((input.hangupCause ?? "").trim());
+}
+
 /** Caller hung up before answer: SIP CANCEL/487, or a normal clear (16/0) from the gateway leg. */
 export function isCallerCancel(input: FinishedCallInput): boolean {
   if (input.answeredAt || input.signal === "answered") return false;
@@ -58,7 +77,9 @@ export function isCallerCancel(input: FinishedCallInput): boolean {
 /**
  * How a call should be stored when it ends.
  * An answered call keeps call_status answered and does not pick up a system no_answer.
- * An inbound that rings out the 120s wait is no_answer. A caller who hangs up first is cancelled.
+ * An inbound that rings out the 120s wait is no_answer. A caller who hangs up while the desk is
+ * still ringing, including Asterisk cause 127 or 487, is no_answer (missed). Other caller cancels
+ * are cancelled.
  */
 export function resolveFinishedCall(input: FinishedCallInput): { disposition: string | null; callStatus: CallStatus } {
   const requested = input.requestedDisposition?.trim() || "";
@@ -68,6 +89,7 @@ export function resolveFinishedCall(input: FinishedCallInput): { disposition: st
     const chosen = WRAP_UP.has(requested) ? requested : WRAP_UP.has(stored) ? stored : "answered";
     return { disposition: chosen, callStatus: "answered" };
   }
+  if (isInboundRingingAbandon(input)) return { disposition: stored || "no_answer", callStatus: "no_answer" };
   if (isCallerCancel(input)) return { disposition: stored || "no_answer", callStatus: "cancelled" };
   if (input.signal === "busy") return { disposition: stored || "no_answer", callStatus: "busy" };
   if (input.signal === "unreachable") return { disposition: stored || "no_answer", callStatus: "failed" };

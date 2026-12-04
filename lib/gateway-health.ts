@@ -4,7 +4,7 @@ import { GatewayPhoneError } from "./gateway-phones";
 
 export const HEALTH_COMMANDS = ["report", "retry_shizuku", "reregister_sip"] as const;
 export type HealthCommand = (typeof HEALTH_COMMANDS)[number];
-export type HealthSummary = "ok" | "capture_degraded" | "sip_down" | "offline" | "unknown";
+export type HealthSummary = "ok" | "capture_degraded" | "call_audio" | "sip_down" | "offline" | "unknown";
 
 const MAX_LOGS = 200;
 const SECRET_LINE = /password\s*[:=]|token\s*[:=]|authorization\s*[:=]|bearer\s+\S+/i;
@@ -101,12 +101,17 @@ export function isHealthCommand(value: string): value is HealthCommand {
   return (HEALTH_COMMANDS as readonly string[]).includes(value);
 }
 
+export function audioFailureText(report: Record<string, unknown>): string {
+  return typeof report.audioFailure === "string" ? report.audioFailure.trim() : "";
+}
+
 export function summarizeHealthReport(report: Record<string, unknown>): HealthSummary {
   const sipRegistered = report.sipRegistered === true;
   if (!sipRegistered) return "sip_down";
   const shizuku = typeof report.shizuku === "string" ? report.shizuku : "";
   const capture = report.capture === true;
   if (!capture || shizuku !== "CONNECTED") return "capture_degraded";
+  if (audioFailureText(report)) return "call_audio";
   return "ok";
 }
 
@@ -148,6 +153,14 @@ export function healthReportReasons(report: Record<string, unknown> | null): str
   const sipReason = typeof report.sipReason === "string" ? report.sipReason.trim() : "";
   if (report.sipRegistered === true) lines.push("SIP is registered.");
   else lines.push(sipReason ? `SIP registration failed: ${sipReason}.` : "SIP is not registered.");
+
+  const audioFailure = audioFailureText(report);
+  const audioMethod = typeof report.audioMethod === "string" ? report.audioMethod.trim() : "";
+  if (audioFailure) {
+    lines.push(audioMethod ? `Call audio problem. Last method: ${audioMethod}. ${audioFailure}` : `Call audio problem. ${audioFailure}`);
+  } else if (audioMethod) {
+    lines.push(`Last call audio method: ${audioMethod}.`);
+  }
 
   const selfTest = report.selfTest;
   if (selfTest && typeof selfTest === "object" && !Array.isArray(selfTest)) {

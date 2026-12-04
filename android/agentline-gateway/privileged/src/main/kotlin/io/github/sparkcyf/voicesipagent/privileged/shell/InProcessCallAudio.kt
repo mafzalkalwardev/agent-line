@@ -36,6 +36,8 @@ class InProcessCallAudio(private val ctx: Context) {
 
     val usedMethod: String @Synchronized get() = tap?.usedMethod ?: "none"
 
+    val openFailures: String @Synchronized get() = tap?.openFailures.orEmpty()
+
     @Synchronized
     fun stats(): String = tap?.stats() ?: ""
 

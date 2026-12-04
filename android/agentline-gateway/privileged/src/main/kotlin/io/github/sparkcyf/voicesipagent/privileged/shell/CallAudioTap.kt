@@ -66,6 +66,8 @@ internal class CallAudioTap(
     private var modeThread: Thread? = null
     private val audioManager by lazy { ShellEnv.audioManager(ctx) }
     private var backendFailures = ""
+    /** Failures of backends tried before the one that opened. Empty when the first backend opened. */
+    val openFailures: String get() = backendFailures
 
     @Volatile var usedMethod = "none"; private set
     @Volatile var downFrames = 0L; private set
@@ -122,8 +124,10 @@ internal class CallAudioTap(
 
     private fun openAudio() {
         require(method in AudioMethod.AUTO..AudioMethod.LEGACY) { "unknown audio method $method" }
-        recovery = TapRecovery(method)
+        val capabilities = AudioCapabilities.inspect(ctx)
+        recovery = TapRecovery(method, capabilities.redirect, capabilities.direct)
         check(isCellularMode(audioManager.mode)) { "not in a cellular call: audio mode=${audioManager.mode}" }
+        if (recovery.plan.isEmpty()) error("no call-audio method available: ${capabilities.detail}")
         val failures = ArrayList<String>()
         for (backend in recovery.plan) {
             try {
@@ -378,7 +382,10 @@ internal class CallAudioTap(
     private fun perform(action: TapRecovery.Action, why: String): Boolean = when (action) {
         TapRecovery.Action.Close -> { error = why; false }
         TapRecovery.Action.RecreateRecord -> recreateRecord(why)
-        is TapRecovery.Action.Switch -> switchBackend(action.backend, why)
+        is TapRecovery.Action.Switch -> {
+            if (switchBackend(action.backend, why)) true
+            else perform(recovery.switchFailed(action.backend), why)
+        }
     }
 
     private fun recreateRecord(why: String): Boolean {
@@ -426,6 +433,7 @@ internal class CallAudioTap(
             }
         }
         if (!ok) return false
+        error = null
         note("switched $from -> $usedMethod after $why")
         runCatching { hooks.afterBackendSwitch(usedMethod) }.onFailure { Log.w(TAG, "output mute after switch failed: $it") }
         return true

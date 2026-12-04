@@ -47,6 +47,8 @@ data class GatewaySettings(
     val allowedPrefixes: String = "",
     val busyPolicy: BusyPolicy = BusyPolicy.REJECT,
     val audioMethod: Int = AudioMethod.AUTO,
+    /** Set only when the user picks a method. Invite provisioning does not set this. */
+    val audioMethodExplicit: Boolean = false,
     val callAccess: Int = CallAccess.AUTO,
     /** Which SIP implementation backs the PBX side. */
     val sipStack: SipStack = SipStack.PJSUA2,
@@ -100,6 +102,7 @@ class SettingsStore(context: Context) {
         allowedPrefixes = prefs.getString("allowed_prefixes", "")!!,
         busyPolicy = runCatching { BusyPolicy.valueOf(prefs.getString("busy_policy", "REJECT")!!) }.getOrDefault(BusyPolicy.REJECT),
         audioMethod = prefs.getInt("audio_method", AudioMethod.AUTO).takeIf { it in 0..2 } ?: AudioMethod.AUTO,
+        audioMethodExplicit = prefs.getBoolean("audio_method_explicit", false),
         callAccess = prefs.getInt("call_access", CallAccess.AUTO).takeIf { it in 0..2 } ?: CallAccess.AUTO,
         sipStack = SipStack.of(prefs.getString("sip_stack", null)) ?: SipStack.PJSUA2,
         defaultSimSlot = prefs.getInt("default_sim_slot", DefaultSim.SYSTEM).takeIf(DefaultSim::isValid) ?: DefaultSim.SYSTEM,
@@ -128,6 +131,7 @@ class SettingsStore(context: Context) {
             .putString("allowed_prefixes", s.allowedPrefixes.trim())
             .putString("busy_policy", s.busyPolicy.name)
             .putInt("audio_method", s.audioMethod)
+            .putBoolean("audio_method_explicit", s.audioMethodExplicit)
             .putInt("call_access", s.callAccess)
             .putString("sip_stack", s.sipStack.id)
             .putInt("default_sim_slot", s.defaultSimSlot)

@@ -30,6 +30,7 @@ class PrivilegedService(context: Context) : IPrivilegedService.Stub() {
     private var lastTapStats = "no tap yet"
     private var lastBackend = ""
     private var lastRecoveryDetail = ""
+    private var lastOpenFailures = ""
     /** Set by the app from its per-device record; applies from the next tap. */
     @Volatile private var directMuteBlocked = false
     private val audioManager by lazy { ShellEnv.audioManager(shellCtx) }
@@ -199,8 +200,13 @@ class PrivilegedService(context: Context) : IPrivilegedService.Stub() {
         // acquire a mute lease. setLocalOutputMuted is serialized with open/close on the service.
         synchronized(muteLock) { muteTapOwner = owner }
         return try {
-            asHelper { t.open() }.also { tap = t; lastBackend = t.usedMethod }
+            asHelper { t.open() }.also {
+                tap = t
+                lastBackend = t.usedMethod
+                lastOpenFailures = t.openFailures
+            }
         } catch (e: Throwable) {
+            lastOpenFailures = (e.message ?: e.javaClass.simpleName).take(240)
             lastTapStats = t.stats()
             Log.w(TAG, "openCallAudio failed: $e")
             throw IllegalStateException(e.message ?: e.toString())
@@ -214,6 +220,7 @@ class PrivilegedService(context: Context) : IPrivilegedService.Stub() {
             it.close()
             lastTapStats = it.stats()
             lastRecoveryDetail = it.recoveryDetail
+            if (it.openFailures.isNotBlank()) lastOpenFailures = it.openFailures
         }
         tap = null
         // Also retries a restore that failed in the tap callback, or after an earlier close.
@@ -230,9 +237,10 @@ class PrivilegedService(context: Context) : IPrivilegedService.Stub() {
         enforceCaller()
         return asHelper {
             synchronized(muteLock) {
+                val current = tap
                 CallAudioStatus(
-                    active = tap?.isOpen == true,
-                    backend = tap?.usedMethod ?: lastBackend,
+                    active = current?.isOpen == true,
+                    backend = current?.usedMethod ?: lastBackend,
                     muteRequested = localOutputMute.requested,
                     outputMute = localOutputMute.observedMute(),
                     muteDetail = localOutputMute.lastMuteResult,
@@ -243,7 +251,8 @@ class PrivilegedService(context: Context) : IPrivilegedService.Stub() {
                         audioManager.isStreamMute(AudioManager.STREAM_VOICE_CALL)
                     }.getOrNull(),
                     directMuteIncompatible = localOutputMute.directMuteIncompatible,
-                    recoveryDetail = tap?.recoveryDetail ?: lastRecoveryDetail,
+                    recoveryDetail = current?.recoveryDetail ?: lastRecoveryDetail,
+                    openFailures = if (current != null) current.openFailures else lastOpenFailures,
                 ).toBundle()
             }
         }

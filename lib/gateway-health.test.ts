@@ -3,7 +3,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { GatewayPhoneBook } from "./gateway-phones";
-import { GatewayHealthBook, HealthBodyTooLarge, allowHealthPost, displaySummary, healthReportReasons, healthUsernameKey, readCappedStream, rememberHealthPost, scrubHealthReport } from "./gateway-health";
+import { GatewayHealthBook, HealthBodyTooLarge, allowHealthPost, displaySummary, healthReportReasons, healthUsernameKey, readCappedStream, rememberHealthPost, scrubHealthReport, summarizeHealthReport } from "./gateway-health";
 
 describe("gateway health reports", () => {
   it("stores a redacted report and returns a queued command once", () => {
@@ -74,6 +74,30 @@ describe("gateway health reports", () => {
       "SIP registration failed: 403 Forbidden.",
       "The TLS handshake with agentline.induswebagency.com:5061 failed. Check automatic date & time is turned on.",
     ]);
+    expect(summarizeHealthReport({ sipRegistered: true, shizuku: "CONNECTED", capture: true })).toBe("ok");
+    expect(summarizeHealthReport({
+      sipRegistered: true,
+      shizuku: "CONNECTED",
+      capture: true,
+      audioMethod: "direct",
+      audioFailure: "legacy: IllegalStateException: TYPE_TELEPHONY output unavailable",
+    })).toBe("call_audio");
+    expect(summarizeHealthReport({
+      sipRegistered: false,
+      shizuku: "CONNECTED",
+      capture: true,
+      audioFailure: "legacy: IllegalStateException: TYPE_TELEPHONY output unavailable",
+    })).toBe("sip_down");
+    expect(healthReportReasons({
+      appVersion: "1.0.7",
+      shizuku: "CONNECTED",
+      dialer: true,
+      batteryLevel: 80,
+      ignoringBatteryOptimizations: true,
+      sipRegistered: true,
+      audioMethod: "redirection-manual",
+      audioFailure: "legacy: IllegalStateException: TYPE_TELEPHONY output unavailable",
+    })).toContain("Call audio problem. Last method: redirection-manual. legacy: IllegalStateException: TYPE_TELEPHONY output unavailable");
   });
 
   it("cancels a request body once it passes the size cap", async () => {

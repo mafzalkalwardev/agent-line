@@ -179,7 +179,9 @@ class AdbControlReceiver : BroadcastReceiver() {
                             username = user ?: cur.username, password = password ?: cur.password,
                             domain = domain ?: cur.domain, inboundTarget = target ?: cur.inboundTarget,
                             allowedPrefixes = prefixes ?: cur.allowedPrefixes,
-                            audioMethod = audioMethod ?: cur.audioMethod, callAccess = callAccess ?: cur.callAccess,
+                            audioMethod = audioMethod ?: cur.audioMethod,
+                            audioMethodExplicit = if (audioMethod != null) true else cur.audioMethodExplicit,
+                            callAccess = callAccess ?: cur.callAccess,
                             holdSipWhenNotReady = holdSip ?: cur.holdSipWhenNotReady,
                         )
                     }

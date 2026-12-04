@@ -63,6 +63,7 @@ class PrivilegedAudioOpenerTest {
         doReturn(status.voiceCallStreamMuted == true).`when`(bundle).getBoolean("voice_call_stream_muted")
         doReturn(status.directMuteIncompatible).`when`(bundle).getBoolean("direct_mute_incompatible")
         doReturn(status.recoveryDetail).`when`(bundle).getString("recovery_detail")
+        doReturn(status.openFailures).`when`(bundle).getString("open_failures")
         doReturn(bundle).`when`(service).callAudioStatus()
     }
 

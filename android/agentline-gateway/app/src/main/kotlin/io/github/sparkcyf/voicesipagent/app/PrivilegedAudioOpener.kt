@@ -1,6 +1,7 @@
 package io.github.sparkcyf.voicesipagent.app
 
 import android.os.ParcelFileDescriptor
+import io.github.sparkcyf.voicesipagent.privileged.AudioMethod
 import io.github.sparkcyf.voicesipagent.privileged.CallAudioStatus
 import io.github.sparkcyf.voicesipagent.privileged.PcmSocketPort
 import io.github.sparkcyf.voicesipagent.privileged.ShizukuConnector
@@ -35,6 +36,12 @@ class PrivilegedAudioOpener(
     private var generation = 0L
     private val _status = MutableStateFlow(CallAudioStatus())
     val status: StateFlow<CallAudioStatus> = _status
+    /** Last backend that opened, or the configured method when opening never succeeded. */
+    @Volatile var lastAudioMethod: String = ""
+        private set
+    /** Empty after a clean open. A fallback that saved the call still leaves the earlier failure. */
+    @Volatile var lastAudioFailure: String = ""
+        private set
     private var requestedMute: Boolean? = null
     private var muteCommandFailure = ""
 
@@ -43,8 +50,31 @@ class PrivilegedAudioOpener(
     private fun publish(value: CallAudioStatus) {
         if (_status.value == value) return
         _status.value = value
+        remember(value)
         // Reporting must never break ownership of a working audio tap.
         notifyStatusChanged()
+    }
+
+    private fun remember(value: CallAudioStatus) {
+        val problem = listOf(value.openFailures, value.recoveryDetail).filter { it.isNotBlank() }.joinToString("; ")
+        when {
+            // A live tap is the source of truth, including a fallback that still reports the earlier failure.
+            value.active && value.available && value.backend.isNotBlank() -> noteAudio(value.backend, problem)
+            // An open that threw already recorded the configured method. Do not replace it with a stale backend.
+            problem.isNotBlank() && lastAudioFailure.isBlank() -> noteAudio(value.backend.ifBlank { lastAudioMethod }, problem)
+        }
+    }
+
+    private fun noteAudio(method: String, failure: String) {
+        val cleanMethod = method.trim().take(80)
+        if (cleanMethod.isNotEmpty()) lastAudioMethod = cleanMethod
+        lastAudioFailure = failure.trim().take(240)
+    }
+
+    private fun methodName(method: Int) = when (method) {
+        AudioMethod.LEGACY -> "direct"
+        AudioMethod.OFFICIAL -> "redirection"
+        else -> "auto"
     }
 
     fun refreshStatus() = synchronized(lock) {
@@ -122,10 +152,16 @@ class PrivilegedAudioOpener(
         val ticket = ++generation
         // Close any helper tap left from an earlier call; the app process now owns call audio.
         runCatching { shizuku.service?.closeCallAudio() }
-        val pfd = local.open(method(), pcm.sampleRate)
+        val selected = method()
+        val pfd = try {
+            local.open(selected, pcm.sampleRate)
+        } catch (e: Throwable) {
+            noteAudio(methodName(selected), e.message ?: e.javaClass.simpleName)
+            throw e
+        }
         inProcessTicket = ticket
         requestedMute = false
-        publish(CallAudioStatus(active = true, backend = local.usedMethod, available = true))
+        publish(CallAudioStatus(active = true, backend = local.usedMethod, available = true, openFailures = local.openFailures))
         var constructed: PcmSocketPort? = null
         val port = try {
             createPort(pfd, pcm) { reason ->
@@ -170,6 +206,7 @@ class PrivilegedAudioOpener(
         // Best effort: without it the helper still recovers in-call, after a short capture gap.
         runCatching { svc.setDirectOutputMuteBlocked(suppressLocal && directMuteBlocked()) }
         val pfd = try { svc.openCallAudio(selectedMethod, pcm.sampleRate) } catch (e: Throwable) {
+            noteAudio(methodName(selectedMethod), e.message ?: e.javaClass.simpleName)
             refreshStatus()
             throw e
         }

@@ -23,6 +23,7 @@ import io.github.sparkcyf.voicesipagent.gateway.CallBridge
 import io.github.sparkcyf.voicesipagent.gateway.EchoEndpoint
 import io.github.sparkcyf.voicesipagent.gateway.GatewayConfig
 import io.github.sparkcyf.voicesipagent.privileged.HealthKeys
+import com.induswebagency.agentline.AudioMethodPlan
 import io.github.sparkcyf.voicesipagent.privileged.AudioMethod
 import io.github.sparkcyf.voicesipagent.privileged.CallAccess
 import io.github.sparkcyf.voicesipagent.privileged.DialerRoleResult
@@ -1022,7 +1023,8 @@ class GatewayRuntime private constructor(context: Context) {
             settingsStore.setDirectMuteIncompatible(false)
             _directMuteIncompatible.value = false
         }
-        val platformOnly = old.copy(audioMethod = new.audioMethod, callAccess = new.callAccess,
+        val platformOnly = old.copy(audioMethod = new.audioMethod, audioMethodExplicit = new.audioMethodExplicit,
+            callAccess = new.callAccess,
             muteEarpiece = new.muteEarpiece, sipDebugLog = new.sipDebugLog,
             keepDefaultDialer = new.keepDefaultDialer, holdSipWhenNotReady = new.holdSipWhenNotReady,
             defaultSimSlot = new.defaultSimSlot, inboundExcludedSlots = new.inboundExcludedSlots) == new
@@ -1216,7 +1218,10 @@ class GatewayRuntime private constructor(context: Context) {
         }
     }
 
-    /** Applies a provisioned line: direct call audio, earpiece unmuted, first SIM, PJSUA2. */
+    /**
+     * Applies a provisioned line: automatic call audio, earpiece unmuted, first SIM, PJSUA2.
+     * A method the user picked is kept. Invite provisioning does not force direct telephony.
+     */
     fun applyProvision(account: ProvisionedLine) {
         if (account.password.isEmpty() || account.host.isBlank() || account.username.isBlank()) return
         settingsStore.saveLine(LineIdentity(account.slot, account.label, account.simNumber))
@@ -1230,7 +1235,7 @@ class GatewayRuntime private constructor(context: Context) {
                 domain = account.host,
                 sipTransport = account.transport,
                 sipStack = SipStack.PJSUA2,
-                audioMethod = AudioMethod.LEGACY,
+                audioMethod = AudioMethodPlan.forProvision(cur.audioMethod, cur.audioMethodExplicit),
                 muteEarpiece = false,
                 defaultSimSlot = if (cur.defaultSimSlot < 0) 0 else cur.defaultSimSlot,
                 takeover = true,
@@ -1238,6 +1243,10 @@ class GatewayRuntime private constructor(context: Context) {
             )
         }
     }
+
+    fun lastAudioMethod(): String = audioOpener.lastAudioMethod
+
+    fun lastAudioFailure(): String = audioOpener.lastAudioFailure
 
     fun lineIdentity(): LineIdentity = settingsStore.loadLine()
 
