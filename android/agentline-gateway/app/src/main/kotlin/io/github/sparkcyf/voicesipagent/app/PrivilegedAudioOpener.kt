@@ -167,7 +167,8 @@ class PrivilegedAudioOpener(
         inProcessTicket = ticket
         requestedMute = false
         publish(CallAudioStatus(active = true, backend = local.usedMethod, available = true, openFailures = local.openFailures))
-        if (local.openFailures.isNotEmpty() && local.usedMethod.startsWith("redirection")) {
+        if (local.usedMethod.startsWith("redirection") &&
+            AudioMethodPlan.fallbackCountsAsMethodFailure(local.usedMethod, local.openFailures)) {
             onFallbackWorked(selectedMethod, AudioMethod.OFFICIAL)
         }
         var constructed: PcmSocketPort? = null
@@ -298,9 +299,20 @@ class PrivilegedAudioOpener(
             runCatching { AppLog.i("earpiece mute: $result") }
         }
         refreshStatus()
+        if (AudioMethodPlan.needsRedirectMode(sdkInt(), _status.value.backend, suppressLocal)) {
+            // Uplink injection reaches the call only in MODE_CALL_REDIRECT. Without it the desk
+            // hears the caller (downlink extraction works) but the caller never hears the desk.
+            // The helper enters that mode through the same path as the earpiece mute setting.
+            val result = runCatching { svc.setLocalOutputMuted(true) }.getOrElse {
+                "failed: ${it.message}".also { detail -> muteCommandFailure = detail }
+            }
+            requestedMute = true
+            runCatching { AppLog.i("redirection uplink mode: $result") }
+            refreshStatus()
+        }
         val reported = _status.value
         if (selectedMethod != AudioMethod.OFFICIAL && reported.backend.startsWith("redirection") &&
-            reported.openFailures.isNotEmpty()) {
+            AudioMethodPlan.fallbackCountsAsMethodFailure(reported.backend, reported.openFailures)) {
             onFallbackWorked(selectedMethod, AudioMethod.OFFICIAL)
         }
         return object : CallAudioHandle {

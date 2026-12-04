@@ -17,6 +17,12 @@ data class GatewayConfig(
     val cellularInboundTarget: String = "",
     /** Give up if the far side has not answered within this time. */
     val answerTimeoutMs: Long = 45_000,
+    /**
+     * After the outbound leg connects and the inbound leg is told to answer, give up if the
+     * inbound answer is not confirmed in this time (SIP: 200 OK sent but no ACK). Without this
+     * the outbound side stays connected to nobody until [answerTimeoutMs].
+     */
+    val answerConfirmTimeoutMs: Long = 8_000,
     /** Hang up if a connected session cannot get audio flowing in this time. */
     val mediaSetupTimeoutMs: Long = 8_000,
     val busyPolicy: BusyPolicy = BusyPolicy.REJECT,

@@ -139,6 +139,8 @@ internal class PjsipCall(
         prm.statusCode = code
         try {
             c.answer(prm)
+            // A 200 with no ACK leaves the call unconfirmed; the bridge ends it after a short wait.
+            if (code == 200) log.info("call $id answer 200 sent via ${owner.config.transport.id}; waiting for ACK")
         } catch (e: Exception) {
             log.warn("answer($code) failed: ${e.message}")
         } finally {

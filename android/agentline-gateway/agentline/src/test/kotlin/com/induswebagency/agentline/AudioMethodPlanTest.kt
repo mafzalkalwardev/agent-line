@@ -129,4 +129,38 @@ class AudioMethodPlanTest {
         val (_, secondSwitch) = AudioMethodPlan.noteWorkingFallback(once, AudioMethodPlan.DIRECT, AudioMethodPlan.REDIRECTION)
         assertEquals(AudioMethodPlan.REDIRECTION, secondSwitch)
     }
+
+    @Test fun helperFailureBeforeManualRedirectionIsNotAMethodFailure() {
+        assertEquals(false, AudioMethodPlan.fallbackCountsAsMethodFailure("redirection-manual",
+            "helper: UnsupportedOperationException:  PSTN Call audio not accessible"))
+        assertEquals(false, AudioMethodPlan.fallbackCountsAsMethodFailure("redirection-manual", ""))
+        assertEquals(true, AudioMethodPlan.fallbackCountsAsMethodFailure("redirection-manual",
+            "legacy: IllegalStateException: TYPE_TELEPHONY output unavailable"))
+        assertEquals(true, AudioMethodPlan.fallbackCountsAsMethodFailure("direct",
+            "official: IllegalStateException: PSTN audio interception unavailable"))
+    }
+
+    @Test fun blockedRedirectionProbeStillCountsAsAttemptableAudio() {
+        // Samsung SM-A035F: probe false, permission held, no telephony output.
+        assertEquals(true, AudioMethodPlan.audioAttemptable(AudioMethodPlan.REDIRECTION,
+            direct = false, redirect = false, interceptPermission = true))
+        assertEquals(true, AudioMethodPlan.audioAttemptable(AudioMethodPlan.AUTO,
+            direct = false, redirect = false, interceptPermission = true))
+        assertEquals(false, AudioMethodPlan.audioAttemptable(AudioMethodPlan.DIRECT,
+            direct = false, redirect = false, interceptPermission = true))
+        assertEquals(false, AudioMethodPlan.audioAttemptable(AudioMethodPlan.AUTO,
+            direct = false, redirect = false, interceptPermission = false))
+        assertTrue(AudioMethodPlan.redirectionWarning(AudioMethodPlan.REDIRECTION,
+            redirect = false, interceptPermission = true, direct = false)!!.startsWith("Warning"))
+        assertEquals(null, AudioMethodPlan.redirectionWarning(AudioMethodPlan.REDIRECTION,
+            redirect = true, interceptPermission = true, direct = false))
+    }
+
+    @Test fun redirectedTapsEnterRedirectModeForTwoWayAudio() {
+        assertEquals(true, AudioMethodPlan.needsRedirectMode(33, "redirection-manual", muteAlreadyRequested = false))
+        assertEquals(true, AudioMethodPlan.needsRedirectMode(34, "redirection-helper", muteAlreadyRequested = false))
+        assertEquals(false, AudioMethodPlan.needsRedirectMode(33, "redirection-manual", muteAlreadyRequested = true))
+        assertEquals(false, AudioMethodPlan.needsRedirectMode(33, "direct", muteAlreadyRequested = false))
+        assertEquals(false, AudioMethodPlan.needsRedirectMode(32, "redirection-manual", muteAlreadyRequested = false))
+    }
 }

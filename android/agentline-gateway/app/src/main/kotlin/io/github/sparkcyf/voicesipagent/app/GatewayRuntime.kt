@@ -510,11 +510,11 @@ class GatewayRuntime private constructor(context: Context) {
                 app.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
             })
         val access = requirements.ready
-        val audio = when (settings.audioMethod) {
-            AudioMethod.OFFICIAL -> p?.get(HealthKeys.REDIRECT_AUDIO) == true
-            AudioMethod.LEGACY -> p?.get(HealthKeys.DIRECT_AUDIO) == true
-            else -> p?.get(HealthKeys.DIRECT_AUDIO) == true || p?.get(HealthKeys.REDIRECT_AUDIO) == true
-        }
+        // "redirection blocked" / pstn_interceptable=false is a warning; it never holds SIP offline.
+        val audio = AudioMethodPlan.audioAttemptable(settings.audioMethod,
+            direct = p?.get(HealthKeys.DIRECT_AUDIO) == true,
+            redirect = p?.get(HealthKeys.REDIRECT_AUDIO) == true,
+            interceptPermission = p?.get(HealthKeys.INTERCEPT_PERMISSION) == true)
         val helperDown = h.shizuku != ShizukuConnector.State.CONNECTED
         val problem = cellularProblemBlockingSip(
             gatewayRunning = gatewayEnabled,
@@ -575,7 +575,13 @@ class GatewayRuntime private constructor(context: Context) {
             !access -> c.accessProblem!!
             !audio -> "Selected call audio unavailable: ${h.privilegedDetail}"
             !h.loopbackTest && !h.sip.ready -> "SIP unavailable: ${h.sip.detail}"
-            else -> "Gateway ready"
+            else -> {
+                val p = h.privileged
+                AudioMethodPlan.redirectionWarning(settings.audioMethod,
+                    redirect = p?.get(HealthKeys.REDIRECT_AUDIO) == true,
+                    interceptPermission = p?.get(HealthKeys.INTERCEPT_PERMISSION) == true,
+                    direct = p?.get(HealthKeys.DIRECT_AUDIO) == true)?.let { "Gateway ready. $it" } ?: "Gateway ready"
+            }
         }
         val ready = c.problem == null && (h.loopbackTest || h.sip.ready)
         val sims = cellular.sims.active()

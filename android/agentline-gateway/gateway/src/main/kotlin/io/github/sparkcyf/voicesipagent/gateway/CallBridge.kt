@@ -33,6 +33,7 @@ class BridgeSession internal constructor(
         internal set
     internal var answerTimer: ScheduledFuture<*>? = null
     internal var inboundAnswerRequested = false
+    internal var answerConfirmTimer: ScheduledFuture<*>? = null
     internal var mediaTimer: ScheduledFuture<*>? = null
 
     override fun toString() =
@@ -193,11 +194,19 @@ class CallBridge(
             // Answer is asynchronous: media callbacks can arrive before acceptance is confirmed.
             s.inboundAnswerRequested = true
             a.answer()
+            s.answerConfirmTimer = executor.schedule({
+                if (session === s && s.inbound.state < LegState.CONNECTED) {
+                    val what = if (s.inbound.kind == "sip") "SIP 200 sent, no ACK" else "${s.inbound.kind} answer not confirmed"
+                    log("$s: $what after ${config.answerConfirmTimeoutMs} ms; ending call")
+                    endSession(s, HangupCause.NETWORK_ERROR)
+                }
+            }, config.answerConfirmTimeoutMs, TimeUnit.MILLISECONDS)
         }
         if (a.state == LegState.CONNECTED && b.state == LegState.CONNECTED) {
             if (s.connectedAtMs == null) {
                 s.connectedAtMs = System.currentTimeMillis()
                 s.answerTimer?.cancel(false)
+                s.answerConfirmTimer?.cancel(false)
                 log("$s: both legs connected")
                 s.mediaTimer = executor.schedule({
                     if (session === s && s.media == null) {
@@ -229,6 +238,7 @@ class CallBridge(
         session = null
         s.endedAtMs = System.currentTimeMillis()
         s.answerTimer?.cancel(false)
+        s.answerConfirmTimer?.cancel(false)
         s.mediaTimer?.cancel(false)
         s.media?.stop()
         s.media = null

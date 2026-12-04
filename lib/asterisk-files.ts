@@ -190,10 +190,13 @@ export function writeAsteriskGenerated(
   return agentsChanged || gatewayChanged || routesChanged || slotsChanged || noticeChanged;
 }
 
-/** Dialplan fragment. Playback runs only when the disclaimer is on; a missing sound file is skipped. */
+/**
+ * Dialplan fragment. Playback runs only when the disclaimer is on; a missing sound file is skipped.
+ * STAT(f,...) returns "0" (not an empty string) for a missing file, so the three checks are summed.
+ */
 export function renderRecordingNotice(enabled: boolean): string {
   if (!enabled) return " same => n,NoOp(recording notice off)\n";
-  return ` same => n,GotoIf($["\${STAT(f,/usr/share/asterisk/sounds/custom/call-recording-notice.wav)}\${STAT(f,/var/lib/asterisk/sounds/custom/call-recording-notice.wav)}\${STAT(f,/var/lib/asterisk/sounds/en/custom/call-recording-notice.wav)}" = ""]?agentline-notice-skip)
+  return ` same => n,GotoIf($[\${STAT(f,/usr/share/asterisk/sounds/custom/call-recording-notice.wav)} + \${STAT(f,/var/lib/asterisk/sounds/custom/call-recording-notice.wav)} + \${STAT(f,/var/lib/asterisk/sounds/en/custom/call-recording-notice.wav)} = 0]?agentline-notice-skip)
  same => n,Playback(custom/call-recording-notice)
  same => n(agentline-notice-skip),NoOp(recording notice file missing)
 `;

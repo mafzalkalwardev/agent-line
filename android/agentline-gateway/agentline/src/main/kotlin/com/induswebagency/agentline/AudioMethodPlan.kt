@@ -117,6 +117,53 @@ object AudioMethodPlan {
         return gaps
     }
 
+    /**
+     * Whether the selected method can be attempted on a call, for SIP readiness.
+     *
+     * A false isPstnCallAudioInterceptable probe ("redirection blocked") is a warning only:
+     * the manual redirection builders have worked on phones that report it. While the helper
+     * holds CALL_AUDIO_INTERCEPTION, redirection is attemptable and SIP stays registered.
+     */
+    fun audioAttemptable(method: Int, direct: Boolean, redirect: Boolean, interceptPermission: Boolean): Boolean {
+        val redirectTry = redirect || interceptPermission
+        return when (method) {
+            REDIRECTION -> redirectTry
+            DIRECT -> direct
+            else -> direct || redirectTry
+        }
+    }
+
+    /** Warning text when redirection will be attempted although the probe says it is blocked; null otherwise. */
+    fun redirectionWarning(method: Int, redirect: Boolean, interceptPermission: Boolean, direct: Boolean): String? {
+        if (method == DIRECT || redirect || !interceptPermission) return null
+        if (method == AUTO && direct) return null
+        return "Warning: redirection probe reports blocked (pstn_interceptable=false); calls still try it."
+    }
+
+    /**
+     * Whether a call that opened [backend] after [openFailures] counts toward saving another method.
+     *
+     * A failed redirection helper followed by working manual redirection is the same family, so
+     * it is not a method failure. Only a failure of the other family (direct, logged as `legacy:`)
+     * counts.
+     */
+    fun fallbackCountsAsMethodFailure(backend: String, openFailures: String): Boolean {
+        val parts = openFailures.split(";").map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return false
+        if (!backend.startsWith(BACKEND_REDIRECTION)) return true
+        return parts.any { it.startsWith("legacy:") || it.startsWith("direct:") }
+    }
+
+    /**
+     * Whether an opened tap must switch the call to MODE_CALL_REDIRECT (5) itself.
+     *
+     * Downlink extraction works in MODE_IN_CALL, but uplink injection is routed into the call
+     * only in redirection mode. Before 1.0.11 that mode was entered only when the earpiece-mute
+     * setting was on, so redirected calls with it off had one-way audio.
+     */
+    fun needsRedirectMode(sdk: Int, backend: String, muteAlreadyRequested: Boolean): Boolean =
+        sdk >= 33 && backend.startsWith(BACKEND_REDIRECTION) && !muteAlreadyRequested
+
     /** Invite provisioning keeps a method only when the user chose it. Otherwise automatic. */
     fun forProvision(current: Int, explicit: Boolean, chosen: Boolean = false): Int =
         if ((chosen || explicit) && current in AUTO..DIRECT) current else AUTO
