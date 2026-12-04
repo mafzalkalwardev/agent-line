@@ -87,6 +87,17 @@ internal class CallAudioTap(
     private val upGap = GapStats()
     private val upWrite = GapStats()
     @Volatile var error: String? = null; private set
+    /**
+     * Redirected taps write the desk's voice only while the track is routed to the telephony uplink
+     * (TYPE_TELEPHONY). Some vendor policy engines route the injection track like a normal call
+     * stream (earpiece, then speaker in MODE_CALL_REDIRECT), which plays the desk aloud on the
+     * gateway phone. Frames are dropped instead, and [routeNote] says why.
+     */
+    @Volatile private var uplinkGate = true
+    @Volatile private var gatedRoute = false
+    @Volatile var upDropped = 0L; private set
+    @Volatile private var routeNote = ""
+    @Volatile private var lastRoutedType = Int.MIN_VALUE
 
     /** Opens the audio paths and returns the app's end of the socket pair. */
     fun open(): ParcelFileDescriptor {
@@ -107,6 +118,7 @@ internal class CallAudioTap(
             modeThread = Thread({
                 while (running) {
                     SystemClock.sleep(200)
+                    if (running) runCatching { refreshUplinkGate() }
                     if (running && !isCellularMode(audioManager.mode)) {
                         error = "cellular audio mode lost: ${audioManager.mode}"
                         close()
@@ -125,6 +137,7 @@ internal class CallAudioTap(
     }
 
     private fun openAudio() {
+        resetUplinkGate()
         require(method in AudioMethod.AUTO..AudioMethod.LEGACY) { "unknown audio method $method" }
         val capabilities = AudioCapabilities.inspect(ctx)
         recovery = TapRecovery(method, capabilities.redirect, capabilities.direct)
@@ -176,6 +189,7 @@ internal class CallAudioTap(
     }
 
     private fun openBackend(backend: TapBackend) {
+        resetUplinkGate()
         val capabilities = AudioCapabilities.inspect(ctx)
         when (backend) {
             TapBackend.REDIRECTION -> {
@@ -209,6 +223,7 @@ internal class CallAudioTap(
         }
         track.play()
         check(track.playState == AudioTrack.PLAYSTATE_PLAYING) { "track did not start at $rate Hz" }
+        refreshUplinkGate()
     }
 
     // AudioCapabilities checks the helper UID's grants before either backend opens. Lint only
@@ -236,6 +251,7 @@ internal class CallAudioTap(
         }.exceptionOrNull()
         if (helperFailure == null) {
             usedMethod = "redirection-helper"
+            routeToTelephonyUplink()
             return
         }
         releaseAudio()
@@ -265,12 +281,54 @@ internal class CallAudioTap(
             track = tb.build()
             check(track.state == AudioTrack.STATE_INITIALIZED) { "PSTN track not initialized at $rate Hz" }
             usedMethod = "redirection-manual"
+            routeToTelephonyUplink()
             Log.i(TAG, "redirected: record src=${record.audioSource} dev=${record.routedDevice?.type} " +
                 "track usage=${track.audioAttributes.usage} $contextNote")
         } catch (t: Throwable) {
             record.release()
             if (::track.isInitialized) track.release()
             throw IllegalStateException("$contextNote; helper: ${describe(helperFailure)}; manual: ${describe(t)}", t)
+        }
+    }
+
+    /**
+     * Pins the injection track to the telephony uplink output and closes [uplinkGate] until the
+     * track is actually routed there. Never throws: a missing device keeps the call up with the
+     * desk audio withheld rather than played on the gateway's speaker.
+     */
+    private fun routeToTelephonyUplink() {
+        gatedRoute = true
+        uplinkGate = false
+        lastRoutedType = Int.MIN_VALUE
+        val outputs = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList() }
+            .getOrElse { emptyList() }
+        val listed = RedirectRoute.describeOutputs(outputs.map { it.type to it.id })
+        val tx = outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_TELEPHONY }
+        val pref = when {
+            tx == null -> "none"
+            runCatching { track.setPreferredDevice(tx) }.getOrDefault(false) -> "${tx.type}#${tx.id}:ok"
+            else -> "${tx.type}#${tx.id}:rejected"
+        }
+        routeNote = "outs=$listed pref=$pref"
+        Log.i(TAG, "redirection route[$routeNote]")
+    }
+
+    /** Direct and legacy backends route explicitly or by mode; only redirection is gated. */
+    private fun resetUplinkGate() {
+        gatedRoute = false
+        uplinkGate = true
+        routeNote = ""
+    }
+
+    /** Re-reads the injection track's routed device and opens the gate only on TYPE_TELEPHONY. */
+    private fun refreshUplinkGate() {
+        if (!gatedRoute || !::track.isInitialized) return
+        val type = runCatching { track.routedDevice?.type }.getOrNull() ?: -1
+        val open = RedirectRoute.gateOpen(type)
+        uplinkGate = open
+        if (type != lastRoutedType) {
+            lastRoutedType = type
+            Log.i(TAG, "redirection uplink routed=$type gate=${if (open) "open" else "closed"}")
         }
     }
 
@@ -386,6 +444,12 @@ internal class CallAudioTap(
                 if (p > upPeak) upPeak = p
                 if (p > VOICE_THRESHOLD) upVoiced++
                 if (p > windowUp) windowUp = p
+                if (!uplinkGate) {
+                    // Not routed to the telephony uplink: writing would play the desk aloud.
+                    upDropped++
+                    upFrames++
+                    continue
+                }
                 var off = 0
                 while (off < n && running) {
                     val t = track
@@ -525,7 +589,9 @@ internal class CallAudioTap(
         val rec = if (::record.isInitialized) runCatching { record.routedDevice?.type }.getOrNull() else null
         val mode = runCatching { audioManager.mode }.getOrDefault(-1)
         val mic = runCatching { audioManager.isMicrophoneMute }.getOrNull()
-        return "diag[trk st=$st dev=$dev play=$play head=$head und=$under rec=$rec mode=$mode mic=$mic]"
+        val gate = if (!gatedRoute) "" else " gate=${if (uplinkGate) "open" else "closed"} drop=$upDropped"
+        return "diag[trk st=$st dev=$dev play=$play head=$head und=$under rec=$rec mode=$mode mic=$mic$gate]" +
+            routeNote.let { if (it.isEmpty()) "" else " route[$it]" }
     }
 
     fun stats() = (if (closed) closedDiag ?: "diag[closed]" else runCatching { liveDiag() }.getOrDefault("diag[unavailable]")) +
