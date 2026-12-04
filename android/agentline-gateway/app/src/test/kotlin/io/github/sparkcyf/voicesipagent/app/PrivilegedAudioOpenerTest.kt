@@ -382,4 +382,30 @@ class PrivilegedAudioOpenerTest {
         verify(service, never()).openCallAudio(anyInt(), anyInt())
         verify(local, never()).open(anyInt(), anyInt())
     }
+
+    @Test fun redirectedTapEntersRedirectModeEvenWithEarpieceMuteOff() {
+        report(CallAudioStatus(active = true, backend = "redirection-manual"))
+        val handle = opener(mute = false, sdk = 33).open {}
+        verify(service).setLocalOutputMuted(true)
+        handle.close()
+    }
+
+    @Test fun directTapDoesNotEnterRedirectModeWithEarpieceMuteOff() {
+        report(CallAudioStatus(active = true, backend = "direct"))
+        val handle = opener(mute = false, sdk = 33).open {}
+        verify(service, never()).setLocalOutputMuted(true)
+        handle.close()
+    }
+
+    @Test fun helperFailureFollowedByManualRedirectionIsNotCountedAsAMethodFailure() {
+        report(CallAudioStatus(active = true, backend = "redirection-manual",
+            openFailures = "helper: UnsupportedOperationException:  PSTN Call audio not accessible"))
+        var fallbacks = 0
+        val o = PrivilegedAudioOpener(connector, { AudioMethod.AUTO }, { false }, { PcmFormat.NARROWBAND },
+            { _, _, _ -> port }, cleanupExecutor = queuedCleanup, sdkInt = { 33 },
+            routeFlags = { AudioMethodPlan.AudioRouteFacts() }, onFallbackWorked = { _, _ -> fallbacks++ })
+        val handle = o.open {}
+        assertEquals(0, fallbacks)
+        handle.close()
+    }
 }

@@ -90,6 +90,9 @@ describe("recording disk warning", () => {
     expect(renderRecordingNotice(false)).not.toContain("Playback");
     expect(renderRecordingNotice(true)).toContain("Playback(custom/call-recording-notice)");
     expect(renderRecordingNotice(true)).toContain("STAT(f,");
+    // STAT(f,...) yields "0" for a missing file, so an empty-string test never skips.
+    expect(renderRecordingNotice(true)).toContain("= 0]?agentline-notice-skip");
+    expect(renderRecordingNotice(true)).not.toContain('" = ""');
   });
 
   it("stays quiet for small usage", () => {

@@ -209,6 +209,35 @@ class CallBridgeTest {
     }
 
     @Test
+    fun unconfirmedSipAnswerEndsTheCallWithAClearCause() {
+        val logs = java.util.concurrent.CopyOnWriteArrayList<String>()
+        bridge.stop()
+        bridge = CallBridge(cell, sip, { "302" }, { it.target },
+            GatewayConfig(cellularInboundTarget = "302", answerConfirmTimeoutMs = 50), log = { logs += it })
+        bridge.start()
+        val a = sip.incoming("302", target = "13800005678")
+        a.autoConfirmAnswer = false
+        settle()
+        val b = cell.dialed.single()
+        b.remoteAnswered(); settle()
+        assertTrue("answer" in a.actions)
+        Thread.sleep(150); settle()
+        assertEquals(HangupCause.NETWORK_ERROR, b.endCause)
+        assertTrue(logs.any { it.contains("SIP 200 sent, no ACK") })
+        assertNull(bridge.session)
+    }
+
+    @Test
+    fun confirmedAnswerCancelsTheConfirmTimer() {
+        bridge.stop(); build(GatewayConfig(cellularInboundTarget = "302", answerConfirmTimeoutMs = 50))
+        val a = sip.incoming("302", target = "13800005678")
+        settle()
+        cell.dialed.single().remoteAnswered(); settle()
+        Thread.sleep(150); settle()
+        assertEquals(LegState.CONNECTED, a.state)
+    }
+
+    @Test
     fun loopbackEchoesCapturedAudio() {
         for (format in listOf(PcmFormat.NARROWBAND, PcmFormat.WIDEBAND)) {
             val port = FakePort(isClockSource = true, fill = 7, format = format)

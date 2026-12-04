@@ -12,17 +12,30 @@ import org.pjsip.pjsua2.pjmedia_frame_type
 import java.util.ArrayDeque
 
 /**
- * Bounded frame queue between two clock domains: the cellular tap (modem clock, drives the gateway's
- * MediaBridge) and pjsua's conference bridge (null sound device clock). Both tick at nominally 20 ms;
- * the queue absorbs scheduling jitter, and when one side runs fast the oldest frame is dropped.
+ * Jitter buffer between two clock domains: the cellular tap (modem clock, drives the gateway's
+ * MediaBridge) and pjsua's conference bridge (null sound device clock). Both tick at nominally 20 ms
+ * but some phones deliver in bursts.
+ *
+ * Up to 1.0.10 this held 5 frames and dropped the oldest frame on every overflow, so bursty taps
+ * (Samsung redirection: ~15% dropped plus as many underruns) chopped speech into single-frame gaps.
+ * Now it prefills [targetFrames] (~80 ms) before playing, plays silence while refilling after an
+ * underrun, and on overflow beyond [maxFrames] resyncs once down to the target instead of dropping
+ * one frame per push.
  */
-internal class FrameFifo(private val maxFrames: Int = 5) {
+internal class FrameFifo(private val targetFrames: Int = 4, private val maxFrames: Int = 10) {
+    init {
+        require(targetFrames in 1 until maxFrames) { "target $targetFrames must be below max $maxFrames" }
+    }
     private val q = ArrayDeque<ShortArray>()
     /** Overflow before the consumer starts (pre-bridge backlog) is expected and not counted. */
     @Volatile var counting = false
+    /** False while (re)filling to [targetFrames]; pops return null meanwhile. */
+    private var playing = false
     var dropped = 0L
         private set
     var underruns = 0L
+        private set
+    var resyncs = 0L
         private set
     var frames = 0L
         private set
@@ -31,20 +44,38 @@ internal class FrameFifo(private val maxFrames: Int = 5) {
     fun push(f: ShortArray) {
         q.addLast(f)
         frames++
-        while (q.size > maxFrames) {
-            q.removeFirst()
-            if (counting) dropped++
+        if (q.size > maxFrames) {
+            // One resync drops a block of stale audio, keeping latency near the target.
+            val excess = q.size - targetFrames
+            repeat(excess) { q.removeFirst() }
+            if (counting) { dropped += excess; resyncs++ }
         }
     }
 
     /** Discards queued frames without counting them as drops. */
     @Synchronized
-    fun clear() = q.clear()
+    fun clear() {
+        q.clear()
+        playing = false
+    }
 
     @Synchronized
-    fun pop(): ShortArray? = q.pollFirst() ?: run { if (frames > 0) underruns++; null }
+    fun pop(): ShortArray? {
+        if (!playing) {
+            if (q.size < targetFrames) return null
+            playing = true
+        }
+        val f = q.pollFirst()
+        if (f == null) {
+            playing = false
+            if (frames > 0) underruns++
+        }
+        return f
+    }
 
-    override fun toString() = "frames=$frames dropped=$dropped underruns=$underruns"
+    @get:Synchronized val depth: Int get() = q.size
+
+    override fun toString() = "frames=$frames dropped=$dropped underruns=$underruns resyncs=$resyncs depth=$depth"
 }
 
 /** The gateway-facing side of a pjsip call: clockless, fed and drained by [ConfPort]. */

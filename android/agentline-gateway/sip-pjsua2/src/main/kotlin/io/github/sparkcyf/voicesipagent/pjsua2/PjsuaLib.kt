@@ -254,9 +254,9 @@ internal object PjsuaLib {
         ep.libStart()
         // No sound device at all: the null device's master port clocks the conference bridge.
         ep.audDevManager().setNullDev()
-        // RFC 7587 requires opus/48000/2 in SDP even for mono 16 kHz audio. PJMEDIA's
-        // Opus config supplies maxplaybackrate/sprop-maxcapturerate=16000 in fmtp.
-        ep.codecSetPriority("opus/48000/2", 255)
+        // The PBX allows only ulaw/alaw. Offer and answer G.711 only: a smaller SDP keeps the
+        // 200 OK well under a TCP/TLS segment on slow mobile links, and Opus was never chosen.
+        ep.codecSetPriority("opus/48000/2", 0)
         ep.codecSetPriority("PCMU/8000", 254)
         ep.codecSetPriority("PCMA/8000", 253)
         log.info("pjsua2 ${ep.libVersion().full} started")
