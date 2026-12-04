@@ -100,6 +100,12 @@ CREATE INDEX IF NOT EXISTS desk_segments_session ON desk_activity_segments(sessi
 CREATE INDEX IF NOT EXISTS desk_segments_user_started ON desk_activity_segments(user_id, started_at);
 `,
   },
+  {
+    id: "007_active_session",
+    sql: `
+ALTER TABLE users ADD COLUMN active_session_id TEXT;
+`,
+  },
 ];
 
 export function runMigrations(sqlite: Database.Database): void {

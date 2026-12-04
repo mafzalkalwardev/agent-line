@@ -454,6 +454,7 @@ function closeLabel(reason: string | null): string {
   if (reason === "logout") return "Signed out";
   if (reason === "tab_closed") return "Tab closed";
   if (reason === "heartbeat_gap") return "Left";
+  if (reason === "signed_in_elsewhere") return "Signed in elsewhere";
   if (!reason) return "Open";
   return reason;
 }

@@ -103,7 +103,7 @@ export function ReportsCharts() {
         <button type="button" onClick={() => void load()} disabled={loading}>Refresh</button>
         <a className="button-link" href={csvUrl}>Export CSV</a>
       </div>
-      <p className="hint">{report.range.label} · Asia/Karachi · all records (not the 200-row history cap)</p>
+      <p className="hint">{report.range.label} · shop local time · all records (not the 200-row history cap)</p>
       <div className="panel history-table-wrap">
         <table className="admin-table">
           <thead>

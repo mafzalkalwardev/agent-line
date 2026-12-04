@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { eq, isNull } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { audioExten, audioUuid, callIdFromUuid } from "./audio-id";
 import { AmiClient, type AmiFrame } from "./ami";
 import { asteriskConfigRoot, renderRecordingNotice, writeAsteriskGenerated } from "./asterisk-files";
@@ -19,7 +19,8 @@ import {
   sqliteClient,
 } from "./gateway-phones";
 import { hangupCallAudio, startCallAudio, stopCallAudio } from "./call-audio-server";
-import { hashPassword, readSession, signSession, sipPassword, verifyPassword } from "./auth";
+import { hashPassword, newSessionId, readSession, signSession, sipPassword, verifyPassword } from "./auth";
+import { SIGNED_OUT_ELSEWHERE } from "./session-message";
 import { initialBoard, reduceBoard, toHuntChannels, type BoardChannel } from "./board";
 import { findCustomerByCaller } from "./customers";
 import { getDb, type AppDb } from "./db";
@@ -108,11 +109,23 @@ export interface PublicUser {
 
 type Listener = (payload: unknown) => void;
 
+export type LiveStream = {
+  userId: number;
+  sessionId: string;
+  push: (payload: unknown) => void;
+  end: () => void;
+};
+
+export type AuthResult =
+  | { user: UserRow; sessionId: string }
+  | { user: null; reason: "missing" | "invalid" | "replaced" };
+
 export class Runtime {
   readonly version: number = RUNTIME_VERSION;
   readonly db: AppDb;
   board: BoardChannel[];
   listeners = new Set<Listener>();
+  private liveStreams = new Set<LiveStream>();
   ami: AmiClient | null = null;
   amiState: "down" | "up" = "down";
   issuedPasswords = new Map<number, string>();
@@ -209,6 +222,38 @@ export class Runtime {
     for (const listener of this.listeners) listener(payload);
   }
 
+  /** Desk users only receive their assigned line. Admins receive the full board. */
+  scopedSnapshot(user: UserRow) {
+    const snap = this.snapshot();
+    if (user.role === "admin") return snap;
+    const slot = user.simSlot ?? null;
+    const channels = slot == null ? [] : snap.channels.filter((channel) => channel.slot === slot);
+    const callIds = new Set(channels.flatMap((channel) => (channel.callId ? [channel.callId] : [])));
+    return {
+      ...snap,
+      channels,
+      gatewayPhoneSlots: snap.gatewayPhoneSlots.filter((item) => item === slot),
+      lineSignals: snap.lineSignals.filter((signal) => callIds.has(signal.callId)),
+    };
+  }
+
+  rememberStream(stream: LiveStream): void {
+    this.liveStreams.add(stream);
+  }
+
+  forgetStream(stream: LiveStream): void {
+    this.liveStreams.delete(stream);
+  }
+
+  private closeLiveStreams(userId: number, keepSessionId: string | null, payload: unknown): void {
+    for (const stream of [...this.liveStreams]) {
+      if (stream.userId !== userId) continue;
+      if (keepSessionId && stream.sessionId === keepSessionId) continue;
+      stream.push(payload);
+      stream.end();
+    }
+  }
+
   trunkMode(): TrunkMode {
     const row = this.db.select().from(settings).where(eq(settings.key, "trunk_mode")).get();
     if (row?.value === "gateway" || row?.value === "infinix") return row.value;
@@ -216,11 +261,21 @@ export class Runtime {
   }
 
   userFromToken(token: string | null): UserRow | null {
+    const auth = this.authenticate(token);
+    return auth.user;
+  }
+
+  authenticate(token: string | null): AuthResult {
+    if (!token) return { user: null, reason: "missing" };
     const secret = process.env.SESSION_SECRET;
-    if (!token || !secret) return null;
-    const id = readSession(token, secret);
-    if (!id) return null;
-    return this.db.select().from(users).where(eq(users.id, id)).get() ?? null;
+    if (!secret) return { user: null, reason: "invalid" };
+    const claims = readSession(token, secret);
+    if (!claims) return { user: null, reason: "invalid" };
+    const user = this.db.select().from(users).where(eq(users.id, claims.uid)).get();
+    if (!user) return { user: null, reason: "invalid" };
+    if (user.activeSessionId && user.activeSessionId !== claims.sid) return { user: null, reason: "replaced" };
+    if (user.activeSessionId !== claims.sid) return { user: null, reason: "invalid" };
+    return { user, sessionId: claims.sid };
   }
 
   login(username: string, password: string): { user: PublicUser; token: string } {
@@ -230,7 +285,61 @@ export class Runtime {
     if (!user || !verifyPassword(password, user.passwordHash)) {
       throw new HttpError(401, "unauthorized", "That username or password is wrong.");
     }
-    return { user: this.present(user), token: signSession(user.id, secret) };
+    const sessionId = newSessionId();
+    this.db.update(users).set({ activeSessionId: sessionId }).where(eq(users.id, user.id)).run();
+    this.deskStore().closeOpenSessions(user.id, new Date(), "signed_in_elsewhere");
+    this.endCallsForReplacedLogin(user.id);
+    this.closeLiveStreams(user.id, sessionId, {
+      event: "signed_out",
+      code: "signed_out_elsewhere",
+      message: SIGNED_OUT_ELSEWHERE,
+    });
+    const fresh = this.db.select().from(users).where(eq(users.id, user.id)).get() ?? user;
+    return { user: this.present(fresh), token: signSession(user.id, sessionId, secret) };
+  }
+
+  logout(user: UserRow): void {
+    this.deskLogout(user.id);
+    this.db.update(users).set({ activeSessionId: null }).where(eq(users.id, user.id)).run();
+    this.closeLiveStreams(user.id, null, { event: "signed_out", code: "unauthorized", message: "Sign in again." });
+  }
+
+  /**
+   * Newest login ends the previous device's live call instead of handing the
+   * media to the new browser. The new browser has no RTP session for that
+   * channel, so leaving the leg up would bill a ghost call on the SIM.
+   * The call row is closed immediately. A tracked Asterisk channel is hung up
+   * in the background. Gateway phone PJSIP registrations are not rewritten.
+   */
+  private endCallsForReplacedLogin(userId: number): void {
+    const open = this.db
+      .select()
+      .from(calls)
+      .where(and(eq(calls.agentId, userId), isNull(calls.endedAt)))
+      .all();
+    for (const call of open) {
+      const tracked = this.liveChannels.get(call.id);
+      this.finishCall(call.id, call.disposition ?? undefined);
+      if (process.env.AGENT_LINE_DISABLE_AMI === "1" && !tracked) continue;
+      this.releaseReplacedChannel(call, tracked);
+    }
+  }
+
+  private releaseReplacedChannel(call: CallRow, tracked?: string): void {
+    const direction = call.direction;
+    const mode = this.trunkMode();
+    const targets = this.callMatchNumbers(call);
+    void (async () => {
+      const channels = new Set<string>();
+      if (tracked) channels.add(tracked);
+      if (process.env.AGENT_LINE_DISABLE_AMI !== "1") {
+        const listed = await asteriskQuery("core show channels concise");
+        if (listed) {
+          for (const channel of hangupChannelsForCall(listed, direction, mode, targets, tracked)) channels.add(channel);
+        }
+      }
+      for (const channel of channels) await this.dropLine(channel);
+    })();
   }
 
   listCustomers(query: string) {
@@ -307,7 +416,30 @@ export class Runtime {
       .filter((row) => (actor.role === "admin" ? true : row.agentId === actor.id))
       .filter((row) => (customerId ? row.customerId === customerId : true))
       .slice(0, 200)
-      .map((row) => this.hydrateCall(row));
+      .map((row) => this.scopeCall(actor, this.hydrateCall(row), row.simSlot));
+  }
+
+  private scopeCall(
+    actor: UserRow,
+    call: ReturnType<Runtime["hydrateCall"]>,
+    simSlot: number | null,
+  ): ReturnType<Runtime["hydrateCall"]> {
+    if (actor.role === "admin") return call;
+    const ownLine = actor.simSlot != null && simSlot === actor.simSlot;
+    const agent = call.agent
+      ? {
+          ...call.agent,
+          simSlot: call.agent.id === actor.id ? call.agent.simSlot : null,
+          simNumber:
+            call.agent.id === actor.id && call.agent.simSlot === actor.simSlot ? call.agent.simNumber : "",
+        }
+      : null;
+    return {
+      ...call,
+      simSlot: ownLine ? call.simSlot : null,
+      simNumber: ownLine ? call.simNumber : "",
+      agent,
+    };
   }
 
   async placeCall(user: UserRow, input: { number?: string; customerId?: number; confirmInternational?: boolean }) {

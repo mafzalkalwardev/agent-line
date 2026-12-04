@@ -1,3 +1,5 @@
+import { SIGNED_OUT_ELSEWHERE } from "./session-message";
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -65,11 +67,12 @@ export async function apiRequest<T>(path: string, init?: ApiRequestInit): Promis
   const text = await response.text();
   const parsed = parseApiBody(text, response.headers.get("content-type"));
   if (!response.ok) {
-    throw new ApiError(
-      parsed.message || userMessageForHttpStatus(response.status),
-      response.status,
-      parsed.error || "error",
-    );
+    const message = parsed.message || userMessageForHttpStatus(response.status);
+    const code = parsed.error || "error";
+    if (code === "signed_out_elsewhere" && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("agent-line-signed-out", { detail: message || SIGNED_OUT_ELSEWHERE }));
+    }
+    throw new ApiError(message, response.status, code);
   }
   if (parsed.error === "non_json" || parsed.error === "invalid_json") {
     throw new ApiError(parsed.message || userMessageForHttpStatus(response.status), response.status, parsed.error);

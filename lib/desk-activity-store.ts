@@ -120,6 +120,16 @@ export class DeskActivityStore {
     this.closeSession(session.id, now.getTime(), "logout");
   }
 
+  /** Close every open desk timer for this user and finish its open segment. */
+  closeOpenSessions(userId: number, now: Date, reason: string): void {
+    const open = this.db
+      .select()
+      .from(deskSessions)
+      .where(and(eq(deskSessions.userId, userId), isNull(deskSessions.logoutAt)))
+      .all();
+    for (const session of open) this.closeSession(session.id, now.getTime(), reason);
+  }
+
   report(
     query: { range?: string; from?: string; to?: string; agentId?: number },
     now: Date,
