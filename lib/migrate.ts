@@ -71,6 +71,35 @@ ALTER TABLE gateway_phones ADD COLUMN retired_token_hash TEXT;
 ALTER TABLE gateway_phones ADD COLUMN retired_token_reason TEXT;
 `,
   },
+  {
+    id: "006_desk_activity",
+    sql: `
+CREATE TABLE IF NOT EXISTS desk_sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  login_at TEXT NOT NULL,
+  logout_at TEXT,
+  last_heartbeat_at TEXT NOT NULL,
+  active_seconds INTEGER NOT NULL DEFAULT 0,
+  idle_seconds INTEGER NOT NULL DEFAULT 0,
+  close_reason TEXT,
+  pending_close_at TEXT
+);
+CREATE TABLE IF NOT EXISTS desk_activity_segments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  segment_type TEXT NOT NULL,
+  last_heartbeat_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS desk_sessions_user_open ON desk_sessions(user_id, logout_at);
+CREATE INDEX IF NOT EXISTS desk_sessions_login ON desk_sessions(login_at);
+CREATE INDEX IF NOT EXISTS desk_segments_session ON desk_activity_segments(session_id);
+CREATE INDEX IF NOT EXISTS desk_segments_user_started ON desk_activity_segments(user_id, started_at);
+`,
+  },
 ];
 
 export function runMigrations(sqlite: Database.Database): void {

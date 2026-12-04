@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { AgentUser } from "./api";
 import { AgentUserMenu } from "./agent-user-menu";
+import { DeskTimer } from "./desk-timer";
 
 const links = [
   { href: "/", label: "Calls" },
@@ -23,6 +24,7 @@ export function AgentNav({ user, onSignOut }: { user: AgentUser; onSignOut: () =
           </Link>
         ))}
       </nav>
+      {user.role === "agent" ? <DeskTimer simSlot={user.simSlot ?? null} /> : null}
       <AgentUserMenu user={user} onSignOut={onSignOut} />
     </header>
   );
