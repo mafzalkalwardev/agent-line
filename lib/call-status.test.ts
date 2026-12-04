@@ -28,6 +28,53 @@ describe("resolveFinishedCall", () => {
     expect(result).not.toMatchObject({ callStatus: "answered" });
   });
 
+  it("treats a gateway cancel as cancelled even when the line looks unreachable", () => {
+    const cause16 = resolveFinishedCall({
+      direction: "inbound",
+      answeredAt: null,
+      storedDisposition: null,
+      signal: "unreachable",
+      elapsedMs: 4_000,
+      hangupCause: "16",
+    });
+    expect(cause16.callStatus).toBe("cancelled");
+    expect(cause16.disposition).toBe("no_answer");
+    const sip487 = resolveFinishedCall({
+      direction: "inbound",
+      answeredAt: null,
+      storedDisposition: null,
+      signal: "unreachable",
+      elapsedMs: 3_000,
+      hangupCause: "127",
+      causeText: "487 Request Terminated",
+      dialStatus: "CANCEL",
+    });
+    expect(sip487.callStatus).toBe("cancelled");
+    expect(sip487.disposition).toBe("no_answer");
+  });
+
+  it("keeps a real network failure as failed", () => {
+    const result = resolveFinishedCall({
+      direction: "inbound",
+      answeredAt: null,
+      storedDisposition: null,
+      signal: "unreachable",
+      elapsedMs: 2_000,
+      hangupCause: "34",
+    });
+    expect(result.callStatus).toBe("failed");
+    expect(result.disposition).toBe("no_answer");
+    const interworking = resolveFinishedCall({
+      direction: "inbound",
+      answeredAt: null,
+      storedDisposition: null,
+      signal: null,
+      elapsedMs: 2_000,
+      hangupCause: "127",
+    });
+    expect(interworking.callStatus).toBe("failed");
+  });
+
   it("marks an inbound the caller cancelled before answer as cancelled", () => {
     const result = resolveFinishedCall({
       direction: "inbound",

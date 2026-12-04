@@ -35,6 +35,7 @@ describe("renderGatewayPhones", () => {
     expect(tls).toContain("media_encryption=sdes");
     expect(tls).toContain("media_encryption_optimistic=yes");
     expect(phones).toContain("context=from-gw");
+    expect(phones).toContain("trust_id_inbound=yes");
     expect(phones).not.toContain("media_address=");
     expect(renderGatewayPhones([])).not.toContain("password=");
     expect(renderGatewayPhones([{ slot: 2, username: "gw02", password: "bad password", transport: "udp" }])).not.toContain("bad password");

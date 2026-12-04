@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { eq, isNull } from "drizzle-orm";
@@ -28,7 +28,7 @@ import { issuePassword } from "./line-users";
 import { normalizeCallInstant } from "./call-instant";
 import { infinixRegistered } from "./infinix-registration";
 import { lineSignalFromDialStatus, mergeLineSignal, type LineSignal, type LineSignalState } from "./line-signal";
-import { parseNumber } from "./numbers";
+import { inboundCallerDigits, parseNumber } from "./numbers";
 import { originateFields, planOutbound, simulateExtension, type TrunkMode } from "./outbound";
 import {
   asteriskHasChannel,
@@ -761,7 +761,30 @@ export class Runtime {
       asteriskUid = null;
       asteriskGid = null;
     }
-    const warning = recordingWriteWarning({ dir, exists, mode, uid, gid, asteriskUid, asteriskGid });
+    let aclText = "";
+    if (exists) {
+      try {
+        aclText = execFileSync("getfacl", ["-p", dir], { encoding: "utf8", timeout: 1500, stdio: ["ignore", "pipe", "ignore"] });
+      } catch {
+        aclText = "";
+      }
+    }
+    const recentSuccess = this.db
+      .select()
+      .from(callRecordings)
+      .all()
+      .some((row) => row.status === "ready" && (row.bytes ?? 0) > 0 && Date.now() - Date.parse(row.endedAt ?? row.startedAt ?? "") < 86_400_000);
+    const warning = recordingWriteWarning({
+      dir,
+      exists,
+      mode,
+      uid,
+      gid,
+      asteriskUid,
+      asteriskGid,
+      aclText,
+      recentSuccess,
+    });
     if (warning && !this.recordingsWarningLogged) {
       this.recordingsWarningLogged = true;
       console.warn(warning);
@@ -1242,8 +1265,15 @@ export class Runtime {
       signal: this.lineSignals.get(id)?.state ?? null,
       elapsedMs,
       hangupCause: this.hangupCauses.get(id) ?? null,
+      causeText: this.hangupCauseText.get(id) ?? null,
+      dialStatus: this.dialStatuses.get(id) ?? null,
     });
+    console.log(
+      `call ${id} hangup cause ${this.hangupCauses.get(id) ?? "none"} (${this.hangupCauseText.get(id) ?? ""}) dial ${this.dialStatuses.get(id) ?? "none"} -> ${finished.callStatus} disposition ${finished.disposition ?? ""}`,
+    );
     this.hangupCauses.delete(id);
+    this.hangupCauseText.delete(id);
+    this.dialStatuses.delete(id);
     const endedAt = call.endedAt ?? new Date().toISOString();
     const callStatus = finished.callStatus;
     this.db
@@ -1503,6 +1533,8 @@ export class Runtime {
   private pending = new Map<string, { slot: number; callId: number }>();
   private liveChannels = new Map<number, string>();
   private hangupCauses = new Map<number, string>();
+  private hangupCauseText = new Map<number, string>();
+  private dialStatuses = new Map<number, string>();
   private recordingsWarningLogged = false;
   private noticeWarningLogged = false;
 
@@ -1554,6 +1586,7 @@ export class Runtime {
         if (callId) this.recordCallAnswered(callId, frame.Channel, "dial_answer");
         return;
       }
+      if (callId && frame.DialStatus) this.dialStatuses.set(callId, frame.DialStatus);
       const signal = lineSignalFromDialStatus(frame.DialStatus);
       if (signal === "no_answer" && callId) {
         if (this.lineSignals.get(callId)?.state === "answered") return;
@@ -1586,6 +1619,9 @@ export class Runtime {
       }
       if (callId) {
         if (frame.Cause) this.hangupCauses.set(callId, frame.Cause);
+        const causeText = frame["Cause-txt"] || frame.CauseTxt || "";
+        if (causeText) this.hangupCauseText.set(callId, causeText);
+        console.log(`call ${callId} hangup ${name} cause ${frame.Cause ?? "none"} ${causeText}`.trim());
         void this.finishIfLineGone(callId, name);
         return;
       }
@@ -1702,8 +1738,9 @@ export class Runtime {
     if (!Number.isInteger(slot) || slot < 1 || slot > 10) return null;
     const channel = this.board.find((item) => item.slot === slot);
     if (!channel || channel.state !== "idle") return null;
-    const parsed = parseNumber(callerRaw || "");
-    const remote = parsed.kind === "invalid" ? (callerRaw ?? "") : parsed.stored;
+    const digits = inboundCallerDigits(callerRaw);
+    const parsed = parseNumber(digits);
+    const remote = digits ? (parsed.kind === "invalid" ? digits : parsed.stored) : "";
     const owner = this.db
       .select()
       .from(users)

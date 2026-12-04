@@ -97,6 +97,25 @@ export function asteriskIdsFromPasswd(text: string): { uid: number; gid: number 
   return { uid, gid };
 }
 
+/** POSIX ACL text from `getfacl -p`. A user:asterisk:rwx line means MixMonitor can create files. */
+export function asteriskAclAllowsWrite(aclText: string, user = "asterisk"): boolean {
+  return aclText.split("\n").some((line) => {
+    const match = line.trim().match(/^(?:default:)?user:([^:]+):([rwx-]+)/);
+    return Boolean(match && match[1] === user && match[2].includes("w"));
+  });
+}
+
+/** Mode bits, an ACL grant, or a recording Asterisk just wrote all mean the directory is usable. */
+export function recordingsAreWritable(input: {
+  asteriskPresent: boolean;
+  modeAllows: boolean;
+  aclAllows: boolean;
+  recentSuccess: boolean;
+}): boolean {
+  if (!input.asteriskPresent) return true;
+  return input.modeAllows || input.aclAllows || input.recentSuccess;
+}
+
 /** True when the directory mode lets the asterisk user create a recording file. */
 export function asteriskCanWriteDir(
   mode: number,
@@ -118,12 +137,21 @@ export function recordingWriteWarning(input: {
   gid?: number;
   asteriskUid: number | null;
   asteriskGid: number | null;
+  aclText?: string;
+  recentSuccess?: boolean;
 }): string | null {
   if (input.asteriskUid === null || input.asteriskGid === null) return null;
   if (!input.exists || input.mode === undefined || input.uid === undefined || input.gid === undefined) {
+    if (input.recentSuccess) return null;
     return `Asterisk cannot write call recordings in ${input.dir} because that directory is missing. Run sudo scripts/ensure-recording-dir.sh.`;
   }
-  if (asteriskCanWriteDir(input.mode, input.uid, input.gid, input.asteriskUid, input.asteriskGid)) return null;
+  const writable = recordingsAreWritable({
+    asteriskPresent: true,
+    modeAllows: asteriskCanWriteDir(input.mode, input.uid, input.gid, input.asteriskUid, input.asteriskGid),
+    aclAllows: asteriskAclAllowsWrite(input.aclText ?? ""),
+    recentSuccess: Boolean(input.recentSuccess),
+  });
+  if (writable) return null;
   return `Asterisk cannot write call recordings in ${input.dir}. The directory is not writable by user asterisk, so MixMonitor fails and the recording stays empty. Run sudo scripts/ensure-recording-dir.sh.`;
 }
 
