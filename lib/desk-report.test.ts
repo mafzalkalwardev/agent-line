@@ -90,12 +90,25 @@ describe("desk report aggregation", () => {
           startedAt: "2026-12-03T07:01:00.000Z",
           callStatus: "busy",
         }),
+        call({
+          id: 13,
+          agentId: 2,
+          direction: "inbound",
+          startedAt: "2026-12-03T06:06:00.000Z",
+          endedAt: null,
+          callStatus: "in_progress",
+          disposition: null,
+        }),
       ],
       history: [
         { id: 1, callId: 10, outcome: "cancelled", createdAt: "2026-12-03T06:02:00.000Z" },
         { id: 2, callId: 10, outcome: "confirmed", createdAt: "2026-12-03T06:03:00.000Z" },
       ],
-      recordings: [{ callId: 10, status: "ready" }],
+      recordings: [
+        { callId: 10, status: "ready" },
+        { callId: 10, status: "failed" },
+        { callId: 11, status: "pending" },
+      ],
       agentNames: new Map([
         [2, "Ali"],
         [3, "Sara"],

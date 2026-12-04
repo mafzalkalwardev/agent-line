@@ -208,6 +208,7 @@ export function buildDeskReport(input: {
   const historyByCall = latestHistory(input.history);
   const recordingsByCall = new Map<number, number>();
   for (const recording of input.recordings) {
+    if (recording.status !== "ready") continue;
     recordingsByCall.set(recording.callId, (recordingsByCall.get(recording.callId) ?? 0) + 1);
   }
 
@@ -225,7 +226,7 @@ export function buildDeskReport(input: {
     if (outcome === "confirmed") row.outcomeConfirmed += 1;
     else if (outcome === "on_hold") row.outcomeOnHold += 1;
     else if (outcome === "cancelled") row.outcomeCancelled += 1;
-    else row.outcomeNotSet += 1;
+    else if (call.endedAt) row.outcomeNotSet += 1;
     row.recordings += recordingsByCall.get(call.id) ?? 0;
     byAgent.set(call.agentId, row);
   }
