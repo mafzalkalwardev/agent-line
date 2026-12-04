@@ -35,4 +35,13 @@ object AudioMethodPlan {
     /** Invite provisioning keeps a method only when the user chose it. Otherwise automatic. */
     fun forProvision(current: Int, explicit: Boolean): Int =
         if (explicit && current in AUTO..DIRECT) current else AUTO
+
+    /**
+     * Older builds stored a chosen method without [markerPresent]. Provisioning only ever wrote
+     * direct, so a saved redirection was the user's choice, and a saved direct method is kept too
+     * so an upgrade does not silently change a phone that was already on that method.
+     * Automatic stays automatic. A marker written by this build is used as stored.
+     */
+    fun explicitFromStored(method: Int, markerPresent: Boolean, markerValue: Boolean): Boolean =
+        if (markerPresent) markerValue else method == REDIRECTION || method == DIRECT
 }

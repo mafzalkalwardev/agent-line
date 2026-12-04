@@ -74,6 +74,13 @@ internal class TapRecovery(
         return next()?.let(Action::Switch) ?: Action.Close
     }
 
+    /** The direct record could not be rebuilt. Skip the remaining recreates and try the next backend. */
+    fun recreateFailed(): Action {
+        muteRecoveryUsed = true
+        transientRecoveryUsed = true
+        return next()?.let(Action::Switch) ?: Action.Close
+    }
+
     /** [backend] did not open. Skip it and ask for whatever remains. */
     fun switchFailed(backend: TapBackend): Action {
         val index = plan.indexOf(backend)

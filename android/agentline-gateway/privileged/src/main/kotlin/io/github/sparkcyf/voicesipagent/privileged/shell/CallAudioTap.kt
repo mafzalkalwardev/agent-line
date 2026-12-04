@@ -381,7 +381,11 @@ internal class CallAudioTap(
 
     private fun perform(action: TapRecovery.Action, why: String): Boolean = when (action) {
         TapRecovery.Action.Close -> { error = why; false }
-        TapRecovery.Action.RecreateRecord -> recreateRecord(why)
+        TapRecovery.Action.RecreateRecord -> when {
+            recreateRecord(why) -> true
+            closed -> false
+            else -> perform(recovery.recreateFailed(), "$why; record re-create failed")
+        }
         is TapRecovery.Action.Switch -> {
             if (switchBackend(action.backend, why)) true
             else perform(recovery.switchFailed(action.backend), why)

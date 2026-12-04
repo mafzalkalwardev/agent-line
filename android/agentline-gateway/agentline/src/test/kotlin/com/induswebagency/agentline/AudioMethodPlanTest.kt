@@ -49,4 +49,12 @@ class AudioMethodPlanTest {
         assertEquals(AudioMethodPlan.AUTO, AudioMethodPlan.forProvision(9, explicit = true))
         assertTrue(runCatching { AudioMethodPlan.order(7, true, true) }.isFailure)
     }
+
+    @Test fun upgradeKeepsASavedDirectOrRedirectionChoice() {
+        assertEquals(true, AudioMethodPlan.explicitFromStored(AudioMethodPlan.DIRECT, markerPresent = false, markerValue = false))
+        assertEquals(true, AudioMethodPlan.explicitFromStored(AudioMethodPlan.REDIRECTION, markerPresent = false, markerValue = false))
+        assertEquals(false, AudioMethodPlan.explicitFromStored(AudioMethodPlan.AUTO, markerPresent = false, markerValue = false))
+        assertEquals(false, AudioMethodPlan.explicitFromStored(AudioMethodPlan.DIRECT, markerPresent = true, markerValue = false))
+        assertEquals(true, AudioMethodPlan.explicitFromStored(AudioMethodPlan.AUTO, markerPresent = true, markerValue = true))
+    }
 }

@@ -5,6 +5,7 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.induswebagency.agentline.AudioMethodPlan
 import io.github.sparkcyf.voicesipagent.gateway.BusyPolicy
 import io.github.sparkcyf.voicesipagent.pjsua2.TlsCertificates
 import io.github.sparkcyf.voicesipagent.privileged.AudioMethod
@@ -102,13 +103,25 @@ class SettingsStore(context: Context) {
         allowedPrefixes = prefs.getString("allowed_prefixes", "")!!,
         busyPolicy = runCatching { BusyPolicy.valueOf(prefs.getString("busy_policy", "REJECT")!!) }.getOrDefault(BusyPolicy.REJECT),
         audioMethod = prefs.getInt("audio_method", AudioMethod.AUTO).takeIf { it in 0..2 } ?: AudioMethod.AUTO,
-        audioMethodExplicit = prefs.getBoolean("audio_method_explicit", false),
+        audioMethodExplicit = loadAudioMethodExplicit(),
         callAccess = prefs.getInt("call_access", CallAccess.AUTO).takeIf { it in 0..2 } ?: CallAccess.AUTO,
         sipStack = SipStack.of(prefs.getString("sip_stack", null)) ?: SipStack.PJSUA2,
         defaultSimSlot = prefs.getInt("default_sim_slot", DefaultSim.SYSTEM).takeIf(DefaultSim::isValid) ?: DefaultSim.SYSTEM,
         inboundExcludedSlots = prefs.getString("inbound_excluded_slots", "")!!.split(',')
             .mapNotNull { it.trim().toIntOrNull()?.takeIf { slot -> slot >= 0 } }.toSet(),
     )
+
+    /**
+     * Builds before 1.0.7 had no explicit marker. A saved direct or redirection method is kept
+     * across the next invite so an upgrade does not change the method the phone was already using.
+     */
+    private fun loadAudioMethodExplicit(): Boolean {
+        val method = prefs.getInt("audio_method", AudioMethod.AUTO).takeIf { it in 0..2 } ?: AudioMethod.AUTO
+        val markerPresent = prefs.contains("audio_method_explicit")
+        val explicit = AudioMethodPlan.explicitFromStored(method, markerPresent, prefs.getBoolean("audio_method_explicit", false))
+        if (!markerPresent && explicit) prefs.edit().putBoolean("audio_method_explicit", true).apply()
+        return explicit
+    }
 
     fun save(s: GatewaySettings) {
         prefs.edit()

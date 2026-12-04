@@ -46,6 +46,14 @@ class TapRecoveryTest {
         assertEquals(Action.Close, r.switchFailed(TapBackend.REDIRECTION))
     }
 
+    @Test fun failedDirectRecordRebuildTriesRedirection() {
+        val r = TapRecovery(AudioMethod.LEGACY).apply { opened(TapBackend.DIRECT) }
+        assertEquals(Action.RecreateRecord, r.onCaptureFailure(muteWithdrawn = true))
+        assertEquals(Action.Switch(TapBackend.REDIRECTION), r.recreateFailed())
+        r.opened(TapBackend.REDIRECTION)
+        assertEquals(Action.Close, r.recreateFailed())
+    }
+
     @Test fun autoRedirectionCaptureFailureFallsBackToDirect() {
         val r = TapRecovery(AudioMethod.AUTO).apply { opened(TapBackend.REDIRECTION) }
         assertEquals(Action.Switch(TapBackend.DIRECT), r.onCaptureFailure(muteWithdrawn = false))
