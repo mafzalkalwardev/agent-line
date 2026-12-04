@@ -163,4 +163,20 @@ class AudioMethodPlanTest {
         assertEquals(false, AudioMethodPlan.needsRedirectMode(33, "direct", muteAlreadyRequested = false))
         assertEquals(false, AudioMethodPlan.needsRedirectMode(32, "redirection-manual", muteAlreadyRequested = false))
     }
+
+    @Test fun staleHelperFailureIsNotAProblemWhenRedirectionOpened() {
+        val helper = "helper: IllegalStateException: process-default audio attribution does not match helper; using explicit context"
+        assertEquals("", AudioMethodPlan.openProblem("redirection-manual", helper, ""))
+        assertEquals("", AudioMethodPlan.openProblem("redirection-manual",
+            "helper: UnsupportedOperationException:  PSTN Call audio not accessible", ""))
+    }
+
+    @Test fun openProblemStillReportsRealFailures() {
+        val helper = "helper: IllegalStateException: process-default audio attribution does not match helper"
+        assertEquals("direct: IllegalStateException: x; recovered 1x",
+            AudioMethodPlan.openProblem("redirection-manual", "direct: IllegalStateException: x", "recovered 1x"))
+        assertEquals("recovered 1x", AudioMethodPlan.openProblem("redirection-manual", helper, "recovered 1x"))
+        assertEquals(helper, AudioMethodPlan.openProblem("direct", helper, ""))
+        assertEquals("", AudioMethodPlan.openProblem("direct", "", ""))
+    }
 }

@@ -153,6 +153,7 @@ class GatewayRuntime private constructor(context: Context) {
             AppLog.i("earpiece mute stopped direct call capture; skipping it for direct audio on this build")
         },
         inProcess = InProcessCallAudio(app),
+        appDiag = { CallEnvironment.lines(app) },
         onAudioNoted = { _, failure -> _health.update { it.copy(audioFailure = failure) } },
         onFallbackWorked = { failed, worked ->
             worker.execute {

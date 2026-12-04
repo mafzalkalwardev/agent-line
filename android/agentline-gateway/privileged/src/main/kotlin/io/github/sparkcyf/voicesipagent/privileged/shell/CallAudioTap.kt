@@ -97,6 +97,11 @@ internal class CallAudioTap(
     @Volatile private var gatedRoute = false
     @Volatile var upDropped = 0L; private set
     @Volatile private var routeNote = ""
+    @Volatile private var devNote = ""
+    @Volatile private var firstRoute = ""
+    @Volatile private var pinTries = 0
+    @Volatile private var lastPinAt = 0L
+    @Volatile private var lastPinMode = Int.MIN_VALUE
     @Volatile private var lastRoutedType = Int.MIN_VALUE
 
     /** Opens the audio paths and returns the app's end of the socket pair. */
@@ -119,6 +124,7 @@ internal class CallAudioTap(
                 while (running) {
                     SystemClock.sleep(200)
                     if (running) runCatching { refreshUplinkGate() }
+                    if (running) runCatching { retryPinIfClosed() }
                     if (running && !isCellularMode(audioManager.mode)) {
                         error = "cellular audio mode lost: ${audioManager.mode}"
                         close()
@@ -300,17 +306,80 @@ internal class CallAudioTap(
         gatedRoute = true
         uplinkGate = false
         lastRoutedType = Int.MIN_VALUE
-        val outputs = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList() }
-            .getOrElse { emptyList() }
-        val listed = RedirectRoute.describeOutputs(outputs.map { it.type to it.id })
-        val tx = outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_TELEPHONY }
+        pinTries = 0
+        firstRoute = ""
+        pinTelephony("open")
+    }
+
+    /**
+     * One pin attempt. Looks for TYPE_TELEPHONY in the public output list first (this is the only
+     * path Line 2 needs), then in the raw port list, which keeps vendor devices the public list
+     * filters out as TYPE_UNKNOWN. Also records every device seen, for diagnosis.
+     */
+    @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
+    private fun pinTelephony(why: String) {
+        val mode = runCatching { audioManager.mode }.getOrDefault(-1)
+        pinTries++
+        lastPinAt = SystemClock.elapsedRealtime()
+        lastPinMode = mode
+        val all = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_ALL).toList() }.getOrElse { emptyList() }
+        val outputs = all.filter { it.isSink }
+        val raw = runCatching { rawDevicePorts() }.getOrElse { emptyList() }
+        var tx = outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_TELEPHONY }
+        var via = "pub"
+        if (tx == null) {
+            tx = runCatching { rawTelephonyOutput(raw) }.getOrNull()
+            if (tx != null) via = "raw"
+        }
         val pref = when {
             tx == null -> "none"
             runCatching { track.setPreferredDevice(tx) }.getOrDefault(false) -> "${tx.type}#${tx.id}:ok"
             else -> "${tx.type}#${tx.id}:rejected"
         }
-        routeNote = "outs=$listed pref=$pref"
-        Log.i(TAG, "redirection route[$routeNote]")
+        val note = "route[m=$mode try=$pinTries $why outs=${RedirectRoute.describeOutputs(outputs.map { it.type to it.id })} " +
+            "pref=$pref via=$via]"
+        if (pinTries == 1) firstRoute = note
+        routeNote = note
+        devNote = "devh[${RedirectRoute.describeDevices(all.map { RedirectRoute.Dev(it.type, it.id, it.isSink, internalType(it)) })}] " +
+            "devr[${RedirectRoute.describeRaw(raw.map { Triple(it.type, it.id, it.out) })}]"
+        Log.i(TAG, "redirection $note $devNote")
+    }
+
+    private class RawPort(val port: Any, val type: Int, val id: Int, val out: Boolean)
+
+    /** Every device port, including types the public AudioManager list hides (hidden API). */
+    @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
+    private fun rawDevicePorts(): List<RawPort> {
+        val portClass = Class.forName("android.media.AudioDevicePort")
+        val baseClass = Class.forName("android.media.AudioPort")
+        val ports = ArrayList<Any>()
+        AudioManager::class.java.getMethod("listAudioDevicePorts", ArrayList::class.java).invoke(null, ports)
+        val type = portClass.getMethod("type")
+        val id = baseClass.getMethod("id")
+        val role = baseClass.getMethod("role")
+        return ports.map { RawPort(it, type.invoke(it) as Int, id.invoke(it) as Int, (role.invoke(it) as Int) == ROLE_SINK) }
+    }
+
+    /** Builds an AudioDeviceInfo for the raw telephony TX port when the public list omitted it. */
+    @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
+    private fun rawTelephonyOutput(raw: List<RawPort>): AudioDeviceInfo? {
+        val port = raw.firstOrNull { it.out && it.type == DEVICE_OUT_TELEPHONY_TX } ?: return null
+        val ctor = AudioDeviceInfo::class.java.getDeclaredConstructor(Class.forName("android.media.AudioDevicePort"))
+        ctor.isAccessible = true
+        return ctor.newInstance(port.port)
+    }
+
+    private fun internalType(info: AudioDeviceInfo): Int? =
+        runCatching { AudioDeviceInfo::class.java.getMethod("getInternalType").invoke(info) as Int }.getOrNull()
+
+    /** While the gate is closed, retries the pin after a mode change and then about once a second. */
+    private fun retryPinIfClosed() {
+        if (!gatedRoute || uplinkGate || pinTries >= MAX_PIN_TRIES || !::track.isInitialized) return
+        val mode = runCatching { audioManager.mode }.getOrDefault(-1)
+        val modeChanged = mode != lastPinMode
+        if (!modeChanged && SystemClock.elapsedRealtime() - lastPinAt < PIN_RETRY_MS) return
+        pinTelephony(if (modeChanged) "mode" else "retry")
+        refreshUplinkGate()
     }
 
     /** Direct and legacy backends route explicitly or by mode; only redirection is gated. */
@@ -318,6 +387,8 @@ internal class CallAudioTap(
         gatedRoute = false
         uplinkGate = true
         routeNote = ""
+        devNote = ""
+        firstRoute = ""
     }
 
     /** Re-reads the injection track's routed device and opens the gate only on TYPE_TELEPHONY. */
@@ -590,8 +661,9 @@ internal class CallAudioTap(
         val mode = runCatching { audioManager.mode }.getOrDefault(-1)
         val mic = runCatching { audioManager.isMicrophoneMute }.getOrNull()
         val gate = if (!gatedRoute) "" else " gate=${if (uplinkGate) "open" else "closed"} drop=$upDropped"
+        val first = if (pinTries > 1 && firstRoute != routeNote) firstRoute.replaceFirst("route[", "route0[") else ""
         return "diag[trk st=$st dev=$dev play=$play head=$head und=$under rec=$rec mode=$mode mic=$mic$gate]" +
-            routeNote.let { if (it.isEmpty()) "" else " route[$it]" }
+            listOf(routeNote, first, devNote).filter { it.isNotEmpty() }.joinToString("") { " $it" }
     }
 
     fun stats() = (if (closed) closedDiag ?: "diag[closed]" else runCatching { liveDiag() }.getOrDefault("diag[unavailable]")) +
@@ -630,5 +702,9 @@ internal class CallAudioTap(
         private const val RECOVERY_SETTLE_MS = 200L
         /** Hidden AudioAttributes.USAGE_CALL_ASSISTANT, as used by getCallUplinkInjectionAudioTrack. */
         private const val USAGE_CALL_ASSISTANT = 17
+        private const val DEVICE_OUT_TELEPHONY_TX = 0x10000
+        private const val ROLE_SINK = 2
+        private const val MAX_PIN_TRIES = 40
+        private const val PIN_RETRY_MS = 1_000L
     }
 }
