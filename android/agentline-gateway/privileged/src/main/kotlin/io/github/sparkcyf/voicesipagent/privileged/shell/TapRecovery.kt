@@ -1,15 +1,26 @@
 package io.github.sparkcyf.voicesipagent.privileged.shell
 
+import com.induswebagency.agentline.AudioMethodPlan
 import io.github.sparkcyf.voicesipagent.privileged.AudioMethod
 
 /** Capture/injection backends the tap can open. */
 internal enum class TapBackend { REDIRECTION, DIRECT }
 
+internal fun tapBackend(id: String): TapBackend = when (id) {
+    AudioMethodPlan.BACKEND_REDIRECTION -> TapBackend.REDIRECTION
+    AudioMethodPlan.BACKEND_DIRECT -> TapBackend.DIRECT
+    else -> throw IllegalArgumentException("unknown audio backend $id")
+}
+
 /**
  * Pure decision logic for keeping a call's audio tap alive. [CallAudioTap] performs the actions;
  * this class only tracks which recoveries the current tap has already used.
  */
-internal class TapRecovery(method: Int) {
+internal class TapRecovery(
+    method: Int,
+    redirectSupported: Boolean = true,
+    directSupported: Boolean = true,
+) {
     sealed interface Action {
         /** Rebuild only the capture record of the current backend, at the same rate. */
         data object RecreateRecord : Action
@@ -18,13 +29,14 @@ internal class TapRecovery(method: Int) {
         data object Close : Action
     }
 
-    /** Backends this tap may use, in order. Only AUTO has more than one. */
-    val plan: List<TapBackend> = when (method) {
-        AudioMethod.AUTO -> AUTO_ORDER
-        AudioMethod.OFFICIAL -> listOf(TapBackend.REDIRECTION)
-        AudioMethod.LEGACY -> listOf(TapBackend.DIRECT)
-        else -> throw IllegalArgumentException("unknown audio method $method")
-    }
+    /**
+     * Backends this tap may use, in order. The chosen method is first. The other available
+     * method follows, so a failure can fall through before the call is ended. Silence on an
+     * explicit method is left alone: only automatic abandons a quiet redirection tap.
+     */
+    val plan: List<TapBackend> = AudioMethodPlan.order(method, redirectSupported, directSupported).map(::tapBackend)
+
+    private val leaveOnSilence = method == AudioMethod.AUTO
 
     private var current = -1
     private var muteRecoveryUsed = false
@@ -62,6 +74,20 @@ internal class TapRecovery(method: Int) {
         return next()?.let(Action::Switch) ?: Action.Close
     }
 
+    /** The direct record could not be rebuilt. Skip the remaining recreates and try the next backend. */
+    fun recreateFailed(): Action {
+        muteRecoveryUsed = true
+        transientRecoveryUsed = true
+        return next()?.let(Action::Switch) ?: Action.Close
+    }
+
+    /** [backend] did not open. Skip it and ask for whatever remains. */
+    fun switchFailed(backend: TapBackend): Action {
+        val index = plan.indexOf(backend)
+        if (index > current) current = index
+        return next()?.let(Action::Switch) ?: Action.Close
+    }
+
     /**
      * Called for each captured frame with the current backend's frame count and peak. Returns a
      * switch when the downlink stayed digital zero for [ZERO_DOWNLINK_FRAMES]; checked once.
@@ -69,7 +95,7 @@ internal class TapRecovery(method: Int) {
     fun onDownlinkFrames(frames: Long, peak: Int): Action? {
         if (zeroCheckDone || frames < ZERO_DOWNLINK_FRAMES) return null
         zeroCheckDone = true
-        if (peak != 0) return null
+        if (peak != 0 || !leaveOnSilence) return null
         return next()?.let(Action::Switch)
     }
 

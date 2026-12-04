@@ -312,13 +312,13 @@ private fun GatewayHome(rt: GatewayRuntime, editor: SipSettingsDraft, modifier: 
                 Choice("Cellular audio", listOf(AudioMethod.AUTO, AudioMethod.LEGACY, AudioMethod.OFFICIAL), preferredAudioMethod,
                     { when (it) { AudioMethod.AUTO -> "Automatic"; AudioMethod.LEGACY -> "Direct telephony"; else -> "Cellular redirection" } },
                     enabled = { it != AudioMethod.OFFICIAL || Build.VERSION.SDK_INT >= 33 }) {
-                    rt.applySettings { current -> current.copy(audioMethod = it) }
+                    rt.applySettings { current -> current.copy(audioMethod = it, audioMethodExplicit = true) }
                 }
                 Text(when (preferredAudioMethod) {
-                    AudioMethod.AUTO -> "Prefers cellular call redirection; falls back to direct telephony during setup."
-                    AudioMethod.LEGACY -> "Uses direct cellular audio capture and playback, without redirection fallback."
-                    else -> "Uses cellular call redirection only. Requires Android 13+ and privileged access."
-                } + " Changes apply to the next call.", style = MaterialTheme.typography.bodySmall)
+                    AudioMethod.AUTO -> "Prefers call redirection on Android 13 and later when this phone supports it, and direct telephony otherwise."
+                    AudioMethod.LEGACY -> "Tries direct telephony first. If that fails during a call, redirection is tried when this phone supports it."
+                    else -> "Tries call redirection first. If that fails during a call, direct telephony is tried. Requires Android 13+."
+                } + " A failed method is not the end of the call. Changes apply to the next call.", style = MaterialTheme.typography.bodySmall)
                 if (preferredAudioMethod != cur.audioMethod) {
                     Text("Applies after current calls end.", style = MaterialTheme.typography.bodySmall)
                 }

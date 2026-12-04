@@ -111,6 +111,7 @@ class GatewayHealthReporter(private val context: Context) {
             .put("model", Build.MODEL ?: "")
             .put("shizuku", health.shizuku.name)
             .put("shizukuError", health.shizukuDetail)
+            .put("shizukuStep", health.shizukuStep)
             .put("capture", InProcessCallAudio.available(context))
             .put("dialer", health.holdsDialer)
             .put("dozeAllowlisted", doze ?: JSONObject.NULL)
@@ -121,6 +122,8 @@ class GatewayHealthReporter(private val context: Context) {
             .put("ignoringBatteryOptimizations", ignoring ?: JSONObject.NULL)
             .put("powerSave", powerSave() ?: JSONObject.NULL)
             .put("sims", sims)
+            .put("audioMethod", runtime.lastAudioMethod())
+            .put("audioFailure", runtime.lastAudioFailure())
             .put("logs", logs)
         SelfTestMemory.report?.let { body.put("selfTest", it) }
         return body
@@ -138,7 +141,8 @@ class GatewayHealthReporter(private val context: Context) {
             network = report.optString("network"),
             batteryBucket = level?.div(10),
             sims = runtime.health.value.sims.joinToString(",") { "${it.slot}:${it.carrier}" },
-        ) + "|" + report.optJSONObject("selfTest")?.optString("message").orEmpty()
+        ) + "|" + report.optString("shizukuStep") + "|" + report.optString("audioMethod") + "|" + report.optString("audioFailure") +
+            "|" + report.optJSONObject("selfTest")?.optString("message").orEmpty()
     }
 
     companion object {

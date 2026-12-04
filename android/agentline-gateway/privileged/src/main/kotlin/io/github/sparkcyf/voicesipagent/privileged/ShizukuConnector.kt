@@ -28,11 +28,20 @@ class ShizukuConnector(context: Context, private val log: (String) -> Unit) {
     @Volatile var state = State.SHIZUKU_NOT_RUNNING; private set
     @Volatile var service: IPrivilegedService? = null; private set
     @Volatile var detail: String = ""; private set
+    /**
+     * Which step failed, for the portal health report: [STEP_NO_PERMISSION],
+     * [STEP_BINDER_NOT_RECEIVED], [STEP_USERSERVICE_START], or [STEP_USERSERVICE_EXIT].
+     * Empty when the helper is connected or takeover is off.
+     */
+    @Volatile var failureStep: String = ""; private set
     @Volatile private var started = false
     private val main = Handler(Looper.getMainLooper())
     private var generation = 0L
     private var connection: ServiceConnection? = null
     private var bindTimeout: Runnable? = null
+    private var bindAttempt = 0
+    private var helperDeaths = 0
+    private var permissionRequested = false
 
     private val args = Shizuku.UserServiceArgs(ComponentName(app.packageName, PrivilegedService::class.java.name))
         .daemon(false)
@@ -48,17 +57,23 @@ class ShizukuConnector(context: Context, private val log: (String) -> Unit) {
                 if (!started || generation != epoch) return
                 if (binder == null || !binder.pingBinder()) {
                     cancelBindTimeout()
-                    set(State.ERROR, null, "UserService binder is dead. Tap Retry Shizuku.")
+                    set(State.ERROR, null, STEP_USERSERVICE_START,
+                        "UserService start: the helper binder is dead. Tap Retry Shizuku.")
+                    scheduleRebind(epoch, REBIND_GAP_MS)
                     return
                 }
                 val svc = IPrivilegedService.Stub.asInterface(binder)
                 val uid = try { svc.uid } catch (e: Exception) { -1 }
                 cancelBindTimeout()
                 if (uid != 2000 && uid != 0) {
-                    set(State.ERROR, null, "unexpected privileged uid $uid. Tap Retry Shizuku.")
+                    set(State.ERROR, null, STEP_USERSERVICE_START,
+                        "UserService start: unexpected privileged uid $uid. Tap Retry Shizuku.")
                     return
                 }
-                set(State.CONNECTED, svc, "uid $uid")
+                bindAttempt = 0
+                helperDeaths = 0
+                permissionRequested = false
+                set(State.CONNECTED, svc, "", "uid $uid")
             }
         }
 
@@ -67,14 +82,21 @@ class ShizukuConnector(context: Context, private val log: (String) -> Unit) {
                 if (!started || generation != epoch) return
                 connection = null
                 cancelBindTimeout()
-                set(State.ERROR, null, "UserService binder died. Tap Retry Shizuku.")
+                helperDeaths++
+                set(State.ERROR, null, STEP_USERSERVICE_EXIT,
+                    "UserService exit: the helper process stopped. The phone's battery manager may have killed it. " +
+                        "Rebinding. Turn off battery optimization for Shizuku and this app, then tap Retry Shizuku if it stays down.")
                 // Shizuku clears its dead connection after this callback returns. Rebinding
                 // inside the callback would reuse the connection it is about to discard.
-                main.post {
+                // The first death rebinds at once. Later deaths wait, so an OEM killer cannot
+                // spin BINDING and STOPPED as fast as it can destroy the process.
+                val delay = if (helperDeaths <= 1) 0L else minOf(30_000L, REBIND_GAP_MS * helperDeaths)
+                val rebound = Runnable {
                     synchronized(this@ShizukuConnector) {
-                        if (started && generation == epoch) onBinder()
+                        if (started && generation == epoch && state != State.CONNECTED) onBinder()
                     }
                 }
+                if (delay == 0L) main.post(rebound) else main.postDelayed(rebound, delay)
             }
         }
     }
@@ -84,14 +106,26 @@ class ShizukuConnector(context: Context, private val log: (String) -> Unit) {
         synchronized(this) {
             if (!started) return@synchronized
             cancelBindTimeout()
-            set(State.SHIZUKU_NOT_RUNNING, null, "Shizuku binder died. Start Shizuku, then tap Retry Shizuku.")
+            dropConnection(killProcess = false)
+            val epoch = generation
+            set(State.SHIZUKU_NOT_RUNNING, null, STEP_BINDER_NOT_RECEIVED,
+                "binder not received: Shizuku stopped. Start Shizuku with Wireless debugging, open this app, then tap Retry Shizuku.")
+            // The received listener should fire when Shizuku comes back. TECNO sometimes
+            // drops that callback, so look again shortly as well.
+            main.postDelayed({
+                synchronized(this) {
+                    if (started && generation == epoch && state != State.CONNECTED && state != State.BINDING) onBinder()
+                }
+            }, REBIND_GAP_MS)
         }
     }
     private val permissionResult = Shizuku.OnRequestPermissionResultListener { code, result ->
         synchronized(this) {
             if (!started || code != PERMISSION_REQUEST) return@OnRequestPermissionResultListener
+            permissionRequested = false
             if (result == PackageManager.PERMISSION_GRANTED) bind()
-            else set(State.PERMISSION_DENIED, null, "Shizuku denied access. In the Shizuku app, allow Agent Line Gateway, then tap Retry Shizuku.")
+            else set(State.PERMISSION_DENIED, null, STEP_NO_PERMISSION,
+                "no permission: Shizuku denied access. In the Shizuku app, allow Agent Line Gateway, then tap Retry Shizuku.")
         }
     }
 
@@ -126,7 +160,7 @@ class ShizukuConnector(context: Context, private val log: (String) -> Unit) {
             runCatching { Shizuku.unbindUserService(args, bound, true) }
                 .onFailure { log("shizuku: helper removal failed: ${it.message}") }
         }
-        set(State.STOPPED, null, "takeover off")
+        set(State.STOPPED, null, "", "takeover off")
     }
 
     fun addListener(l: Listener) {
@@ -143,14 +177,14 @@ class ShizukuConnector(context: Context, private val log: (String) -> Unit) {
     fun requestPermission() {
         if (!started) return
         try {
-            if (!Shizuku.pingBinder()) return set(State.SHIZUKU_NOT_RUNNING, null, "start Shizuku first")
-            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) bind()
-            else {
-                set(State.PERMISSION_REQUIRED, null, "Shizuku is running but this app is not allowed yet.")
-                Shizuku.requestPermission(PERMISSION_REQUEST)
-            }
+            if (!Shizuku.pingBinder()) return set(State.SHIZUKU_NOT_RUNNING, null, STEP_BINDER_NOT_RECEIVED,
+                "binder not received: start Shizuku first")
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                permissionRequested = false
+                bind()
+            } else askForPermission()
         } catch (e: RuntimeException) {
-            set(State.ERROR, null, "permission request failed: ${e.message}")
+            set(State.ERROR, null, STEP_NO_PERMISSION, "no permission: request failed: ${e.message}. Tap Grant Shizuku.")
         }
     }
 
@@ -158,13 +192,32 @@ class ShizukuConnector(context: Context, private val log: (String) -> Unit) {
     private fun onBinder() {
         if (!started) return
         try {
-            if (!Shizuku.pingBinder()) return set(State.SHIZUKU_NOT_RUNNING, null, "start Shizuku first")
-            if (Shizuku.isPreV11() || Shizuku.getVersion() < 13) return set(State.ERROR, null, "Shizuku v13+ required")
-            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) bind()
-            else set(State.PERMISSION_REQUIRED, null, "Shizuku is running but this app is not allowed. Tap Grant Shizuku.")
+            if (!Shizuku.pingBinder()) return set(State.SHIZUKU_NOT_RUNNING, null, STEP_BINDER_NOT_RECEIVED,
+                "binder not received: Shizuku is not running. Start it with Wireless debugging, open this app, then tap Retry Shizuku.")
+            if (Shizuku.isPreV11() || Shizuku.getVersion() < 13) return set(State.ERROR, null, STEP_USERSERVICE_START,
+                "UserService start: Shizuku v13 or newer is required.")
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                permissionRequested = false
+                bind()
+            } else askForPermission()
         } catch (e: RuntimeException) {
-            set(State.ERROR, null, "Shizuku check failed: ${e.message}")
+            set(State.ERROR, null, STEP_BINDER_NOT_RECEIVED, "binder not received: Shizuku check failed: ${e.message}")
         }
+    }
+
+    /** Permission can be dropped while Shizuku restarts. Ask again instead of binding forever. */
+    private fun askForPermission() {
+        cancelBindTimeout()
+        dropConnection(killProcess = true)
+        set(State.PERMISSION_REQUIRED, null, STEP_NO_PERMISSION,
+            "no permission: Shizuku is running but this app is not allowed. Tap Grant Shizuku.")
+        if (permissionRequested) return
+        permissionRequested = true
+        runCatching { Shizuku.requestPermission(PERMISSION_REQUEST) }
+            .onFailure {
+                permissionRequested = false
+                set(State.ERROR, null, STEP_NO_PERMISSION, "no permission: request failed: ${it.message}. Tap Grant Shizuku.")
+            }
     }
 
     /**
@@ -177,15 +230,11 @@ class ShizukuConnector(context: Context, private val log: (String) -> Unit) {
         if (!started) return
         log("shizuku: retry from $state ($detail)")
         cancelBindTimeout()
-        val bound = connection
-        connection = null
-        if (bound != null) {
-            runCatching { Shizuku.unbindUserService(args, bound, false) }
-                .onFailure { log("shizuku: retry unbind failed: ${it.message}") }
-            runCatching { Shizuku.unbindUserService(args, bound, true) }
-                .onFailure { log("shizuku: retry helper removal failed: ${it.message}") }
-        }
+        dropConnection(killProcess = true)
         generation++
+        bindAttempt = 0
+        helperDeaths = 0
+        permissionRequested = false
         state = State.SHIZUKU_NOT_RUNNING
         service = null
         onBinder()
@@ -194,9 +243,14 @@ class ShizukuConnector(context: Context, private val log: (String) -> Unit) {
     private fun bind() {
         if (!started || state == State.BINDING) return
         if (state == State.CONNECTED && service?.asBinder()?.pingBinder() == true) return
+        if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+            askForPermission()
+            return
+        }
         cancelBindTimeout()
         val epoch = ++generation
-        set(State.BINDING, null, "binding UserService")
+        val wait = BIND_TIMEOUTS_MS[bindAttempt.coerceAtMost(BIND_TIMEOUTS_MS.lastIndex)]
+        set(State.BINDING, null, STEP_USERSERVICE_START, "UserService start: binding helper, waiting ${wait / 1000}s")
         try {
             val bound = connection(epoch)
             connection = bound
@@ -204,21 +258,45 @@ class ShizukuConnector(context: Context, private val log: (String) -> Unit) {
             val timeout = Runnable {
                 synchronized(this) {
                     if (!started || generation != epoch || state != State.BINDING) return@synchronized
-                    val pending = connection
-                    connection = null
-                    if (pending != null) {
-                        runCatching { Shizuku.unbindUserService(args, pending, true) }
-                            .onFailure { log("shizuku: timeout unbind failed: ${it.message}") }
-                    }
-                    set(State.ERROR, null, "UserService bind timed out. Shizuku is running, but the helper never connected. Tap Retry Shizuku. On Infinix, open Shizuku and allow Agent Line Gateway.")
+                    dropConnection(killProcess = true)
+                    bindAttempt++
+                    set(State.ERROR, null, STEP_USERSERVICE_START,
+                        "UserService start: bind timed out. Shizuku is running, but the helper never connected. " +
+                            "Tap Retry Shizuku. On Infinix or TECNO, open Shizuku, allow Agent Line Gateway, " +
+                            "and turn off battery optimization for Shizuku and this app.")
+                    if (bindAttempt < MAX_AUTO_REBINDS) scheduleRebind(epoch, REBIND_GAP_MS * bindAttempt)
                 }
             }
             bindTimeout = timeout
-            main.postDelayed(timeout, BIND_TIMEOUT_MS)
+            main.postDelayed(timeout, wait)
         } catch (e: RuntimeException) {
             cancelBindTimeout()
-            set(State.ERROR, null, "bindUserService failed: ${e.message}. Tap Retry Shizuku.")
+            set(State.ERROR, null, STEP_USERSERVICE_START, "UserService start: bindUserService failed: ${e.message}. Tap Retry Shizuku.")
+            if (bindAttempt < MAX_AUTO_REBINDS) {
+                bindAttempt++
+                scheduleRebind(epoch, REBIND_GAP_MS * bindAttempt)
+            }
         }
+    }
+
+    /** Try again after [delayMs] unless a newer bind or a successful connection already owns the helper. */
+    private fun scheduleRebind(epoch: Long, delayMs: Long) {
+        main.postDelayed({
+            synchronized(this) {
+                if (!started || generation != epoch || state == State.CONNECTED || state == State.BINDING) return@synchronized
+                onBinder()
+            }
+        }, delayMs)
+    }
+
+    private fun dropConnection(killProcess: Boolean) {
+        val bound = connection ?: return
+        connection = null
+        runCatching { Shizuku.unbindUserService(args, bound, false) }
+            .onFailure { log("shizuku: connection removal failed: ${it.message}") }
+        if (!killProcess) return
+        runCatching { Shizuku.unbindUserService(args, bound, true) }
+            .onFailure { log("shizuku: helper removal failed: ${it.message}") }
     }
 
     private fun cancelBindTimeout() {
@@ -226,17 +304,28 @@ class ShizukuConnector(context: Context, private val log: (String) -> Unit) {
         bindTimeout = null
     }
 
-    private fun set(s: State, svc: IPrivilegedService?, why: String) {
+    private fun set(s: State, svc: IPrivilegedService?, step: String, why: String) {
         state = s
         service = svc
+        failureStep = if (s == State.CONNECTED || s == State.STOPPED) "" else step
         detail = why
-        log("shizuku: $s ($why)")
+        log("shizuku: $s step=${failureStep.ifEmpty { "ok" }} ($why)")
         listeners.forEach { it.onChanged(s, svc) }
     }
 
     companion object {
         private const val PERMISSION_REQUEST = 4101
-        /** Shizuku 13.6 on Transsion can accept bindUserService and never call back. */
-        internal const val BIND_TIMEOUT_MS = 12_000L
+        const val STEP_NO_PERMISSION = "no_permission"
+        const val STEP_BINDER_NOT_RECEIVED = "binder_not_received"
+        const val STEP_USERSERVICE_START = "userservice_start"
+        const val STEP_USERSERVICE_EXIT = "userservice_exit"
+        /**
+         * Shizuku 13.6 on Transsion (Infinix, TECNO) can accept bindUserService and never call
+         * back, or the OEM battery manager can kill the helper while it is starting. The wait
+         * grows across attempts instead of giving up at 12s.
+         */
+        internal val BIND_TIMEOUTS_MS = longArrayOf(20_000L, 30_000L, 45_000L)
+        private const val MAX_AUTO_REBINDS = 3
+        private const val REBIND_GAP_MS = 5_000L
     }
 }

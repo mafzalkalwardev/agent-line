@@ -26,7 +26,7 @@ type GatewayPhone = {
   outboundSimSlot?: number;
   reasons?: string[];
 };
-type HealthSummary = "ok" | "capture_degraded" | "sip_down" | "offline" | "unknown";
+type HealthSummary = "ok" | "capture_degraded" | "call_audio" | "sip_down" | "offline" | "unknown";
 type GatewayPhoneHealth = {
   slot: number;
   username: string;
@@ -39,6 +39,7 @@ type GatewayPhoneHealth = {
     model?: string;
     shizuku?: string;
     shizukuError?: string | null;
+    shizukuStep?: string | null;
     capture?: boolean | null;
     dialer?: boolean | null;
     dozeAllowlisted?: boolean | null;
@@ -49,6 +50,8 @@ type GatewayPhoneHealth = {
     ignoringBatteryOptimizations?: boolean | null;
     powerSave?: boolean | null;
     sims?: { slot: number; carrier: string }[];
+    audioMethod?: string | null;
+    audioFailure?: string | null;
     logs?: string[];
   } | null;
   history: { reportedAt: string; summary: HealthSummary }[];
@@ -118,13 +121,14 @@ function relativeTime(value: string | null): string {
 function healthSummaryLabel(summary: HealthSummary | undefined): string {
   if (summary === "ok") return "OK";
   if (summary === "capture_degraded") return "Capture degraded";
+  if (summary === "call_audio") return "Call audio";
   if (summary === "sip_down") return "SIP down";
   return summary === "offline" ? "Offline" : "Unknown";
 }
 
 function healthSummaryTone(summary: HealthSummary | undefined): "success" | "warn" | "danger" | "neutral" {
   if (summary === "ok") return "success";
-  if (summary === "capture_degraded") return "warn";
+  if (summary === "capture_degraded" || summary === "call_audio") return "warn";
   if (summary === "sip_down") return "danger";
   return "neutral";
 }
@@ -597,6 +601,7 @@ export function GatewayPhonesPage() {
                 <div><dt>Android</dt><dd>{healthData.latest.android || "Unknown"}</dd></div>
                 <div><dt>Device</dt><dd>{[healthData.latest.manufacturer, healthData.latest.model].filter(Boolean).join(" ") || "Unknown"}</dd></div>
                 <div><dt>Shizuku</dt><dd>{healthData.latest.shizuku || "Unknown"}</dd></div>
+                <div><dt>Shizuku step</dt><dd>{healthData.latest.shizukuStep || "Not reported"}</dd></div>
                 <div className="gateway-health-wide"><dt>Shizuku last error</dt><dd>{healthData.latest.shizukuError || "None reported"}</dd></div>
                 <div><dt>Capture</dt><dd>{stateLabel(healthData.latest.capture, "Available", "Degraded")}</dd></div>
                 <div><dt>Dialer role</dt><dd>{stateLabel(healthData.latest.dialer, "Granted", "Not granted")}</dd></div>
@@ -608,6 +613,8 @@ export function GatewayPhonesPage() {
                 <div><dt>Ignoring battery optimizations</dt><dd>{stateLabel(healthData.latest.ignoringBatteryOptimizations)}</dd></div>
                 <div><dt>Power save</dt><dd>{stateLabel(healthData.latest.powerSave)}</dd></div>
                 <div className="gateway-health-wide"><dt>SIM</dt><dd>{healthData.latest.sims?.length ? healthData.latest.sims.map((sim) => `SIM ${sim.slot + 1}: ${sim.carrier || "Unknown carrier"}`).join(" · ") : "No SIM details reported"}</dd></div>
+                <div><dt>Call audio</dt><dd>{healthData.latest.audioMethod || "Not reported"}</dd></div>
+                <div className="gateway-health-wide"><dt>Call audio failure</dt><dd>{healthData.latest.audioFailure || "None reported"}</dd></div>
               </dl>
             </section>
 
