@@ -1,5 +1,8 @@
+import os from "node:os";
+import path from "node:path";
+import { mkdtempSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { renderGateway, renderInfinix, renderSimRoutes } from "./asterisk-files";
+import { renderGateway, renderInfinix, renderSimRoutes, writeAsteriskGenerated } from "./asterisk-files";
 
 describe("renderGateway", () => {
   it("does not invent a caller id and omits the password when the host is empty", () => {
@@ -36,5 +39,18 @@ describe("renderSimRoutes", () => {
     expect(body).toContain("exten => 01,1,Dial(PJSIP/line1,25)");
     expect(body).toContain("exten => 03000000001,1,Goto(sim-owner,01,1)");
     expect(body.toLowerCase()).not.toContain("password");
+  });
+});
+
+describe("writeAsteriskGenerated", () => {
+  it("reports a change only when the generated config bytes change", () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "asterisk-gen-"));
+    const gateway = { host: "192.0.2.10", port: "5060", username: "pbx", password: "box" };
+    const agents = [{ sipUsername: "agent1", sipPassword: "secret-secret" }];
+    expect(writeAsteriskGenerated(root, agents, gateway, [], "", "; no phones\n")).toBe(true);
+    expect(writeAsteriskGenerated(root, agents, gateway, [], "", "; no phones\n")).toBe(false);
+    expect(
+      writeAsteriskGenerated(root, [{ sipUsername: "agent2", sipPassword: "other-secret" }], gateway, [], "", "; no phones\n"),
+    ).toBe(true);
   });
 });

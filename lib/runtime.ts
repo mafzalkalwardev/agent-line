@@ -73,6 +73,9 @@ export class HttpError extends Error {
 
 const DISPOSITIONS = new Set(["answered", "no_answer", "callback", "order_confirmed"]);
 
+/** Bump this when the in-memory Runtime shape changes. getRuntime() keeps the process singleton only while it matches. */
+export const RUNTIME_VERSION = 13;
+
 export interface PublicUser {
   id: number;
   username: string;
@@ -85,7 +88,7 @@ export interface PublicUser {
 type Listener = (payload: unknown) => void;
 
 export class Runtime {
-  readonly version: number = 13;
+  readonly version: number = RUNTIME_VERSION;
   readonly db: AppDb;
   board: BoardChannel[];
   listeners = new Set<Listener>();
@@ -1301,7 +1304,7 @@ export class Runtime {
       return [{ slot: sim.slot, sipUsername: owner.sipUsername, dids: dialedNumbers(sim.e164) }];
     });
     const phones = this.gatewayPhones().accounts();
-    writeAsteriskGenerated(
+    const changed = writeAsteriskGenerated(
       process.cwd(),
       agents,
       gatewayConfig(),
@@ -1309,6 +1312,7 @@ export class Runtime {
       process.env.INFINIX_SIP_PASSWORD ?? "",
       renderGatewayPhones(phones),
     );
+    if (!changed) return;
     void asteriskCli("dialplan reload");
     void asteriskCli("pjsip reload");
   }
@@ -1733,7 +1737,7 @@ function asteriskQuery(command: string): Promise<string | null> {
 
 export function getRuntime(): Runtime {
   const current = globalRuntime.agentLine;
-  if (!current || current.version !== 12) {
+  if (!current || current.version !== RUNTIME_VERSION) {
     current?.ami?.stop();
     stopCallAudio();
     const next = new Runtime();
