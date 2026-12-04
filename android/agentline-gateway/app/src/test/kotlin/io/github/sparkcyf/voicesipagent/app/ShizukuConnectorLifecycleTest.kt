@@ -47,7 +47,9 @@ class ShizukuConnectorLifecycleTest {
         assertEquals(1, f.delayed.size)
         f.fireDelayed()
         assertEquals(ShizukuConnector.State.ERROR, f.connector.state)
+        assertEquals(ShizukuConnector.STEP_USERSERVICE_START, f.connector.failureStep)
         assertTrue(f.connector.detail, f.connector.detail.contains("timed out"))
+        assertTrue(f.connector.detail.contains("UserService start"))
         f.connector.retry()
         assertEquals(ShizukuConnector.State.BINDING, f.connector.state)
         assertEquals(2, f.connections.size)
@@ -57,12 +59,51 @@ class ShizukuConnectorLifecycleTest {
         f.serverPermission = PackageManager.PERMISSION_DENIED
         f.received.onBinderReceived()
         assertEquals(ShizukuConnector.State.PERMISSION_REQUIRED, f.connector.state)
+        assertEquals(ShizukuConnector.STEP_NO_PERMISSION, f.connector.failureStep)
         assertTrue(f.connector.detail.contains("not allowed"))
+        assertEquals(1, f.permissionRequests)
         f.serverPermission = PackageManager.PERMISSION_GRANTED
         f.connector.retry()
         f.connect(f.connections.lastIndex, binderAlive = false)
         assertEquals(ShizukuConnector.State.ERROR, f.connector.state)
         assertTrue(f.connector.detail.contains("binder is dead"))
+        assertEquals(ShizukuConnector.STEP_USERSERVICE_START, f.connector.failureStep)
+    }
+
+    @Test fun timedOutBindRetriesWithALongerWaitAndThenStops() = Fixture().use { f ->
+        assertEquals(20_000L, f.lastDelayMs)
+        f.fireDelayed()
+        assertEquals(ShizukuConnector.State.ERROR, f.connector.state)
+        f.fireDelayed()
+        assertEquals(ShizukuConnector.State.BINDING, f.connector.state)
+        assertEquals(30_000L, f.lastDelayMs)
+        f.fireDelayed()
+        f.fireDelayed()
+        assertEquals(ShizukuConnector.State.BINDING, f.connector.state)
+        assertEquals(45_000L, f.lastDelayMs)
+        f.fireDelayed()
+        assertEquals(ShizukuConnector.State.ERROR, f.connector.state)
+        assertEquals(ShizukuConnector.STEP_USERSERVICE_START, f.connector.failureStep)
+        assertTrue(f.delayed.isEmpty())
+    }
+
+    @Test fun shizukuRestartAndHelperDeathAreNamedAndRebound() = Fixture().use { f ->
+        f.connect(0)
+        f.serverUp = false
+        f.died.onBinderDead()
+        assertEquals(ShizukuConnector.STEP_BINDER_NOT_RECEIVED, f.connector.failureStep)
+        assertTrue(f.connector.detail.contains("binder not received"))
+        f.serverUp = true
+        f.received.onBinderReceived()
+        assertEquals(ShizukuConnector.State.BINDING, f.connector.state)
+        f.connect(f.connections.lastIndex)
+        f.disconnect(f.connections.lastIndex)
+        assertEquals(ShizukuConnector.STEP_USERSERVICE_EXIT, f.connector.failureStep)
+        assertTrue(f.connector.detail.contains("UserService exit"))
+        f.drain()
+        f.connect(f.connections.lastIndex)
+        assertEquals(ShizukuConnector.State.CONNECTED, f.connector.state)
+        assertEquals("", f.connector.failureStep)
     }
 
     @Test fun stoppingBeforeDeferredRebindDoesNotRestartHelper() = Fixture().use { f ->
@@ -81,6 +122,8 @@ class ShizukuConnectorLifecycleTest {
         val connections = mutableListOf<ServiceConnection>()
         var serverUp = true
         var serverPermission = PackageManager.PERMISSION_GRANTED
+        var permissionRequests = 0
+        var lastDelayMs = 0L
         lateinit var received: Shizuku.OnBinderReceivedListener
         lateinit var died: Shizuku.OnBinderDeadListener
         val connector: ShizukuConnector
@@ -90,8 +133,11 @@ class ShizukuConnectorLifecycleTest {
             scopes += mockStatic(Looper::class.java)
             scopes += mockConstruction(Handler::class.java) { handler, _ ->
                 doAnswer { posted.addLast(it.getArgument(0)); true }.`when`(handler).post(any(Runnable::class.java))
-                doAnswer { delayed.addLast(it.getArgument(0)); true }
-                    .`when`(handler).postDelayed(any(Runnable::class.java), anyLong())
+                doAnswer {
+                    delayed.addLast(it.getArgument(0))
+                    lastDelayMs = it.getArgument(1)
+                    true
+                }.`when`(handler).postDelayed(any(Runnable::class.java), anyLong())
             }
             // Prevent Shizuku's static Binder instance from calling Android stub methods.
             scopes += mockConstruction(Class.forName("rikka.shizuku.Shizuku\$1"))
@@ -100,6 +146,10 @@ class ShizukuConnectorLifecycleTest {
             shizuku.`when`<Boolean> { Shizuku.pingBinder() }.thenAnswer { serverUp }
             shizuku.`when`<Int> { Shizuku.getVersion() }.thenReturn(13)
             shizuku.`when`<Int> { Shizuku.checkSelfPermission() }.thenAnswer { serverPermission }
+            shizuku.`when`<Unit> { Shizuku.requestPermission(anyInt()) }.thenAnswer {
+                permissionRequests++
+                null
+            }
             shizuku.`when`<Unit> { Shizuku.addBinderReceivedListenerSticky(any()) }.thenAnswer {
                 received = it.getArgument(0)
                 received.onBinderReceived()

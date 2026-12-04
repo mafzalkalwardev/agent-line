@@ -39,6 +39,7 @@ type GatewayPhoneHealth = {
     model?: string;
     shizuku?: string;
     shizukuError?: string | null;
+    shizukuStep?: string | null;
     capture?: boolean | null;
     dialer?: boolean | null;
     dozeAllowlisted?: boolean | null;
@@ -600,6 +601,7 @@ export function GatewayPhonesPage() {
                 <div><dt>Android</dt><dd>{healthData.latest.android || "Unknown"}</dd></div>
                 <div><dt>Device</dt><dd>{[healthData.latest.manufacturer, healthData.latest.model].filter(Boolean).join(" ") || "Unknown"}</dd></div>
                 <div><dt>Shizuku</dt><dd>{healthData.latest.shizuku || "Unknown"}</dd></div>
+                <div><dt>Shizuku step</dt><dd>{healthData.latest.shizukuStep || "Not reported"}</dd></div>
                 <div className="gateway-health-wide"><dt>Shizuku last error</dt><dd>{healthData.latest.shizukuError || "None reported"}</dd></div>
                 <div><dt>Capture</dt><dd>{stateLabel(healthData.latest.capture, "Available", "Degraded")}</dd></div>
                 <div><dt>Dialer role</dt><dd>{stateLabel(healthData.latest.dialer, "Granted", "Not granted")}</dd></div>

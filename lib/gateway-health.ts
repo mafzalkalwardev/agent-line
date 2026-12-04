@@ -131,8 +131,17 @@ export function healthReportReasons(report: Record<string, unknown> | null): str
 
   const shizuku = typeof report.shizuku === "string" ? report.shizuku.trim() : "";
   const shizukuError = typeof report.shizukuError === "string" ? report.shizukuError.trim() : "";
+  const shizukuStep = typeof report.shizukuStep === "string" ? report.shizukuStep.trim() : "";
   if (shizuku === "CONNECTED") lines.push("Shizuku is connected.");
-  else if (!shizuku) lines.push("Shizuku has not reported.");
+  else if (shizukuStep === "no_permission") {
+    lines.push("Shizuku failed at no permission. On the phone, tap Grant Shizuku, or allow Agent Line Gateway in the Shizuku app.");
+  } else if (shizukuStep === "binder_not_received") {
+    lines.push("Shizuku failed at binder not received. Start Shizuku with Wireless debugging, open the gateway app, then tap Retry Shizuku.");
+  } else if (shizukuStep === "userservice_start") {
+    lines.push("Shizuku failed at UserService start. Tap Retry Shizuku. Turn off battery optimization for Shizuku and this app.");
+  } else if (shizukuStep === "userservice_exit") {
+    lines.push("Shizuku failed at UserService exit. The helper was killed. Tap Retry Shizuku and turn off battery optimization for Shizuku and this app.");
+  } else if (!shizuku) lines.push("Shizuku has not reported.");
   else lines.push(`Shizuku is not connected (${shizuku}).${shizukuError ? ` ${shizukuError}` : ""}`);
 
   if (report.dialer === true) lines.push("This app is the phone's dialer.");

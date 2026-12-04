@@ -63,6 +63,8 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
 data class HealthState(
     val shizuku: ShizukuConnector.State = ShizukuConnector.State.SHIZUKU_NOT_RUNNING,
     val shizukuDetail: String = "",
+    /** Empty, or no_permission, binder_not_received, userservice_start, userservice_exit. */
+    val shizukuStep: String = "",
     /** Null until the privileged service has reported. */
     val privileged: Map<String, Boolean>? = null,
     val privilegedDetail: String = "",
@@ -249,9 +251,10 @@ class GatewayRuntime private constructor(context: Context) {
         }
         shizuku.addListener { state, svc ->
             val detail = shizuku.detail
+            val step = shizuku.failureStep
             worker.execute {
                 if (shizuku.state != state || shizuku.service !== svc) return@execute
-                _health.update { it.copy(shizuku = state, shizukuDetail = detail) }
+                _health.update { it.copy(shizuku = state, shizukuDetail = detail, shizukuStep = step) }
                 if (state == ShizukuConnector.State.CONNECTED && svc != null) {
                     audioOpener.refreshStatus()
                     if (pendingDialerChange?.acquire == true) attemptDialerChange()

@@ -88,6 +88,18 @@ describe("gateway health reports", () => {
       capture: true,
       audioFailure: "legacy: IllegalStateException: TYPE_TELEPHONY output unavailable",
     })).toBe("sip_down");
+    expect(healthReportReasons({ shizuku: "ERROR", shizukuStep: "no_permission" })).toContain(
+      "Shizuku failed at no permission. On the phone, tap Grant Shizuku, or allow Agent Line Gateway in the Shizuku app.",
+    );
+    expect(healthReportReasons({ shizuku: "SHIZUKU_NOT_RUNNING", shizukuStep: "binder_not_received" })).toContain(
+      "Shizuku failed at binder not received. Start Shizuku with Wireless debugging, open the gateway app, then tap Retry Shizuku.",
+    );
+    expect(healthReportReasons({ shizuku: "ERROR", shizukuStep: "userservice_start" })).toContain(
+      "Shizuku failed at UserService start. Tap Retry Shizuku. Turn off battery optimization for Shizuku and this app.",
+    );
+    expect(healthReportReasons({ shizuku: "ERROR", shizukuStep: "userservice_exit" })).toContain(
+      "Shizuku failed at UserService exit. The helper was killed. Tap Retry Shizuku and turn off battery optimization for Shizuku and this app.",
+    );
     expect(healthReportReasons({
       appVersion: "1.0.7",
       shizuku: "CONNECTED",
