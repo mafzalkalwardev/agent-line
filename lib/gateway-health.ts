@@ -105,12 +105,15 @@ export function audioFailureText(report: Record<string, unknown>): string {
   return typeof report.audioFailure === "string" ? report.audioFailure.trim() : "";
 }
 
+const SHIZUKU_STEP_ERRORS = new Set(["no_permission", "binder_not_received", "userservice_start", "userservice_exit"]);
+
 export function summarizeHealthReport(report: Record<string, unknown>): HealthSummary {
   const sipRegistered = report.sipRegistered === true;
   if (!sipRegistered) return "sip_down";
   const shizuku = typeof report.shizuku === "string" ? report.shizuku : "";
+  const step = typeof report.shizukuStep === "string" ? report.shizukuStep.trim() : "";
   const capture = report.capture === true;
-  if (!capture || shizuku !== "CONNECTED") return "capture_degraded";
+  if (!capture || shizuku !== "CONNECTED" || SHIZUKU_STEP_ERRORS.has(step)) return "capture_degraded";
   if (audioFailureText(report)) return "call_audio";
   return "ok";
 }

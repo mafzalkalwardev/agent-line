@@ -32,3 +32,9 @@ export function getDb(): AppDb {
   }
   return singleton;
 }
+
+export function closeDatabase(): void {
+  const current = singleton as (AppDb & { $client?: { close: () => void } }) | undefined;
+  singleton = undefined;
+  current?.$client?.close();
+}

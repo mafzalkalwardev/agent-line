@@ -5,6 +5,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { audioExten, audioUuid, callIdFromUuid } from "./audio-id";
 import { AmiClient, type AmiFrame } from "./ami";
 import { asteriskConfigRoot, renderRecordingNotice, writeAsteriskGenerated } from "./asterisk-files";
+import { AuditLog, type AuditActor } from "./audit";
 import { GatewayHealthBook, laterTimestamp } from "./gateway-health";
 import {
   DEFAULT_GATEWAY_TLS_HOST,
@@ -198,6 +199,7 @@ export class Runtime {
       trunkMode,
       shopPhoneRegistered: trunkMode === "infinix" ? this.readShopPhoneRegistered() : null,
       gatewayPhoneSlots: this.gatewayPhones().activeSlots(),
+      phoneSlots: this.gatewayPhones().knownSlots(),
       lineSignals: [...this.lineSignals.values()],
       now: new Date().toISOString(),
     };
@@ -233,6 +235,7 @@ export class Runtime {
       ...snap,
       channels,
       gatewayPhoneSlots: snap.gatewayPhoneSlots.filter((item) => item === slot),
+      phoneSlots: snap.phoneSlots.filter((item) => item === slot),
       lineSignals: snap.lineSignals.filter((signal) => callIds.has(signal.callId)),
     };
   }
@@ -243,6 +246,33 @@ export class Runtime {
 
   forgetStream(stream: LiveStream): void {
     this.liveStreams.delete(stream);
+  }
+
+  /** SIGTERM path: drop SSE clients, the AMI socket, and the audio servers. The database closes after this. */
+  shutdown(): void {
+    for (const stream of [...this.liveStreams]) stream.end();
+    this.liveStreams.clear();
+    this.listeners.clear();
+    this.ami?.stop();
+    this.ami = null;
+    this.amiState = "down";
+    stopCallAudio();
+  }
+
+  private note(
+    actor: AuditActor | null | undefined,
+    action: string,
+    subjectType: "gateway_phone" | "desk_user",
+    subjectId: string,
+    detail: string,
+  ): void {
+    new AuditLog(sqliteClient(this.db)).record({
+      actor: actor ?? null,
+      action,
+      subjectType,
+      subjectId,
+      detail,
+    });
   }
 
   private closeLiveStreams(userId: number, keepSessionId: string | null, payload: unknown): void {
@@ -445,6 +475,9 @@ export class Runtime {
   async placeCall(user: UserRow, input: { number?: string; customerId?: number; confirmInternational?: boolean }) {
     if (user.role !== "agent") throw new HttpError(403, "forbidden", "Sign in as an agent to place a call.");
     if (!user.simSlot) throw new HttpError(400, "invalid", "An admin has not assigned a number to you.");
+    if (!this.gatewayPhones().knownSlots().includes(user.simSlot)) {
+      throw new HttpError(409, "line_not_connected", "Your line isn't connected.");
+    }
     const openForAgent = this.db
       .select()
       .from(calls)
@@ -793,24 +826,28 @@ export class Runtime {
     };
   }
 
-  createAgent(input: { username: string; displayName: string; password: string; simSlot?: number | null }) {
+  createAgent(input: { username: string; displayName: string; password: string; simSlot?: number | null }, actor?: AuditActor) {
     if (!/^[a-z][a-z0-9]{1,30}$/.test(input.username)) {
       throw new HttpError(400, "invalid", "Username must start with a letter and use lowercase letters or digits.");
     }
     if (input.password.length < 8) throw new HttpError(400, "invalid", "Use a password of at least 8 characters.");
     const row = this.insertUser({ ...input, role: "agent", simSlot: null });
-    if (input.simSlot) return this.assignSim(row.id, input.simSlot);
+    this.note(actor, "create", "desk_user", row.username, `Created desk user ${row.username}.`);
+    if (input.simSlot) return this.assignSim(row.id, input.simSlot, actor);
     this.syncAsteriskFiles();
     void this.queueAdd(row);
     void this.reloadPjsip();
     return this.present(row);
   }
 
-  assignSim(id: number, simSlot: number | null) {
+  assignSim(id: number, simSlot: number | null, actor?: AuditActor) {
     const user = this.db.select().from(users).where(eq(users.id, id)).get();
     if (!user || user.role !== "agent") throw new HttpError(404, "not_found", "That person does not exist.");
     if (simSlot !== null && (!Number.isInteger(simSlot) || simSlot < 1 || simSlot > 10)) {
       throw new HttpError(400, "invalid", "Choose a SIM from 1 to 10.");
+    }
+    if (simSlot !== null && !this.gatewayPhones().knownSlots().includes(simSlot)) {
+      throw new HttpError(400, "line_missing", `Line ${simSlot} has no gateway phone. Add the phone before assigning it.`);
     }
     if (simSlot !== null) {
       const sim = this.db.select().from(sims).where(eq(sims.slot, simSlot)).get();
@@ -818,20 +855,32 @@ export class Runtime {
       for (const holder of this.db.select().from(users).all()) {
         if (holder.simSlot === simSlot && holder.id !== id) {
           this.db.update(users).set({ simSlot: null }).where(eq(users.id, holder.id)).run();
+          this.note(actor, "unassign", "desk_user", holder.username, `Unassigned ${holder.username} from line ${simSlot}.`);
         }
       }
     }
+    const previous = user.simSlot;
     this.db.update(users).set({ simSlot }).where(eq(users.id, id)).run();
+    if (previous !== simSlot) {
+      this.note(
+        actor,
+        simSlot == null ? "unassign" : "assign",
+        "desk_user",
+        user.username,
+        simSlot == null ? `Unassigned ${user.username} from line ${previous}.` : `Assigned ${user.username} to line ${simSlot}.`,
+      );
+    }
     this.syncAsteriskFiles();
     void this.queueAdd(user);
     void this.reloadPjsip();
     return this.present(this.db.select().from(users).where(eq(users.id, id)).get()!);
   }
 
-  deleteAgent(id: number) {
+  deleteAgent(id: number, actor?: AuditActor) {
     const user = this.db.select().from(users).where(eq(users.id, id)).get();
     if (!user || user.role !== "agent") throw new HttpError(404, "not_found", "That person does not exist.");
     this.db.delete(users).where(eq(users.id, id)).run();
+    this.note(actor, "delete", "desk_user", user.username, `Removed desk user ${user.username}.`);
     this.syncAsteriskFiles();
     void this.reloadPjsip();
   }
@@ -1529,43 +1578,50 @@ export class Runtime {
     return this.gatewayPhones().classifyProvision(token);
   }
 
-  setGatewayOutboundSim(slot: number, simSlot: number) {
+  setGatewayOutboundSim(slot: number, simSlot: number, actor?: AuditActor) {
     const phone = this.gatewayPhones().setOutboundSim(slot, simSlot);
+    this.note(actor, "slot_change", "gateway_phone", String(slot), `Set line ${slot} outbound SIM to ${simSlot + 1}.`);
     this.syncAsteriskFiles();
     return { phone };
   }
 
-  createGatewayPhone(slot: number, transport: string) {
+  createGatewayPhone(slot: number, transport: string, actor?: AuditActor) {
     const created = this.gatewayPhones().create({ slot, transport: transport || "tls" });
+    this.note(actor, "create", "gateway_phone", String(slot), `Created gateway phone ${created.phone.username} on line ${slot}.`);
     this.syncAsteriskFiles();
     void this.reloadPjsip();
     return created;
   }
 
-  rotateGatewayPhone(slot: number) {
+  rotateGatewayPhone(slot: number, actor?: AuditActor) {
     const rotated = this.gatewayPhones().rotate(slot);
+    this.note(actor, "slot_change", "gateway_phone", String(slot), `Rotated the sign-in secret for line ${slot}.`);
     this.syncAsteriskFiles();
     void this.reloadPjsip();
     return rotated;
   }
 
-  setGatewayPhoneEnabled(slot: number, enabled: boolean) {
+  setGatewayPhoneEnabled(slot: number, enabled: boolean, actor?: AuditActor) {
     const phone = this.gatewayPhones().setEnabled(slot, enabled);
+    this.note(actor, "slot_change", "gateway_phone", String(slot), `${enabled ? "Enabled" : "Disabled"} line ${slot}.`);
     this.syncAsteriskFiles();
     void this.reloadPjsip();
     return { phone };
   }
 
-  setGatewayPhoneTransport(slot: number, transport: string, input: { host: string; port: number; httpsPort?: number }) {
+  setGatewayPhoneTransport(slot: number, transport: string, input: { host: string; port: number; httpsPort?: number }, actor?: AuditActor) {
     const phone = this.gatewayPhones().setTransport(slot, transport);
     this.syncAsteriskFiles();
     void this.reloadPjsip();
     const invite = this.gatewayPhones().createInvite({ slot, ...input });
+    this.note(actor, "reinvite", "gateway_phone", String(slot), `Changed line ${slot} transport to ${phone.transport} and issued a new invite.`);
     return { phone, invite };
   }
 
-  createGatewayInvite(slot: number, input: { host: string; port: number; httpsPort?: number }) {
-    return this.gatewayPhones().createInvite({ ...input, slot });
+  createGatewayInvite(slot: number, input: { host: string; port: number; httpsPort?: number }, actor?: AuditActor) {
+    const invite = this.gatewayPhones().createInvite({ ...input, slot });
+    this.note(actor, "reinvite", "gateway_phone", String(slot), `Re-invited line ${slot}.`);
+    return invite;
   }
 
   revokeGatewayInvite(slot: number) {
@@ -1576,8 +1632,9 @@ export class Runtime {
     return this.gatewayPhones().invitePage(token);
   }
 
-  issueGatewayPhone(slot: number, input: { transport: string; host: string; port: number; httpsPort?: number }) {
+  issueGatewayPhone(slot: number, input: { transport: string; host: string; port: number; httpsPort?: number }, actor?: AuditActor) {
     const ticket = this.gatewayPhones().provision({ slot, ...input });
+    this.note(actor, "reinvite", "gateway_phone", String(slot), `Re-invited line ${slot}.`);
     this.syncAsteriskFiles();
     void this.reloadPjsip();
     return ticket;
@@ -1591,11 +1648,28 @@ export class Runtime {
     return { ...redeemed, simNumber: sim?.e164 ?? "" };
   }
 
-  removeGatewayPhone(slot: number) {
+  removeGatewayPhone(slot: number, actor?: AuditActor) {
+    const identity = this.gatewayPhones().identity(slot);
+    const holders = this.db
+      .select()
+      .from(users)
+      .all()
+      .filter((person) => person.role === "agent" && person.simSlot === slot);
+    for (const holder of holders) {
+      this.db.update(users).set({ simSlot: null }).where(eq(users.id, holder.id)).run();
+    }
     this.gatewayPhones().remove(slot);
+    this.note(actor, "delete", "gateway_phone", String(slot), `Deleted gateway phone ${identity?.username ?? `line ${slot}`} on line ${slot}.`);
+    for (const holder of holders) {
+      this.note(actor, "unassign", "desk_user", holder.username, `Unassigned ${holder.username} because line ${slot} was deleted.`);
+    }
     this.syncAsteriskFiles();
     void this.reloadPjsip();
-    return { ok: true };
+    return { ok: true as const, unassigned: holders.map((holder) => holder.displayName) };
+  }
+
+  auditEntries(limit = 100) {
+    return new AuditLog(sqliteClient(this.db)).list(limit);
   }
 
   private syncAsteriskFiles(): void {
