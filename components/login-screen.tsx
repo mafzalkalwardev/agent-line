@@ -7,7 +7,7 @@ import { ProductAnswers } from "./answers";
 import { ThemeToggle } from "./theme-toggle";
 import { Button } from "./ui/button";
 
-export function LoginScreen({ onSuccess }: { onSuccess: (user: AgentUser) => void }) {
+export function LoginScreen({ onSuccess, notice }: { onSuccess: (user: AgentUser) => void; notice?: string }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -64,6 +64,7 @@ export function LoginScreen({ onSuccess }: { onSuccess: (user: AgentUser) => voi
           Agent Line
           <span>Sign in</span>
         </h1>
+        {notice ? <p className="error" role="alert">{notice}</p> : null}
         <label className="stack">
           Username
           <input required value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" />

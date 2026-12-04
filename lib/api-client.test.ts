@@ -41,6 +41,28 @@ describe("apiRequest", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps the signed-out-elsewhere message", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 401,
+        headers: { get: () => "application/json" },
+        text: async () =>
+          JSON.stringify({
+            message: "You were signed out because this account signed in on another device.",
+            error: "signed_out_elsewhere",
+          }),
+      }),
+    );
+    await expect(apiRequest("/api/me")).rejects.toMatchObject({
+      status: 401,
+      code: "signed_out_elsewhere",
+      message: "You were signed out because this account signed in on another device.",
+    });
+    vi.unstubAllGlobals();
+  });
+
   it("throws ApiError on 401 JSON", async () => {
     vi.stubGlobal(
       "fetch",

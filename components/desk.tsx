@@ -95,6 +95,7 @@ export function Desk() {
   const dialInputRef = useRef<HTMLInputElement>(null);
   const [showShortcutHelp, setShowShortcutHelp] = useState(false);
   const [reconcileOfferRecovery, setReconcileOfferRecovery] = useState(false);
+  const [boardError, setBoardError] = useState("");
   const browserAudio = useCallAudio();
   const {
     listen: listenCall,
@@ -126,9 +127,13 @@ export function Desk() {
         if (result.trunkMode) setTrunkMode(result.trunkMode);
         if (result.shopPhoneRegistered !== undefined) setShopPhoneRegistered(result.shopPhoneRegistered ?? null);
         if (result.gatewayPhoneSlots) setGatewayPhoneSlots(result.gatewayPhoneSlots);
+        setBoardError("");
         setStream((current) => (current === "connecting" ? "live" : current));
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if (error instanceof ApiError && error.code === "signed_out_elsewhere") return;
+        setBoardError(error instanceof Error ? error.message : "Could not load your line.");
+      });
 
   useEffect(() => {
     void refreshChannels();
@@ -154,6 +159,9 @@ export function Desk() {
     source.onmessage = (event) => {
       try {
         const payload = JSON.parse(event.data) as {
+          event?: string;
+          code?: string;
+          message?: string;
           channels?: Channel[];
           ami?: "up" | "down";
           trunkMode?: string;
@@ -161,6 +169,15 @@ export function Desk() {
           gatewayPhoneSlots?: number[];
           lineSignals?: LineSignal[];
         };
+        if (payload.code === "signed_out_elsewhere" || payload.event === "signed_out") {
+          window.dispatchEvent(
+            new CustomEvent("agent-line-signed-out", {
+              detail: payload.code === "signed_out_elsewhere" ? payload.message ?? "" : "",
+            }),
+          );
+          source.close();
+          return;
+        }
         if (payload.lineSignals) {
           setLineSignals(Object.fromEntries(payload.lineSignals.map((signal) => [signal.callId, signal.state])));
         }
@@ -616,9 +633,11 @@ export function Desk() {
   const connectionIssue =
     stream !== "live"
       ? "Live updates are reconnecting. Calling is paused until the feed recovers."
-      : !lineBoardReady
-        ? "SIM line board has not finished loading."
-        : pbx === "down"
+      : boardError && !lineBoardReady
+        ? boardError
+        : !lineBoardReady
+          ? "Your line has not finished loading."
+          : pbx === "down"
           ? "Asterisk is offline on the server."
           : trunkMode === "infinix" && shopPhoneRegistered === false && !gatewayPhoneSlots.includes(me.simSlot ?? -1)
             ? "Shop phone is offline. Open Voice SIP Agent on the Infinix phone and check the laptop link before dialing."
@@ -717,13 +736,13 @@ export function Desk() {
                 onCall={() => void dial(false)}
                 disabled={dialDisabled}
                 callLabel={
-                  !lineBoardReady
-                    ? "Loading lines…"
-                    : pbx === "down"
-                      ? "PBX offline"
-                      : linesFull
-                        ? "All lines are busy"
-                        : !lineFree
+                  boardError && !lineBoardReady
+                    ? "Line unavailable"
+                    : !lineBoardReady
+                      ? "Loading your line…"
+                      : pbx === "down"
+                        ? "PBX offline"
+                        : !lineFree || linesFull
                           ? "Line in use"
                           : "Call customer"
                 }

@@ -1,4 +1,5 @@
 import { clearCookie, sessionCookie, tokenFromRequest } from "./auth";
+import { SIGNED_OUT_ELSEWHERE } from "./session-message";
 import { readGatewayAppManifest } from "./gateway-app";
 import { HealthBodyTooLarge, MAX_HEALTH_BYTES, healthUsernameKey, readCappedStream, rememberHealthPost } from "./gateway-health";
 import { GatewayPhoneError, gatewaySipCandidates, gatewaySipHost, gatewaySipPort } from "./gateway-phones";
@@ -17,8 +18,8 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       return json({ user: result.user }, 200, { "Set-Cookie": sessionCookie(result.token) });
     }
     if (path === "logout" && method === "POST") {
-      const signingOut = runtime.userFromToken(tokenFromRequest(request));
-      if (signingOut) runtime.deskLogout(signingOut.id);
+      const signingOut = runtime.authenticate(tokenFromRequest(request));
+      if (signingOut.user) runtime.logout(signingOut.user);
       return json({ ok: true }, 200, { "Set-Cookie": clearCookie() });
     }
     if (path === "gateway/app" && method === "GET") return json(await readGatewayAppManifest());
@@ -46,8 +47,15 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       }
     }
 
-    const user = runtime.userFromToken(tokenFromRequest(request));
-    if (!user) throw new HttpError(401, "unauthorized", "Sign in again.");
+    const auth = runtime.authenticate(tokenFromRequest(request));
+    if (!auth.user) {
+      throw new HttpError(
+        401,
+        auth.reason === "replaced" ? "signed_out_elsewhere" : "unauthorized",
+        auth.reason === "replaced" ? SIGNED_OUT_ELSEWHERE : "Sign in again.",
+      );
+    }
+    const user = auth.user;
 
     if (path === "me" && method === "GET") return json({ user: runtime.present(user) });
     if (path === "me/sip" && method === "GET") {
@@ -59,8 +67,8 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
         displayName: user.displayName,
       });
     }
-    if (path === "channels" && method === "GET") return json(runtime.snapshot());
-    if (path === "events" && method === "GET") return events(runtime, user);
+    if (path === "channels" && method === "GET") return json(runtime.scopedSnapshot(user));
+    if (path === "events" && method === "GET") return events(runtime, user, auth.sessionId);
     if (path === "customers" && method === "GET") {
       return json({ customers: runtime.listCustomers(new URL(request.url).searchParams.get("q") ?? "") });
     }
@@ -517,21 +525,49 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
   }
 }
 
-function events(runtime: ReturnType<typeof getRuntime>, _user: UserRow): Response {
+function events(runtime: ReturnType<typeof getRuntime>, user: UserRow, sessionId: string): Response {
   const encoder = new TextEncoder();
   let unsubscribe = () => {};
+  let closed = false;
+  let entry: {
+    userId: number;
+    sessionId: string;
+    push: (payload: unknown) => void;
+    end: () => void;
+  } | null = null;
   const stream = new ReadableStream({
     start(controller) {
       const send = (payload: unknown) => {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+        if (closed) return;
+        try {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+        } catch {
+          closed = true;
+        }
       };
-      send(runtime.snapshot());
-      const listener = (payload: unknown) => send(payload);
+      const end = () => {
+        if (closed) return;
+        closed = true;
+        unsubscribe();
+        if (entry) runtime.forgetStream(entry);
+        try {
+          controller.close();
+        } catch {
+          // The browser already hung up.
+        }
+      };
+      entry = { userId: user.id, sessionId, push: send, end };
+      runtime.rememberStream(entry);
+      send(runtime.scopedSnapshot(user));
+      const listener = () => send(runtime.scopedSnapshot(user));
       runtime.listeners.add(listener);
       unsubscribe = () => runtime.listeners.delete(listener);
     },
     cancel() {
+      if (closed) return;
+      closed = true;
       unsubscribe();
+      if (entry) runtime.forgetStream(entry);
     },
   });
   return new Response(stream, {

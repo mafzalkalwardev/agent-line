@@ -32,11 +32,19 @@ function PostLoginRoute({ user, children }: { user: AgentUser; children: ReactNo
 
 export function Providers({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AgentUser | null | undefined>(undefined);
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
+    const onSignedOut = (event: Event) => {
+      const detail = event instanceof CustomEvent && typeof event.detail === "string" ? event.detail : "";
+      if (detail) setNotice(detail);
+      setUser(null);
+    };
+    window.addEventListener("agent-line-signed-out", onSignedOut);
     api<{ user: AgentUser }>("/api/me")
       .then((result) => setUser(result.user))
       .catch(() => setUser(null));
+    return () => window.removeEventListener("agent-line-signed-out", onSignedOut);
   }, []);
 
   if (user === undefined) {
@@ -48,7 +56,17 @@ export function Providers({ children }: { children: ReactNode }) {
     );
   }
 
-  if (!user) return <LoginScreen onSuccess={setUser} />;
+  if (!user) {
+    return (
+      <LoginScreen
+        notice={notice || undefined}
+        onSuccess={(next) => {
+          setNotice("");
+          setUser(next);
+        }}
+      />
+    );
+  }
 
   const signOut = () => setUser(null);
   return (

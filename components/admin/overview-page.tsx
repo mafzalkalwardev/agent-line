@@ -98,7 +98,7 @@ export function OverviewPage() {
           </article>
           <article className="stat"><p>Talk today</p><strong className="display">{formatTalk(summary.today.talkSeconds)}</strong></article>
           <article className="stat"><p>Lines free</p><strong className="display">{configured.length ? `${free} / ${configured.length}` : "—"}</strong></article>
-          <article className="stat"><p>Connection</p><strong className="display text-nowrap">{trunkLabel}</strong></article>
+          <article className="stat"><p>Connection</p><strong className="display">{trunkLabel}</strong></article>
         </div>
       ) : null}
       <section className="panel stack">
@@ -109,6 +109,7 @@ export function OverviewPage() {
         {loading && callList.length === 0 ? <p className="empty-state">Loading…</p> : null}
         {!loading && callList.length === 0 ? <p className="empty-state">No calls yet.</p> : null}
         {recentCalls.length > 0 ? (
+          <div className="history-table-wrap">
           <table className="admin-table">
             <thead>
               <tr>
@@ -133,6 +134,7 @@ export function OverviewPage() {
               ))}
             </tbody>
           </table>
+          </div>
         ) : null}
       </section>
     </div>

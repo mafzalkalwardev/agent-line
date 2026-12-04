@@ -9,6 +9,8 @@ export const users = sqliteTable("users", {
   sipUsername: text("sip_username").notNull().unique(),
   sipPassword: text("sip_password").notNull(),
   simSlot: integer("sim_slot"),
+  /** Server-side id of the one login that is allowed to act as this user. */
+  activeSessionId: text("active_session_id"),
 });
 
 export const sims = sqliteTable("sims", {

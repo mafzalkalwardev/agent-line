@@ -1,6 +1,5 @@
 "use client";
 
-import { useMemo, useState } from "react";
 import type { Channel } from "./api";
 import type { PbxState, StreamState } from "./desk-types";
 import { SimLamp } from "./sim-lamp";
@@ -25,47 +24,35 @@ export function LineRack({
   /** This agent's line is a gateway phone, so the Infinix shop-phone status does not apply. */
   gatewayLine?: boolean;
 }) {
-  const [showAll, setShowAll] = useState(false);
-  const configured = useMemo(() => channels.filter((c) => c.e164), [channels]);
-  const freeCount = configured.filter((c) => c.state === "idle").length;
-  const manyLines = configured.length > 6;
-  const visible = showAll
-    ? configured
-    : manyLines
-      ? configured.filter((c) => c.slot === mySlot || c.state !== "idle")
-      : configured;
+  const line = mySlot ? channels.find((channel) => channel.slot === mySlot) : undefined;
 
   return (
-    <aside className="rack-panel panel stack agent-rail" aria-label="Team phone lines">
+    <aside className="rack-panel panel stack agent-rail" aria-label="Your phone line">
       <div className="rack-header">
-        <h2 className="display">SIM lines</h2>
+        <h2 className="display">Your line</h2>
         <span className={`connection-dot ${stream}`} aria-label={stream === "live" ? "Live line updates" : "Reconnecting live updates"} />
       </div>
       <p className="rack-summary">
-        {channels.length === 0 ? "Loading SIM lines…" : configured.length === 0 ? "No lines configured" : `${freeCount} of ${configured.length} lines free`}
+        {!mySlot ? "No line assigned" : !line ? "Loading your line…" : line.e164 || "Number not set"}
       </p>
       <div className="rack rack-compact">
-        {visible.map((channel) => (
-          <SimLamp key={channel.slot} state={channel.state} mine={channel.slot === mySlot} slot={channel.slot}>
+        {line ? (
+          <SimLamp state={line.state} mine slot={line.slot}>
             <strong>
               <span className="status-dot" />
-              Line {channel.slot}
-              {channel.isPrimary ? <span className="primary-mark">Primary</span> : null}
+              Line {line.slot}
+              {line.isPrimary ? <span className="primary-mark">Primary</span> : null}
             </strong>
-            <small>{channel.e164 || "Not configured"}</small>
+            <small>{line.e164 || "Not configured"}</small>
             <small className="line-state">
-              {channel.state === "idle" ? "Free" : channel.state === "ringing" ? (channel.direction === "inbound" ? "Incoming" : "Calling") : "On call"}
+              {line.state === "idle" ? "Free" : line.state === "ringing" ? (line.direction === "inbound" ? "Incoming" : "Calling") : "On call"}
             </small>
-            {channel.slot === mySlot ? <small>Your line · {myName}</small> : channel.agentName ? <small>{channel.agentName}</small> : null}
+            <small>Your line · {myName}</small>
           </SimLamp>
-        ))}
-        {channels.length === 0 ? <p className="hint">Waiting for line board…</p> : null}
+        ) : (
+          <p className="hint">{mySlot ? "Waiting for your line…" : "Ask an admin to assign your line."}</p>
+        )}
       </div>
-      {manyLines ? (
-        <button type="button" className="btn-quiet rack-toggle" onClick={() => setShowAll((open) => !open)}>
-          {showAll ? "Show fewer lines" : `Show all ${configured.length} lines`}
-        </button>
-      ) : null}
       <p className="rack-connection hint">
         <span className={`connection-dot ${stream}`} />
         <span>

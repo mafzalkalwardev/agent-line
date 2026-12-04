@@ -2,6 +2,12 @@ import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypt
 
 const SESSION_MS = 12 * 60 * 60 * 1000;
 
+export type SessionClaims = { uid: number; sid: string };
+
+export function newSessionId(): string {
+  return randomBytes(18).toString("base64url");
+}
+
 export function hashPassword(password: string): string {
   const salt = randomBytes(16).toString("hex");
   const hash = scryptSync(password, salt, 32).toString("hex");
@@ -17,13 +23,13 @@ export function verifyPassword(password: string, stored: string): boolean {
   return timingSafeEqual(actual, expected);
 }
 
-export function signSession(userId: number, secret: string, now = Date.now()): string {
-  const body = Buffer.from(JSON.stringify({ uid: userId, exp: now + SESSION_MS })).toString("base64url");
+export function signSession(userId: number, sessionId: string, secret: string, now = Date.now()): string {
+  const body = Buffer.from(JSON.stringify({ uid: userId, sid: sessionId, exp: now + SESSION_MS })).toString("base64url");
   const sig = createHmac("sha256", secret).update(body).digest("base64url");
   return `${body}.${sig}`;
 }
 
-export function readSession(token: string, secret: string, now = Date.now()): number | null {
+export function readSession(token: string, secret: string, now = Date.now()): SessionClaims | null {
   const [body, sig] = token.split(".");
   if (!body || !sig) return null;
   const expected = createHmac("sha256", secret).update(body).digest("base64url");
@@ -31,9 +37,9 @@ export function readSession(token: string, secret: string, now = Date.now()): nu
   const right = Buffer.from(expected);
   if (left.length !== right.length || !timingSafeEqual(left, right)) return null;
   try {
-    const payload = JSON.parse(Buffer.from(body, "base64url").toString()) as { uid?: number; exp?: number };
-    if (!payload.uid || !payload.exp || payload.exp < now) return null;
-    return payload.uid;
+    const payload = JSON.parse(Buffer.from(body, "base64url").toString()) as { uid?: number; sid?: unknown; exp?: number };
+    if (!payload.uid || typeof payload.sid !== "string" || !payload.sid || !payload.exp || payload.exp < now) return null;
+    return { uid: payload.uid, sid: payload.sid };
   } catch {
     return null;
   }

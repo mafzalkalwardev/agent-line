@@ -18,14 +18,14 @@ export function ConnectionBanner({
   if (lineBoardReady && lineFree && stream === "live" && pbx === "up") return null;
 
   let headline = "Checking your desk connection…";
-  let detail = "SIM lines and Asterisk status are loading.";
+  let detail = "Your line and Asterisk status are loading.";
 
   if (stream !== "live") {
     headline = "Live line updates are reconnecting";
     detail = "New calls stay disabled until live updates recover.";
   } else if (!lineBoardReady) {
-    headline = "SIM line board has not loaded";
-    detail = "Calling is disabled until all ten lines appear.";
+    headline = "Your line has not loaded";
+    detail = "Calling is disabled until your line appears.";
   } else if (pbx === "down") {
     headline = "Asterisk is offline";
     detail = "The PBX is not reachable. Ask an admin to check the server.";
