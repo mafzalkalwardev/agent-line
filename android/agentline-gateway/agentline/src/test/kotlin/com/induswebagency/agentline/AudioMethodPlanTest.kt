@@ -62,6 +62,48 @@ class AudioMethodPlanTest {
         assertEquals(true, redirection.second)
     }
 
+    @Test fun officialAndAutomaticOnApi33AttemptRedirectionFirst() {
+        val facts = AudioMethodPlan.AudioRouteFacts(
+            helperRedirect = true,
+            inProcessAvailable = true,
+            inProcessRedirect = false,
+            pstnInterceptable = false,
+            manageOngoingCalls = false,
+            companionOverride = false,
+        )
+        val official = AudioMethodPlan.route(AudioMethodPlan.REDIRECTION, 33, facts)
+        assertEquals(null, official.blocker)
+        assertEquals(false, official.useInProcess)
+        assertEquals(AudioMethodPlan.REDIRECTION, official.openMethod)
+        assertEquals(AudioMethodPlan.BACKEND_REDIRECTION, official.attempts.first())
+        val auto = AudioMethodPlan.route(AudioMethodPlan.AUTO, 33, facts)
+        assertEquals(null, auto.blocker)
+        assertEquals(false, auto.useInProcess)
+        assertEquals(AudioMethodPlan.AUTO, auto.openMethod)
+        assertEquals(AudioMethodPlan.BACKEND_REDIRECTION, auto.attempts.first())
+    }
+
+    @Test fun explicitRedirectionNamesMissingRequirementsAndDoesNotOpenDirect() {
+        val facts = AudioMethodPlan.AudioRouteFacts(
+            helperRedirect = false,
+            inProcessAvailable = true,
+            inProcessRedirect = false,
+            pstnInterceptable = false,
+            manageOngoingCalls = false,
+            companionOverride = false,
+        )
+        val route = AudioMethodPlan.route(AudioMethodPlan.REDIRECTION, 33, facts)
+        assertEquals(emptyList<String>(), route.attempts)
+        val blocker = checkNotNull(route.blocker)
+        assertTrue(blocker.contains("CALL_AUDIO_INTERCEPTION"))
+        assertTrue(blocker.contains("pstn_interceptable=false"))
+        assertTrue(blocker.contains("manage_ongoing_calls=false"))
+        assertTrue(blocker.contains("companion_override=false"))
+        assertTrue(blocker.contains("Re-run setup"))
+        assertEquals(false, AudioMethodPlan.redirectionRequirementMissed("legacy: IllegalStateException: TYPE_TELEPHONY output unavailable"))
+        assertEquals(true, AudioMethodPlan.redirectionRequirementMissed("official: IllegalStateException: PSTN audio interception unavailable"))
+    }
+
     @Test fun twoCallsThatFallBackPersistTheMethodThatWorked() {
         val (once, firstSwitch) = AudioMethodPlan.noteWorkingFallback(
             AudioMethodPlan.FailureStreak(), AudioMethodPlan.DIRECT, AudioMethodPlan.REDIRECTION,

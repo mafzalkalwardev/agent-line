@@ -1,6 +1,8 @@
 package io.github.sparkcyf.voicesipagent.app
 
+import android.os.Build
 import android.os.ParcelFileDescriptor
+import com.induswebagency.agentline.AudioMethodPlan
 import io.github.sparkcyf.voicesipagent.privileged.AudioMethod
 import io.github.sparkcyf.voicesipagent.privileged.CallAudioStatus
 import io.github.sparkcyf.voicesipagent.voice.AudioOpenRetry
@@ -34,6 +36,9 @@ class PrivilegedAudioOpener(
     private val inProcess: InProcessCallAudio? = null,
     /** Failed method, then the method that opened. Called when a fallback saved the call. */
     private val onFallbackWorked: (Int, Int) -> Unit = { _, _ -> },
+    private val sdkInt: () -> Int = { Build.VERSION.SDK_INT },
+    /** Helper health. In-process availability is filled in at open time. */
+    private val routeFlags: () -> AudioMethodPlan.AudioRouteFacts = { AudioMethodPlan.AudioRouteFacts() },
 ) : CallAudioOpener {
     private val lock = Any()
     private var generation = 0L
@@ -61,8 +66,8 @@ class PrivilegedAudioOpener(
     private fun remember(value: CallAudioStatus) {
         val problem = listOf(value.openFailures, value.recoveryDetail).filter { it.isNotBlank() }.joinToString("; ")
         when {
-            // A live tap is the source of truth, including a fallback that still reports the earlier failure.
-            value.active && value.available && value.backend.isNotBlank() -> noteAudio(value.backend, problem)
+            // A live tap clears the admin warning. The open log still has any earlier attempt.
+            value.active && value.available && value.backend.isNotBlank() -> noteAudio(value.backend, "")
             // An open that threw already recorded the configured method. Do not replace it with a stale backend.
             problem.isNotBlank() && lastAudioFailure.isBlank() -> noteAudio(value.backend.ifBlank { lastAudioMethod }, problem)
         }
@@ -198,11 +203,34 @@ class PrivilegedAudioOpener(
 
     override fun open(onLost: (String) -> Unit): CallAudioHandle = synchronized(lock) {
         val selected = method()
+        val facts = routeFlags().copy(
+            inProcessAvailable = inProcess?.isAvailable() == true,
+            inProcessRedirect = runCatching { inProcess?.canRedirect() == true }.getOrDefault(false),
+        )
+        val decision = AudioMethodPlan.route(selected, sdkInt(), facts)
+        val via = if (decision.useInProcess) "app" else "helper"
+        val attempts = decision.attempts.joinToString(",")
+        val trace = "selected=${AudioMethodPlan.name(selected)} via=$via attempts=$attempts"
+        AppLog.i("call audio open $trace")
+        val blocker = decision.blocker
+        if (blocker != null) {
+            noteAudio(methodName(selected), blocker)
+            AppLog.w("call audio open blocked: $blocker")
+            error("$trace: $blocker")
+        }
         try {
-            openWithMethod(selected, onLost, preferInProcess = true)
+            openWithMethod(decision.openMethod, onLost, preferInProcess = decision.useInProcess)
         } catch (e: Throwable) {
             val message = e.message.orEmpty()
-            if (selected != AudioMethod.OFFICIAL && AudioOpenRetry.telephonyOutputUnavailable(message) && shizuku.service != null) {
+            if (selected == AudioMethod.OFFICIAL && AudioMethodPlan.redirectionRequirementMissed(message)) {
+                val text = AudioMethodPlan.redirectionBlocked(message, facts)
+                noteAudio(methodName(selected), text)
+                throw IllegalStateException("$trace: $text", e)
+            }
+            val alreadyTriedRedirect = message.contains("official:") || message.contains("PSTN audio interception") ||
+                message.contains("CALL_AUDIO_INTERCEPTION")
+            if (selected != AudioMethod.OFFICIAL && !alreadyTriedRedirect &&
+                AudioOpenRetry.telephonyOutputUnavailable(message) && shizuku.service != null) {
                 AppLog.w("direct call audio unavailable; trying redirection")
                 try {
                     val opened = openWithMethod(AudioMethod.OFFICIAL, onLost, preferInProcess = false)
@@ -210,12 +238,18 @@ class PrivilegedAudioOpener(
                     onFallbackWorked(selected, AudioMethod.OFFICIAL)
                     return@synchronized opened
                 } catch (second: Throwable) {
-                    noteAudio(methodName(AudioMethod.OFFICIAL), "$message; ${second.message.orEmpty()}")
-                    throw second
+                    val secondMessage = second.message.orEmpty()
+                    val text = if (AudioMethodPlan.redirectionRequirementMissed(secondMessage)) {
+                        AudioMethodPlan.redirectionBlocked(secondMessage, facts)
+                    } else {
+                        "$message; $secondMessage"
+                    }
+                    noteAudio(methodName(AudioMethod.OFFICIAL), text)
+                    throw IllegalStateException("$trace: $text", second)
                 }
             }
             noteAudio(methodName(selected), message)
-            throw e
+            throw IllegalStateException("$trace: $message", e)
         }
     }
 

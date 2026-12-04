@@ -170,6 +170,11 @@ export function healthReportReasons(report: Record<string, unknown> | null): str
   } else if (audioMethod) {
     lines.push(`Last call audio method: ${audioMethod}.`);
   }
+  const setting = typeof report.audioSetting === "string" ? report.audioSetting.trim() : "";
+  if (setting === "redirection" || setting === "auto") {
+    const gaps = redirectionGapSentences(report);
+    if (gaps.length) lines.push(gaps.join(" "));
+  }
 
   const selfTest = report.selfTest;
   if (selfTest && typeof selfTest === "object" && !Array.isArray(selfTest)) {
@@ -200,6 +205,21 @@ export function scrubHealthReport(report: unknown, secrets: string[]): Record<st
     .filter((line) => !SECRET_LINE.test(line) && !hidden.some((secret) => line.includes(secret)))
     .slice(-MAX_LOGS);
   return body;
+}
+
+/** Names only the call-redirection requirements this report says are missing. */
+export function redirectionGapSentences(report: Record<string, unknown>): string[] {
+  const gaps: string[] = [];
+  if (report.pstnInterceptable === false) {
+    gaps.push("pstn_interceptable=false. Turn off Wi-Fi calling and place the call on the mobile network. An idle report can read false until a mobile call is up.");
+  }
+  if (report.manageOngoingCalls === false) {
+    gaps.push("manage_ongoing_calls=false. On the phone, tap Re-run setup so the helper allows the MANAGE_ONGOING_CALLS app op.");
+  }
+  if (report.companionOverride === false) {
+    gaps.push("companion_override=false. Alongside dialer needs Re-run setup to add this app as a call companion. Default dialer mode does not use it.");
+  }
+  return gaps;
 }
 
 function scrubValue(value: unknown, secrets: string[]): unknown {

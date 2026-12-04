@@ -110,6 +110,34 @@ describe("gateway health reports", () => {
       audioMethod: "redirection-manual",
       audioFailure: "legacy: IllegalStateException: TYPE_TELEPHONY output unavailable",
     })).toContain("Call audio problem. Last method: redirection-manual. legacy: IllegalStateException: TYPE_TELEPHONY output unavailable");
+    expect(healthReportReasons({
+      shizuku: "CONNECTED",
+      sipRegistered: true,
+      audioSetting: "redirection",
+      pstnInterceptable: false,
+      manageOngoingCalls: false,
+      companionOverride: false,
+    }).join(" ")).toContain("pstn_interceptable=false");
+    expect(healthReportReasons({
+      shizuku: "CONNECTED",
+      sipRegistered: true,
+      audioSetting: "redirection",
+      pstnInterceptable: false,
+      manageOngoingCalls: false,
+      companionOverride: false,
+    }).join(" ")).toContain("manage_ongoing_calls=false");
+    expect(healthReportReasons({
+      shizuku: "CONNECTED",
+      sipRegistered: true,
+      audioSetting: "auto",
+      companionOverride: false,
+    }).join(" ")).toContain("companion_override=false");
+    expect(healthReportReasons({
+      shizuku: "CONNECTED",
+      sipRegistered: true,
+      audioSetting: "direct",
+      pstnInterceptable: false,
+    }).join(" ")).not.toContain("pstn_interceptable=false");
   });
 
   it("cancels a request body once it passes the size cap", async () => {

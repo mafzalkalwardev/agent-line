@@ -161,6 +161,15 @@ class GatewayRuntime private constructor(context: Context) {
                     }
                 }
             }
+        },
+        routeFlags = {
+            val p = _health.value.privileged
+            AudioMethodPlan.AudioRouteFacts(
+                helperRedirect = p?.get(HealthKeys.REDIRECT_AUDIO) == true,
+                pstnInterceptable = p?.get(HealthKeys.INTERCEPTABLE),
+                manageOngoingCalls = p?.get(HealthKeys.MANAGE_ONGOING_CALLS),
+                companionOverride = p?.get(HealthKeys.COMPANION_OVERRIDE),
+            )
         })
     val callAudioStatus get() = audioOpener.status
 

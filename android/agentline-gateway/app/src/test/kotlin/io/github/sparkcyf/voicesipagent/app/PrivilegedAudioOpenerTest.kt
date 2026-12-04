@@ -3,7 +3,9 @@ package io.github.sparkcyf.voicesipagent.app
 import android.os.ParcelFileDescriptor
 import android.os.Bundle
 import android.util.Log
+import com.induswebagency.agentline.AudioMethodPlan
 import io.github.sparkcyf.voicesipagent.privileged.AudioMethod
+import io.github.sparkcyf.voicesipagent.privileged.shell.InProcessCallAudio
 import io.github.sparkcyf.voicesipagent.privileged.CallAudioStatus
 import io.github.sparkcyf.voicesipagent.privileged.IPrivilegedService
 import io.github.sparkcyf.voicesipagent.privileged.PcmSocketPort
@@ -44,10 +46,14 @@ class PrivilegedAudioOpenerTest {
         directMuteBlocked: Boolean = false,
         onIncompatible: () -> Unit = {},
         cleanup: Executor = queuedCleanup,
+        selected: Int = AudioMethod.AUTO,
+        sdk: Int = 0,
+        flags: AudioMethodPlan.AudioRouteFacts = AudioMethodPlan.AudioRouteFacts(),
+        local: InProcessCallAudio? = null,
         factory: (ParcelFileDescriptor, PcmFormat, (String) -> Unit) -> PcmSocketPort = { _, _, _ -> port }) =
-        PrivilegedAudioOpener(connector, { AudioMethod.AUTO }, { mute }, { PcmFormat.NARROWBAND }, factory,
+        PrivilegedAudioOpener(connector, { selected }, { mute }, { PcmFormat.NARROWBAND }, factory,
             directMuteBlocked = { directMuteBlocked }, onDirectMuteIncompatible = onIncompatible,
-            cleanupExecutor = cleanup)
+            cleanupExecutor = cleanup, inProcess = local, sdkInt = { sdk }, routeFlags = { flags })
 
     private fun report(status: CallAudioStatus) {
         val bundle = mock(Bundle::class.java)
@@ -327,5 +333,53 @@ class PrivilegedAudioOpenerTest {
         assertTrue(opener.status.value.active)
         verify(service, never()).closeCallAudio()
         handle.close()
+    }
+
+    private fun samsungFacts() = AudioMethodPlan.AudioRouteFacts(
+        helperRedirect = true,
+        pstnInterceptable = false,
+        manageOngoingCalls = false,
+        companionOverride = false,
+    )
+
+    private fun appProcessThatCannotRedirect(): InProcessCallAudio {
+        val local = mock(InProcessCallAudio::class.java)
+        doReturn(true).`when`(local).isAvailable()
+        doReturn(false).`when`(local).canRedirect()
+        return local
+    }
+
+    @Test fun officialOnApi33WithHelperRedirectOpensRedirectionInTheHelper() {
+        val local = appProcessThatCannotRedirect()
+        doReturn(pfd).`when`(service).openCallAudio(AudioMethod.OFFICIAL, 8000)
+        val opened = opener(selected = AudioMethod.OFFICIAL, sdk = 33, flags = samsungFacts(), local = local).open {}
+        verify(service).openCallAudio(AudioMethod.OFFICIAL, 8000)
+        verify(local, never()).open(anyInt(), anyInt())
+        opened.close()
+    }
+
+    @Test fun automaticOnApi33WithRedirectAudioDoesNotOpenTheDirectOnlyAppProcess() {
+        val local = appProcessThatCannotRedirect()
+        doReturn(pfd).`when`(service).openCallAudio(AudioMethod.AUTO, 8000)
+        val opened = opener(selected = AudioMethod.AUTO, sdk = 33, flags = samsungFacts(), local = local).open {}
+        verify(service).openCallAudio(AudioMethod.AUTO, 8000)
+        verify(service, never()).openCallAudio(AudioMethod.LEGACY, 8000)
+        verify(local, never()).open(anyInt(), anyInt())
+        opened.close()
+    }
+
+    @Test fun officialWithoutAnyRedirectGrantNamesTheMissingRequirements() {
+        val local = appProcessThatCannotRedirect()
+        val failure = runCatching {
+            opener(selected = AudioMethod.OFFICIAL, sdk = 33, flags = samsungFacts().copy(helperRedirect = false), local = local).open {}
+        }.exceptionOrNull()
+        val message = failure?.message.orEmpty()
+        assertTrue(message.contains("CALL_AUDIO_INTERCEPTION"))
+        assertTrue(message.contains("pstn_interceptable=false"))
+        assertTrue(message.contains("manage_ongoing_calls=false"))
+        assertTrue(message.contains("companion_override=false"))
+        assertTrue(message.contains("selected=redirection"))
+        verify(service, never()).openCallAudio(anyInt(), anyInt())
+        verify(local, never()).open(anyInt(), anyInt())
     }
 }
