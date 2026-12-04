@@ -2,7 +2,7 @@
 set -eu
 
 mkdir -p /etc/asterisk/keys /etc/asterisk/generated /var/run/asterisk /var/log/asterisk /var/spool/asterisk
-touch /etc/asterisk/generated/pjsip_agents.conf /etc/asterisk/generated/pjsip_gateway.conf /etc/asterisk/generated/sim_routes.conf /etc/asterisk/generated/gw_outbound_slot.conf
+touch /etc/asterisk/generated/pjsip_agents.conf /etc/asterisk/generated/pjsip_gateway.conf /etc/asterisk/generated/sim_routes.conf /etc/asterisk/generated/gw_outbound_slot.conf /etc/asterisk/generated/recording_notice.conf
 
 if [ ! -f /etc/asterisk/keys/asterisk.crt ]; then
   openssl req -x509 -newkey rsa:2048 -nodes \

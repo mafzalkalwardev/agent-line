@@ -2,7 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { RECORDING_WARN_USAGE_BYTES, asteriskCanWriteDir, asteriskIdsFromPasswd, recordingDiskWarning, recordingWriteWarning } from "./recordings";
+import { RECORDING_WARN_USAGE_BYTES, asteriskCanWriteDir, asteriskIdsFromPasswd, mixMonitorAction, pickRecordingFile, recordingDiskWarning, recordingLookupPaths, recordingNoticePresent, recordingNoticeWarning, recordingWriteWarning } from "./recordings";
+import { renderRecordingNotice } from "./asterisk-files";
 
 describe("recording disk warning", () => {
   it("warns when usage exceeds threshold", () => {
@@ -41,6 +42,32 @@ describe("recording disk warning", () => {
       asteriskUid: 115,
       asteriskGid: 120,
     })).toBeNull();
+  });
+
+  it("records AudioSocket calls to a wav file without the bridge-only option", () => {
+    const action = mixMonitorAction("/opt/agent-line/data/recordings/call-93-1");
+    expect(action).toEqual({ File: "/opt/agent-line/data/recordings/call-93-1.wav" });
+    expect(action).not.toHaveProperty("Options");
+    expect(action).not.toHaveProperty("Format");
+    expect(mixMonitorAction("/tmp/call.wav").File).toBe("/tmp/call.wav");
+    const paths = recordingLookupPaths("/tmp/call-1.wav");
+    expect(paths[0]).toBe("/tmp/call-1.wav");
+    expect(paths).toContain("/tmp/call-1.raw");
+    expect(pickRecordingFile([
+      { path: "/tmp/call-1.wav", bytes: 0 },
+      { path: "/tmp/call-1.raw", bytes: 320 },
+    ])).toEqual({ path: "/tmp/call-1.raw", bytes: 320 });
+    expect(pickRecordingFile([
+      { path: "/tmp/call-1.wav", bytes: 640 },
+      { path: "/tmp/call-1.raw", bytes: 320 },
+    ])?.path).toBe("/tmp/call-1.wav");
+    expect(recordingNoticePresent("No such file or directory")).toBe(false);
+    expect(recordingNoticePresent("File custom/call-recording-notice found\nFormat: wav\n")).toBe(true);
+    expect(recordingNoticeWarning(true, false)).toMatch(/skip that playback/);
+    expect(recordingNoticeWarning(false, false)).toBeNull();
+    expect(renderRecordingNotice(false)).not.toContain("Playback");
+    expect(renderRecordingNotice(true)).toContain("Playback(custom/call-recording-notice)");
+    expect(renderRecordingNotice(true)).toContain("STAT(f,");
   });
 
   it("stays quiet for small usage", () => {

@@ -4,7 +4,7 @@ import path from "node:path";
 import { eq, isNull } from "drizzle-orm";
 import { audioExten, audioUuid, callIdFromUuid } from "./audio-id";
 import { AmiClient, type AmiFrame } from "./ami";
-import { asteriskConfigRoot, writeAsteriskGenerated } from "./asterisk-files";
+import { asteriskConfigRoot, renderRecordingNotice, writeAsteriskGenerated } from "./asterisk-files";
 import { GatewayHealthBook, laterTimestamp } from "./gateway-health";
 import {
   DEFAULT_GATEWAY_TLS_HOST,
@@ -54,7 +54,12 @@ import {
   recordingDisclaimerEnabled,
   recordingDiskWarning,
   recordingFileForCall,
+  recordingLookupPaths,
+  recordingNoticePresent,
+  recordingNoticeWarning,
   recordingWriteWarning,
+  mixMonitorAction,
+  pickRecordingFile,
   retentionDays,
   setSetting,
 } from "./recordings";
@@ -877,23 +882,63 @@ export class Runtime {
       throw new HttpError(403, "forbidden", "Recording playback is disabled for agents.");
     }
     const row = getRecordingRow(this.db, callId);
-    if (!row || row.status !== "ready") throw new HttpError(404, "not_found", "No recording for this call.");
-    return { callId, bytes: row.bytes, format: row.format };
+    if (!row) throw new HttpError(404, "not_found", "No recording for this call.");
+    const ready = this.promoteRecording(callId, row.filePath, row.status, row.bytes);
+    if (!ready) throw new HttpError(404, "not_found", "No recording for this call.");
+    return { callId, bytes: ready.bytes, format: row.format };
   }
 
   recordingFile(actor: UserRow, callId: number, action: "play" | "download"): { path: string; mime: string } {
     this.recordingInfo(actor, callId);
     const row = getRecordingRow(this.db, callId)!;
-    if (!fs.existsSync(row.filePath)) throw new HttpError(404, "not_found", "Recording file is missing.");
+    const ready = this.promoteRecording(callId, row.filePath, row.status, row.bytes);
+    if (!ready || !fs.existsSync(ready.path)) throw new HttpError(404, "not_found", "Recording file is missing.");
     logRecordingAccess(this.db, callId, actor.id, action);
-    return { path: row.filePath, mime: "audio/wav" };
+    return { path: ready.path, mime: ready.path.toLowerCase().endsWith(".wav") ? "audio/wav" : "audio/basic" };
   }
 
-  recordingAdminStatus() {
+  private promoteRecording(
+    callId: number,
+    storedPath: string,
+    status: string,
+    bytes: number | null,
+  ): { path: string; bytes: number } | null {
+    const found = this.locateRecording(storedPath);
+    if (!found) return status === "ready" && storedPath && bytes && bytes > 0 ? { path: storedPath, bytes } : null;
+    if (status !== "ready" || storedPath !== found.path || bytes !== found.bytes) {
+      this.db
+        .update(callRecordings)
+        .set({ filePath: found.path, bytes: found.bytes, status: "ready", error: "" })
+        .where(eq(callRecordings.callId, callId))
+        .run();
+    }
+    return found;
+  }
+
+  private locateRecording(storedPath: string): { path: string; bytes: number } | null {
+    const files = recordingLookupPaths(storedPath).flatMap((filePath) => {
+      try {
+        if (!fs.existsSync(filePath)) return [];
+        return [{ path: filePath, bytes: fs.statSync(filePath).size }];
+      } catch {
+        return [];
+      }
+    });
+    return pickRecordingFile(files);
+  }
+
+  async recordingAdminStatus() {
     const dir = recordingDir(this.db);
     const bytes = diskUsageBytes(dir);
     const freeBytes = partitionFreeBytes(dir);
     const warning = recordingDiskWarning(dir, bytes);
+    const disclaimer = recordingDisclaimerEnabled(this.db);
+    const listing = await asteriskText("core show file custom/call-recording-notice");
+    const noticeWarning = recordingNoticeWarning(disclaimer, recordingNoticePresent(listing));
+    if (noticeWarning && !this.noticeWarningLogged) {
+      this.noticeWarningLogged = true;
+      console.warn(noticeWarning);
+    }
     return {
       bytes,
       bytesFormatted: formatBytes(bytes),
@@ -901,10 +946,11 @@ export class Runtime {
       freeBytesFormatted: freeBytes === null ? null : formatBytes(freeBytes),
       retentionDays: retentionDays(this.db),
       agentRecordingsAllowed: agentRecordingsAllowed(this.db),
-      recordingDisclaimerEnabled: recordingDisclaimerEnabled(this.db),
+      recordingDisclaimerEnabled: disclaimer,
       dir,
       diskWarning: warning.warn,
       diskWarningMessage: warning.message,
+      recordingNoticeWarning: noticeWarning,
     };
   }
 
@@ -914,6 +960,7 @@ export class Runtime {
     }
     if (patch.recordingDisclaimerEnabled !== undefined) {
       setSetting(this.db, "recording_disclaimer_enabled", patch.recordingDisclaimerEnabled ? "1" : "0");
+      this.syncAsteriskFiles();
     }
     return this.recordingAdminStatus();
   }
@@ -1086,20 +1133,18 @@ export class Runtime {
       if (!resolvedChannel || !this.ami || this.amiState !== "up") return;
       const dir = recordingDir(this.db);
       const filePath = recordingFileForCall(callId, dir);
-      const base = filePath.replace(/\.wav$/i, "");
+      const monitor = mixMonitorAction(filePath);
       await this.ami.action({
         Action: "MixMonitor",
         Channel: resolvedChannel,
-        File: base,
-        Format: "wav",
-        Options: "b",
+        File: monitor.File,
       });
       const startedAt = new Date().toISOString();
       const prior = getRecordingRow(this.db, callId);
       if (prior) {
         this.db
           .update(callRecordings)
-          .set({ filePath: `${base}.wav`, status: "recording", startedAt, error: "" })
+          .set({ filePath: monitor.File, status: "recording", startedAt, error: "" })
           .where(eq(callRecordings.callId, callId))
           .run();
       } else {
@@ -1107,14 +1152,14 @@ export class Runtime {
           .insert(callRecordings)
           .values({
             callId,
-            filePath: `${base}.wav`,
+            filePath: monitor.File,
             format: "wav",
             status: "recording",
             startedAt,
           })
           .run();
       }
-      this.recordingFiles.set(callId, `${base}.wav`);
+      this.recordingFiles.set(callId, monitor.File);
       console.log(`call ${callId} recording started`);
     } catch (error) {
       console.warn(`call ${callId} recording failed`, error instanceof Error ? error.message : error);
@@ -1146,21 +1191,16 @@ export class Runtime {
     } catch {
       // channel may already be gone
     }
-    const filePath = row.filePath || this.recordingFiles.get(callId) || "";
-    let bytes: number | null = null;
-    if (filePath && fs.existsSync(filePath)) {
-      try {
-        bytes = fs.statSync(filePath).size;
-      } catch {
-        bytes = null;
-      }
-    }
-    const status = filePath && bytes && bytes > 0 ? "ready" : row.status === "recording" ? "failed" : row.status;
+    const stored = row.filePath || this.recordingFiles.get(callId) || "";
+    await delay(400);
+    const found = this.locateRecording(stored);
+    const status = found ? "ready" : row.status === "recording" ? "failed" : row.status;
     this.db
       .update(callRecordings)
       .set({
+        filePath: found?.path ?? stored,
         endedAt: new Date().toISOString(),
-        bytes: bytes ?? row.bytes,
+        bytes: found?.bytes ?? row.bytes,
         status,
         error: status === "ready" ? "" : row.error || "empty_recording",
       })
@@ -1416,6 +1456,7 @@ export class Runtime {
       process.env.INFINIX_SIP_PASSWORD ?? "",
       renderGatewayPhones(phones),
       renderGatewayOutboundSlots(phones),
+      renderRecordingNotice(recordingDisclaimerEnabled(this.db)),
     );
     if (!changed) return;
     void asteriskCli("dialplan reload");
@@ -1463,6 +1504,7 @@ export class Runtime {
   private liveChannels = new Map<number, string>();
   private hangupCauses = new Map<number, string>();
   private recordingsWarningLogged = false;
+  private noticeWarningLogged = false;
 
   private onAmi(frame: AmiFrame): void {
     if (frame.Event === "OriginateResponse" && frame.ActionID) {

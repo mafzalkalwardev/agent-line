@@ -174,6 +174,7 @@ export function writeAsteriskGenerated(
   infinixPassword = "",
   gatewayPhones = "",
   outboundSlots = "",
+  recordingNotice = " same => n,NoOp(recording notice skipped)\n",
 ): boolean {
   const dir = path.join(root, "asterisk", "generated");
   fs.mkdirSync(dir, { recursive: true });
@@ -185,5 +186,15 @@ export function writeAsteriskGenerated(
   const gatewayChanged = writeIfChanged(path.join(dir, "pjsip_gateway.conf"), gatewayBody);
   const routesChanged = writeIfChanged(path.join(dir, "sim_routes.conf"), routesBody);
   const slotsChanged = writeIfChanged(path.join(dir, "gw_outbound_slot.conf"), slotBody);
-  return agentsChanged || gatewayChanged || routesChanged || slotsChanged;
+  const noticeChanged = writeIfChanged(path.join(dir, "recording_notice.conf"), recordingNotice);
+  return agentsChanged || gatewayChanged || routesChanged || slotsChanged || noticeChanged;
+}
+
+/** Dialplan fragment. Playback runs only when the disclaimer is on; a missing sound file is skipped. */
+export function renderRecordingNotice(enabled: boolean): string {
+  if (!enabled) return " same => n,NoOp(recording notice off)\n";
+  return ` same => n,GotoIf($["\${STAT(f,/usr/share/asterisk/sounds/custom/call-recording-notice.wav)}\${STAT(f,/var/lib/asterisk/sounds/custom/call-recording-notice.wav)}\${STAT(f,/var/lib/asterisk/sounds/en/custom/call-recording-notice.wav)}" = ""]?agentline-notice-skip)
+ same => n,Playback(custom/call-recording-notice)
+ same => n(agentline-notice-skip),NoOp(recording notice file missing)
+`;
 }

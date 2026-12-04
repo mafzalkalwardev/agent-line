@@ -31,6 +31,41 @@ export function recordingFileForCall(callId: number, dir: string): string {
   return path.join(dir, `call-${callId}-${Date.now()}.wav`);
 }
 
+/**
+ * Asterisk 20's AMI MixMonitor records the format named by the file extension.
+ * It ignores a Format field, and option b only writes while the channel is bridged.
+ * Gateway and line calls use AudioSocket, not a bridge, so b leaves a 0-byte file.
+ */
+export function mixMonitorAction(filePath: string): { File: string } {
+  const wav = /\.wav$/i.test(filePath) ? filePath : `${filePath.replace(/\.[^.]+$/, "")}.wav`;
+  return { File: wav };
+}
+
+/** Paths MixMonitor may have written for one call. Prefer the .wav name we asked for. */
+export function recordingLookupPaths(storedPath: string): string[] {
+  if (!storedPath.trim()) return [];
+  const stem = storedPath.replace(/\.(wav|raw)$/i, "");
+  return [...new Set([`${stem}.wav`, storedPath, `${stem}.raw`])];
+}
+
+export function pickRecordingFile(files: { path: string; bytes: number }[]): { path: string; bytes: number } | null {
+  const wav = files.find((file) => file.bytes > 0 && /\.wav$/i.test(file.path));
+  if (wav) return wav;
+  return files.find((file) => file.bytes > 0) ?? null;
+}
+
+export function recordingNoticePresent(listing: string): boolean {
+  const text = listing.toLowerCase();
+  if (!text.trim()) return false;
+  if (/no such|does not exist|not found|0 matches|unable to open/.test(text)) return false;
+  return text.includes("call-recording-notice");
+}
+
+export function recordingNoticeWarning(enabled: boolean, present: boolean): string | null {
+  if (!enabled || present) return null;
+  return "The recording disclaimer is on, but Asterisk has no custom/call-recording-notice sound. Calls skip that playback instead of logging a missing-file error. Add the sound, or turn the disclaimer off.";
+}
+
 /** Warn when recordings exceed this or partition free space falls below the floor. */
 export const RECORDING_WARN_USAGE_BYTES = 5 * 1024 ** 3;
 export const RECORDING_WARN_FREE_BYTES = 1024 ** 3;
