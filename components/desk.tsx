@@ -88,6 +88,7 @@ export function Desk() {
   const [pbx, setPbx] = useState<PbxState>("connecting");
   const [trunkMode, setTrunkMode] = useState<string | null>(null);
   const [shopPhoneRegistered, setShopPhoneRegistered] = useState<boolean | null>(null);
+  const [gatewayPhoneSlots, setGatewayPhoneSlots] = useState<number[]>([]);
   const [lineSignals, setLineSignals] = useState<Record<number, LineSignalState>>({});
   const actionLock = useRef(false);
   const lastDialCallId = useRef<number | null>(null);
@@ -110,7 +111,13 @@ export function Desk() {
   }, [flow.ready]);
 
   const refreshChannels = () =>
-    api<{ channels: Channel[]; ami: "up" | "down"; trunkMode?: string; shopPhoneRegistered?: boolean | null }>(
+    api<{
+      channels: Channel[];
+      ami: "up" | "down";
+      trunkMode?: string;
+      shopPhoneRegistered?: boolean | null;
+      gatewayPhoneSlots?: number[];
+    }>(
       "/api/channels",
     )
       .then((result) => {
@@ -118,6 +125,7 @@ export function Desk() {
         setPbx(result.ami);
         if (result.trunkMode) setTrunkMode(result.trunkMode);
         if (result.shopPhoneRegistered !== undefined) setShopPhoneRegistered(result.shopPhoneRegistered ?? null);
+        if (result.gatewayPhoneSlots) setGatewayPhoneSlots(result.gatewayPhoneSlots);
         setStream((current) => (current === "connecting" ? "live" : current));
       })
       .catch(() => undefined);
@@ -150,6 +158,7 @@ export function Desk() {
           ami?: "up" | "down";
           trunkMode?: string;
           shopPhoneRegistered?: boolean | null;
+          gatewayPhoneSlots?: number[];
           lineSignals?: LineSignal[];
         };
         if (payload.lineSignals) {
@@ -161,6 +170,7 @@ export function Desk() {
           setStream("live");
           if (payload.trunkMode) setTrunkMode(payload.trunkMode);
           if (payload.shopPhoneRegistered !== undefined) setShopPhoneRegistered(payload.shopPhoneRegistered ?? null);
+          if (payload.gatewayPhoneSlots) setGatewayPhoneSlots(payload.gatewayPhoneSlots);
           if (fallbackTimer !== undefined) {
             window.clearInterval(fallbackTimer);
             fallbackTimer = undefined;
@@ -610,7 +620,7 @@ export function Desk() {
         ? "SIM line board has not finished loading."
         : pbx === "down"
           ? "Asterisk is offline on the server."
-          : trunkMode === "infinix" && shopPhoneRegistered === false
+          : trunkMode === "infinix" && shopPhoneRegistered === false && !gatewayPhoneSlots.includes(me.simSlot ?? -1)
             ? "Shop phone is offline. Open Voice SIP Agent on the Infinix phone and check the laptop link before dialing."
             : !lineFree && stage === "ready"
               ? `Line ${own?.slot ?? me.simSlot} is in use.`

@@ -24,6 +24,7 @@ type RecordingStatus = {
   retentionDays: number;
   agentRecordingsAllowed: boolean;
   recordingDisclaimerEnabled: boolean;
+  recordingNoticeWarning?: string | null;
   diskWarning: boolean;
   diskWarningMessage: string;
 };
@@ -249,9 +250,10 @@ export function ConnectionPage() {
                   disabled={recordingBusy || loading}
                   onChange={(e) => void saveRecordingSettings({ recordingDisclaimerEnabled: e.target.checked })}
                 />
-                Play “this call may be recorded” on answered Infinix calls (requires{" "}
+                Play “this call may be recorded” on answered calls (requires{" "}
                 <code>custom/call-recording-notice</code> on Asterisk)
               </label>
+              {recordings.recordingNoticeWarning ? <p className="warning-banner" role="status">{recordings.recordingNoticeWarning}</p> : null}
             </>
           ) : (
             <p className="empty-state">Loading recording status…</p>

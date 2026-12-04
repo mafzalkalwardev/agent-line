@@ -317,22 +317,21 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 function StackedTime({ rows }: { rows: DeskReportPayload["charts"]["activeVsIdle"] }) {
   const max = Math.max(1, ...rows.map((row) => row.activeSeconds + row.idleSeconds));
-  const width = Math.max(rows.length * 64, 64);
+  const height = Math.max(rows.length * 36, 36);
   return (
     <figure className="chart-card">
       <figcaption className="display">Active and idle</figcaption>
-      <svg role="img" aria-label="Active and idle time per agent" viewBox={`0 0 ${width} 160`} className="chart">
+      <svg role="img" aria-label="Active and idle time per agent" viewBox={`0 0 420 ${height}`} className="chart chart-flex">
         {rows.map((row, index) => {
           const total = row.activeSeconds + row.idleSeconds;
-          const height = total === 0 ? 0 : Math.max(4, (total / max) * 110);
-          const activeHeight = total === 0 ? 0 : (row.activeSeconds / total) * height;
-          const idleHeight = height - activeHeight;
-          const x = index * 64 + 18;
+          const width = total === 0 ? 0 : Math.max(4, (total / max) * 180);
+          const activeWidth = total === 0 ? 0 : (row.activeSeconds / total) * width;
+          const y = index * 36 + 8;
           return (
             <g key={`${row.agentId}-${row.agentName}`}>
-              <rect x={x} y={124 - activeHeight - idleHeight} width={22} height={idleHeight} fill="var(--lamp)" />
-              <rect x={x} y={124 - activeHeight} width={22} height={activeHeight} fill="var(--accent)" />
-              <text x={x + 11} y={146} textAnchor="middle" fontSize="9" fill="var(--muted)">{shortName(row.agentName)}</text>
+              <text x="0" y={y + 12} fontSize="12" fill="var(--ink)">{row.agentName}</text>
+              <rect x="220" y={y} width={width - activeWidth} height="16" fill="var(--lamp)" />
+              <rect x="220" y={y} width={activeWidth} height="16" fill="var(--accent)" />
             </g>
           );
         })}
@@ -343,45 +342,44 @@ function StackedTime({ rows }: { rows: DeskReportPayload["charts"]["activeVsIdle
 }
 
 function DailyLine({ points }: { points: DeskReportPayload["charts"]["dailyActive"] }) {
-  const width = 320;
   const max = Math.max(1, ...points.map((point) => point.activeSeconds));
-  const step = points.length > 1 ? (width - 28) / (points.length - 1) : 0;
-  const coords = points.map((point, index) => {
-    const x = 14 + index * step;
-    const y = 18 + (1 - point.activeSeconds / max) * 100;
-    return `${x},${y}`;
-  });
+  const height = Math.max(points.length * 36, 36);
   return (
     <figure className="chart-card">
       <figcaption className="display">Active time by day</figcaption>
-      <svg role="img" aria-label="Daily active time" viewBox={`0 0 ${width} 150`} className="chart">
-        {points.length > 0 ? <polyline fill="none" stroke="var(--accent)" strokeWidth="2" points={coords.join(" ")} /> : null}
+      <svg role="img" aria-label="Daily active time" viewBox={`0 0 420 ${points.length === 0 ? 40 : height}`} className="chart chart-flex">
         {points.map((point, index) => {
-          const x = 14 + index * step;
-          const y = 18 + (1 - point.activeSeconds / max) * 100;
-          return <circle key={point.date} cx={x} cy={y} r="3" fill="var(--accent)" />;
+          const width = point.activeSeconds === 0 ? 0 : Math.max(4, (point.activeSeconds / max) * 160);
+          const y = index * 36 + 8;
+          return (
+            <g key={point.date}>
+              <text x="0" y={y + 12} fontSize="12" fill="var(--ink)">{point.date.slice(5)}</text>
+              <rect x="80" y={y} width={width} height="16" fill="var(--accent)" />
+              <text x={88 + width} y={y + 12} fontSize="12" fill="var(--ink)">{formatTalk(point.activeSeconds)}</text>
+            </g>
+          );
         })}
       </svg>
-      <p className="hint">{points.length === 0 ? "No active time in this range." : points.map((point) => `${point.date.slice(5)} ${formatTalk(point.activeSeconds)}`).join(" · ")}</p>
+      <p className="hint">{points.length === 0 ? "No active time in this range." : "Each bar is that day's active time."}</p>
     </figure>
   );
 }
 
 function CallsBar({ rows }: { rows: DeskReportPayload["charts"]["callsByUser"] }) {
   const max = Math.max(1, ...rows.map((row) => Math.max(row.made, row.answered, row.missed)));
-  const width = Math.max(rows.length * 72, 72);
+  const height = Math.max(rows.length * 52, 52);
   return (
     <figure className="chart-card">
       <figcaption className="display">Calls</figcaption>
-      <svg role="img" aria-label="Calls made, answered, and missed per agent" viewBox={`0 0 ${width} 160`} className="chart">
+      <svg role="img" aria-label="Calls made, answered, and missed per agent" viewBox={`0 0 420 ${height}`} className="chart chart-flex">
         {rows.map((row, index) => {
-          const x = index * 72 + 10;
+          const y = index * 52 + 16;
           return (
             <g key={row.agentName}>
-              <Bar x={x} value={row.made} max={max} fill="var(--muted)" />
-              <Bar x={x + 16} value={row.answered} max={max} fill="var(--accent)" />
-              <Bar x={x + 32} value={row.missed} max={max} fill="var(--lamp)" />
-              <text x={x + 24} y={146} textAnchor="middle" fontSize="9" fill="var(--muted)">{shortName(row.agentName)}</text>
+              <text x="0" y={y} fontSize="12" fill="var(--ink)">{row.agentName}</text>
+              <Bar x={220} y={y - 12} value={row.made} max={max} fill="var(--muted)" />
+              <Bar x={240} y={y - 12} value={row.answered} max={max} fill="var(--accent)" />
+              <Bar x={260} y={y - 12} value={row.missed} max={max} fill="var(--lamp)" />
             </g>
           );
         })}
@@ -433,13 +431,9 @@ function Heatmap({ cells }: { cells: DeskReportPayload["charts"]["heatmap"] }) {
   );
 }
 
-function Bar({ x, value, max, fill }: { x: number; value: number; max: number; fill: string }) {
-  const height = value === 0 ? 0 : Math.max(4, (value / max) * 100);
-  return <rect x={x} y={124 - height} width="12" height={height} rx="2" fill={fill} />;
-}
-
-function shortName(name: string): string {
-  return name.length > 8 ? `${name.slice(0, 7)}…` : name;
+function Bar({ x, y, value, max, fill }: { x: number; y: number; value: number; max: number; fill: string }) {
+  const height = value === 0 ? 0 : Math.max(4, (value / max) * 28);
+  return <rect x={x} y={y + 28 - height} width="12" height={height} rx="2" fill={fill} />;
 }
 
 function formatWhen(iso: string | null, timeZone: string): string {

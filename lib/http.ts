@@ -225,13 +225,13 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
     }
     if (path === "admin/recording-status" && method === "GET") {
       requireAdmin(user);
-      return json(runtime.recordingAdminStatus());
+      return json(await runtime.recordingAdminStatus());
     }
     if (path === "admin/recording-settings" && method === "PUT") {
       requireAdmin(user);
       const body = await readJson(request);
       return json(
-        runtime.updateRecordingSettings({
+        await runtime.updateRecordingSettings({
           agentRecordingsAllowed:
             body.agentRecordingsAllowed === undefined ? undefined : body.agentRecordingsAllowed === true,
           recordingDisclaimerEnabled:
