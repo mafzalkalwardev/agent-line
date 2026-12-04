@@ -3,7 +3,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { GatewayPhoneBook } from "./gateway-phones";
-import { GatewayHealthBook, HealthBodyTooLarge, allowHealthPost, displaySummary, healthUsernameKey, readCappedStream, rememberHealthPost, scrubHealthReport } from "./gateway-health";
+import { GatewayHealthBook, HealthBodyTooLarge, allowHealthPost, displaySummary, healthReportReasons, healthUsernameKey, readCappedStream, rememberHealthPost, scrubHealthReport } from "./gateway-health";
 
 describe("gateway health reports", () => {
   it("stores a redacted report and returns a queued command once", () => {
@@ -54,6 +54,26 @@ describe("gateway health reports", () => {
     expect(buckets.has("old")).toBe(false);
     expect(rememberHealthPost(buckets, "gw04", 60, { windowMs: 20, maxBuckets: 2 })).toBe(false);
     expect(buckets.has("gw04")).toBe(false);
+    expect(healthReportReasons(null)).toEqual(["This phone has not sent a health report yet."]);
+    expect(healthReportReasons({
+      appVersion: "1.0.6",
+      shizuku: "DISCONNECTED",
+      shizukuError: "binder not delivered",
+      dialer: false,
+      batteryLevel: 18,
+      ignoringBatteryOptimizations: false,
+      powerSave: true,
+      sipRegistered: false,
+      sipReason: "403 Forbidden",
+      selfTest: { message: "The TLS handshake with agentline.induswebagency.com:5061 failed. Check automatic date & time is turned on." },
+    })).toEqual([
+      "App version 1.0.6.",
+      "Shizuku is not connected (DISCONNECTED). binder not delivered",
+      "The dialer role is not granted, so the phone cannot take the call audio.",
+      "Battery is 18%. Android battery optimization is still on, so the phone may sleep and drop the gateway. Power saving is on.",
+      "SIP registration failed: 403 Forbidden.",
+      "The TLS handshake with agentline.induswebagency.com:5061 failed. Check automatic date & time is turned on.",
+    ]);
   });
 
   it("cancels a request body once it passes the size cap", async () => {

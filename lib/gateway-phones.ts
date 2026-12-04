@@ -12,6 +12,8 @@ export interface GatewayPhoneAccount {
   username: string;
   password: string;
   transport: GatewayTransport;
+  /** Android logical slot. 0 is SIM 1. Omitted means 0. */
+  outboundSimSlot?: number;
 }
 
 export interface GatewayPhoneView {
@@ -28,6 +30,8 @@ export interface GatewayPhoneView {
   address: string | null;
   /** Last time a usable contact was observed. Stays set after the phone unregisters. */
   lastSeen: string | null;
+  /** Android logical slot sent as X-VSA-SIMSLOT. 0 is SIM 1. */
+  outboundSimSlot: number;
 }
 
 export interface GatewayContact {
@@ -83,9 +87,33 @@ export class GatewayPhoneError extends Error {
   constructor(
     message: string,
     readonly status = 400,
+    readonly code = "invalid",
   ) {
     super(message);
   }
+}
+
+export const INVITE_PROBLEMS = ["expired", "used", "revoked", "invalid"] as const;
+export type InviteProblem = (typeof INVITE_PROBLEMS)[number];
+
+export function isInviteProblem(code: string): code is InviteProblem {
+  return (INVITE_PROBLEMS as readonly string[]).includes(code);
+}
+
+export function inviteProblemMessage(code: InviteProblem): string {
+  if (code === "expired") return "This invite has expired. Ask the admin for a new one.";
+  if (code === "used") return "This invite was already used. Ask the admin for a new one.";
+  if (code === "revoked") return "This invite was revoked. Ask the admin for a new one.";
+  return "This invite is not valid. Ask the admin for a new one.";
+}
+
+/** Certificate name used when a TLS phone has no ASTERISK_PUBLIC_HOST. */
+export const DEFAULT_GATEWAY_TLS_HOST = "agentline.induswebagency.com";
+
+/** TLS prefers the configured certificate name, then the public default, then the request host. */
+export function gatewaySipCandidates(transport: string, envHost: string, requestHost: string): string[] {
+  if (assertTransport(transport) === "tls") return [envHost, DEFAULT_GATEWAY_TLS_HOST, requestHost];
+  return [envHost, requestHost];
 }
 
 export function gatewayUsername(slot: number): string {
@@ -208,6 +236,20 @@ maximum_expiration=3600
     .join("\n");
 }
 
+/** Exact dialplan matches for phones whose outbound SIM is not the default Android slot 0. */
+export function renderGatewayOutboundSlots(accounts: Pick<GatewayPhoneAccount, "username" | "outboundSimSlot">[]): string {
+  const lines = accounts
+    .filter((account) => /^gw\d{2}$/.test(account.username) && account.outboundSimSlot === 1)
+    .map((account) => `exten => ${account.username},1,Return(1)`);
+  const body = lines.join("\n");
+  return `; Outbound SIM overrides. Phones omitted here stay on Android slot 0.\n${body}${body ? "\n" : ""}`;
+}
+
+export function assertOutboundSim(value: number): 0 | 1 {
+  if (value !== 0 && value !== 1) throw new GatewayPhoneError("Choose SIM 1 or SIM 2.");
+  return value;
+}
+
 function sipAddress(uri: string): string | null {
   const body = uri.replace(/^sips?:/i, "").split(";")[0] ?? "";
   const at = body.lastIndexOf("@");
@@ -274,6 +316,9 @@ interface PhoneRow {
   enabled: number;
   last_seen_at: string | null;
   last_address: string | null;
+  outbound_sim_slot: number | null;
+  retired_token_hash: string | null;
+  retired_token_reason: string | null;
 }
 
 export class GatewayPhoneBook {
@@ -293,6 +338,9 @@ export class GatewayPhoneBook {
         enabled INTEGER NOT NULL DEFAULT 1,
         last_seen_at TEXT,
         last_address TEXT,
+        outbound_sim_slot INTEGER NOT NULL DEFAULT 0,
+        retired_token_hash TEXT,
+        retired_token_reason TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -303,6 +351,11 @@ export class GatewayPhoneBook {
     if (!names.has("enabled")) this.db.exec("ALTER TABLE gateway_phones ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1");
     if (!names.has("last_seen_at")) this.db.exec("ALTER TABLE gateway_phones ADD COLUMN last_seen_at TEXT");
     if (!names.has("last_address")) this.db.exec("ALTER TABLE gateway_phones ADD COLUMN last_address TEXT");
+    if (!names.has("outbound_sim_slot")) {
+      this.db.exec("ALTER TABLE gateway_phones ADD COLUMN outbound_sim_slot INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!names.has("retired_token_hash")) this.db.exec("ALTER TABLE gateway_phones ADD COLUMN retired_token_hash TEXT");
+    if (!names.has("retired_token_reason")) this.db.exec("ALTER TABLE gateway_phones ADD COLUMN retired_token_reason TEXT");
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS gateway_invites (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -337,6 +390,7 @@ export class GatewayPhoneBook {
         username: row.username,
         password: row.password,
         transport: assertTransport(row.transport),
+        outboundSimSlot: this.outboundSlot(row),
       }));
   }
 
@@ -371,14 +425,19 @@ export class GatewayPhoneBook {
     const row = this.requireRow(assertGatewaySlot(slot));
     const password = sipPassword();
     const stamp = this.now().toISOString();
-    this.db
-      .prepare(
-        `UPDATE gateway_phones
-         SET password = ?, token_hash = NULL, token_expires_at = NULL, updated_at = ?
-         WHERE slot = ?`,
-      )
-      .run(password, stamp, row.slot);
+    this.retireToken(row.slot, "revoked", stamp);
+    this.db.prepare("UPDATE gateway_phones SET password = ?, updated_at = ? WHERE slot = ?").run(password, stamp, row.slot);
     return { slot: row.slot, username: row.username, password };
+  }
+
+  setOutboundSim(slot: number, simSlot: number): GatewayPhoneView {
+    const target = assertGatewaySlot(slot);
+    this.requireRow(target);
+    const next = assertOutboundSim(simSlot);
+    this.db
+      .prepare("UPDATE gateway_phones SET outbound_sim_slot = ?, updated_at = ? WHERE slot = ?")
+      .run(next, this.now().toISOString(), target);
+    return this.present(this.requireRow(target));
   }
 
   setTransport(slot: number, transport: string): GatewayPhoneView {
@@ -391,8 +450,15 @@ export class GatewayPhoneBook {
 
   /** Transport for a still-valid provisioning token, without consuming it. */
   transportForToken(token: string): GatewayTransport | undefined {
-    const row = this.findByToken(token.trim());
-    return row ? assertTransport(row.transport) : undefined;
+    const state = this.inspectToken(token.trim());
+    return state.kind === "live" ? assertTransport(state.row.transport) : undefined;
+  }
+
+  /** Why a provisioning token cannot be redeemed, or the transport when it can. */
+  classifyProvision(token: string): { ok: true; transport: GatewayTransport } | { ok: false; code: InviteProblem; message: string } {
+    const state = this.inspectToken(token.trim());
+    if (state.kind === "live") return { ok: true, transport: assertTransport(state.row.transport) };
+    return { ok: false, code: state.kind, message: inviteProblemMessage(state.kind) };
   }
 
   setEnabled(slot: number, enabled: boolean): GatewayPhoneView {
@@ -423,13 +489,15 @@ export class GatewayPhoneBook {
     const now = this.now();
     const ttl = Math.min(Math.max(input.ttlMs ?? 30 * 60 * 1000, 60_000), 24 * 60 * 60 * 1000);
     const expires = new Date(now.getTime() + ttl).toISOString();
+    const stamp = now.toISOString();
+    this.retireToken(slot, "revoked", stamp);
     this.db
       .prepare(
         `UPDATE gateway_phones
          SET transport = ?, token_hash = ?, token_expires_at = ?, updated_at = ?
          WHERE slot = ?`,
       )
-      .run(transport, hashToken(token), expires, now.toISOString(), slot);
+      .run(transport, hashToken(token), expires, stamp, slot);
     const uri = buildProvisionUri({
       host,
       port: input.port,
@@ -452,24 +520,59 @@ export class GatewayPhoneBook {
     };
   }
 
-  private findByToken(raw: string): PhoneRow | undefined {
-    if (!/^[A-Za-z0-9_-]{16,128}$/.test(raw)) return undefined;
+  private inspectToken(raw: string): { kind: "live"; row: PhoneRow } | { kind: InviteProblem } {
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(raw)) return { kind: "invalid" };
     const hashed = hashToken(raw);
-    const rows = this.db.prepare("SELECT * FROM gateway_phones WHERE token_hash IS NOT NULL").all() as PhoneRow[];
-    const row = rows.find((item) => item.token_hash && hashesMatch(item.token_hash, hashed));
-    if (!row || !row.enabled || !row.token_expires_at || row.token_expires_at < this.now().toISOString()) return undefined;
-    return row;
+    const now = this.now().toISOString();
+    const phones = this.rows();
+    const live = phones.find((item) => item.token_hash && hashesMatch(item.token_hash, hashed));
+    if (live) {
+      if (!live.enabled || !live.token_expires_at) return { kind: "invalid" };
+      if (live.token_expires_at < now) return { kind: "expired" };
+      return { kind: "live", row: live };
+    }
+    const retired = phones.find((item) => item.retired_token_hash && hashesMatch(item.retired_token_hash, hashed));
+    if (retired?.retired_token_reason === "used") return { kind: "used" };
+    if (retired?.retired_token_reason === "revoked") return { kind: "revoked" };
+    const invite = this.db.prepare("SELECT * FROM gateway_invites WHERE provision_token = ?").get(raw) as
+      | (InviteRow & { provision_token: string })
+      | undefined;
+    if (invite) {
+      if (invite.revoked_at) return { kind: "revoked" };
+      if (invite.consumed_at) return { kind: "used" };
+      if (invite.expires_at < now) return { kind: "expired" };
+      return { kind: "used" };
+    }
+    return { kind: "invalid" };
+  }
+
+  private retireToken(slot: number, reason: "used" | "revoked", stamp: string): void {
+    this.db
+      .prepare(
+        `UPDATE gateway_phones
+         SET retired_token_hash = CASE WHEN token_hash IS NOT NULL THEN token_hash ELSE retired_token_hash END,
+             retired_token_reason = CASE WHEN token_hash IS NOT NULL THEN ? ELSE retired_token_reason END,
+             token_hash = NULL,
+             token_expires_at = NULL,
+             updated_at = ?
+         WHERE slot = ?`,
+      )
+      .run(reason, stamp, slot);
+  }
+
+  private outboundSlot(row: PhoneRow): 0 | 1 {
+    return row.outbound_sim_slot === 1 ? 1 : 0;
   }
 
   redeem(token: string, host: string, port: number, simNumber = "", tlsVerify = false): RedeemedLine {
     const raw = token.trim();
-    const row = this.findByToken(raw);
-    if (!row) throw new GatewayPhoneError("That provisioning link is not valid.");
+    const state = this.inspectToken(raw);
+    if (state.kind !== "live") throw new GatewayPhoneError(inviteProblemMessage(state.kind), 400, state.kind);
+    const row = state.row;
     const activated = row.activated_at ?? this.now().toISOString();
     const stamp = this.now().toISOString();
-    this.db
-      .prepare("UPDATE gateway_phones SET token_hash = NULL, token_expires_at = NULL, activated_at = ?, updated_at = ? WHERE slot = ?")
-      .run(activated, stamp, row.slot);
+    this.retireToken(row.slot, "used", stamp);
+    this.db.prepare("UPDATE gateway_phones SET activated_at = ?, updated_at = ? WHERE slot = ?").run(activated, stamp, row.slot);
     this.db
       .prepare("UPDATE gateway_invites SET consumed_at = ? WHERE slot = ? AND provision_token = ? AND consumed_at IS NULL")
       .run(stamp, row.slot, raw);
@@ -518,7 +621,7 @@ export class GatewayPhoneBook {
     const result = this.db
       .prepare("UPDATE gateway_invites SET revoked_at = ? WHERE slot = ? AND revoked_at IS NULL AND consumed_at IS NULL")
       .run(now, target);
-    this.db.prepare("UPDATE gateway_phones SET token_hash = NULL, token_expires_at = NULL, updated_at = ? WHERE slot = ?").run(now, target);
+    this.retireToken(target, "revoked", now);
     return { revoked: result.changes > 0 };
   }
 
@@ -580,6 +683,7 @@ export class GatewayPhoneBook {
       registration: registered ? "registered" : "unregistered",
       address: registered ? contact?.address ?? row.last_address : null,
       lastSeen: row.last_seen_at,
+      outboundSimSlot: this.outboundSlot(row),
     };
   }
 }

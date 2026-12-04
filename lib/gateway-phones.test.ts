@@ -3,7 +3,16 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { renderGateway, renderInfinix } from "./asterisk-files";
-import { GatewayPhoneBook, buildProvisionUri, gatewaySipHost, gatewaySipPort, parseGatewayContacts, renderGatewayPhones } from "./gateway-phones";
+import {
+  GatewayPhoneBook,
+  buildProvisionUri,
+  gatewaySipCandidates,
+  gatewaySipHost,
+  gatewaySipPort,
+  parseGatewayContacts,
+  renderGatewayOutboundSlots,
+  renderGatewayPhones,
+} from "./gateway-phones";
 import { renderInvitePage } from "./gateway-invite-page";
 
 describe("renderGatewayPhones", () => {
@@ -44,6 +53,7 @@ describe("gateway phone accounts", () => {
     const created = book.create({ slot: 2 });
     expect(created.phone.username).toBe("gw02");
     expect(created.phone.transport).toBe("tls");
+    expect(created.phone.outboundSimSlot).toBe(0);
     expect(created.phone.registration).toBe("unregistered");
     expect(created.password.length).toBeGreaterThan(16);
     expect(JSON.stringify(book.list())).not.toContain(created.password);
@@ -62,7 +72,7 @@ describe("gateway phone accounts", () => {
     const redeemed = book.redeem(ticket.token, "agentline.example", 5060, "+923001112233", false);
     expect(redeemed.password).toBe(rotated.password);
     expect(redeemed.slot).toBe(2);
-    expect(() => book.redeem(ticket.token, "agentline.example", 5060)).toThrow(/not valid/);
+    expect(() => book.redeem(ticket.token, "agentline.example", 5060)).toThrow(/already used/);
 
     expect(book.setEnabled(2, false).enabled).toBe(false);
     expect(book.activeSlots()).toEqual([]);
@@ -143,5 +153,37 @@ describe("gateway phone accounts", () => {
     expect(uri).toBe(
       "agentline://provision?host=agentline.example&port=5060&username=gw01&transport=udp&token=abcdefghijklmnopqrstuvwxyz12",
     );
+    expect(gatewaySipCandidates("tls", "", "89.168.127.135.nip.io")[1]).toBe("agentline.induswebagency.com");
+    expect(gatewaySipHost("tls", gatewaySipCandidates("tls", "", "89.168.127.135"))).toBe("agentline.induswebagency.com");
+    expect(gatewaySipHost("tls", gatewaySipCandidates("tls", "pbx.example", "89.168.127.135"))).toBe("pbx.example");
+  });
+
+  it("stores an outbound SIM and tells expired, used, revoked, and invalid invites apart", () => {
+    const db = new Database(path.join(os.tmpdir(), `gw-sim-${process.pid}-${Date.now()}.db`));
+    let now = new Date("2026-12-03T12:00:00.000Z");
+    const book = new GatewayPhoneBook(db, () => now);
+    book.create({ slot: 4 });
+    expect(book.setOutboundSim(4, 1).outboundSimSlot).toBe(1);
+    expect(renderGatewayOutboundSlots(book.accounts())).toContain("exten => gw04,1,Return(1)");
+    expect(book.setOutboundSim(4, 0).outboundSimSlot).toBe(0);
+    expect(renderGatewayOutboundSlots(book.accounts())).not.toContain("Return(1)");
+    expect(() => book.setOutboundSim(4, 2)).toThrow(/SIM 1 or SIM 2/);
+
+    const live = book.provision({ slot: 4, host: "agentline.induswebagency.com", port: 5061 });
+    expect(book.classifyProvision(live.token)).toMatchObject({ ok: true, transport: "tls" });
+    now = new Date("2026-12-03T13:00:00.000Z");
+    expect(book.classifyProvision(live.token)).toMatchObject({ ok: false, code: "expired" });
+    expect(() => book.redeem(live.token, "agentline.induswebagency.com", 5061)).toThrow(/expired/);
+
+    now = new Date("2026-12-03T13:10:00.000Z");
+    const again = book.provision({ slot: 4, host: "agentline.induswebagency.com", port: 5061 });
+    book.redeem(again.token, "agentline.induswebagency.com", 5061);
+    expect(book.classifyProvision(again.token).ok === false && book.classifyProvision(again.token)).toMatchObject({ code: "used" });
+
+    const third = book.provision({ slot: 4, host: "agentline.induswebagency.com", port: 5061 });
+    book.revokeInvite(4);
+    expect(book.classifyProvision(third.token)).toMatchObject({ ok: false, code: "revoked" });
+    expect(book.classifyProvision("not a token")).toMatchObject({ ok: false, code: "invalid" });
+    expect(book.classifyProvision("abcdefghijklmnopqrstuvwxyz12")).toMatchObject({ ok: false, code: "invalid" });
   });
 });

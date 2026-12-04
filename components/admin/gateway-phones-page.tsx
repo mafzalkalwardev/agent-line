@@ -23,6 +23,8 @@ type GatewayPhone = {
   simNumber: string;
   summary?: HealthSummary;
   reportedAt?: string | null;
+  outboundSimSlot?: number;
+  reasons?: string[];
 };
 type HealthSummary = "ok" | "capture_degraded" | "sip_down" | "offline" | "unknown";
 type GatewayPhoneHealth = {
@@ -50,6 +52,7 @@ type GatewayPhoneHealth = {
     logs?: string[];
   } | null;
   history: { reportedAt: string; summary: HealthSummary }[];
+  reasons?: string[];
 };
 type HealthCommand = "report" | "retry_shizuku" | "reregister_sip";
 type Provisioning = {
@@ -76,6 +79,15 @@ type OneTimePassword = { slot: number; username: string; password: string; trans
 function sipPortFor(transport: Transport | undefined): string {
   return transport === "tls" ? "5061" : "5060";
 }
+
+const UDP_PORT_WARNING = "UDP uses port 5060, which is blocked on many networks. The phone may never register. TLS on port 5061 is the path that works.";
+
+const FALLBACK_PHONE_DEFAULTS = {
+  transport: "tls" as const,
+  host: "agentline.induswebagency.com",
+  tlsPort: 5061,
+  udpPort: 5060,
+};
 
 function errorText(error: unknown, fallback: string, conflictMessage = "This line is unavailable for that action. Refresh the list and try again."): string {
   if (error instanceof ApiError && error.status === 409) {
@@ -146,6 +158,7 @@ function Modal({ title, onClose, children, className = "" }: { title: string; on
 export function GatewayPhonesPage() {
   const { push: toast } = useToast();
   const [phones, setPhones] = useState<GatewayPhone[]>([]);
+  const [phoneDefaults, setPhoneDefaults] = useState(FALLBACK_PHONE_DEFAULTS);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -180,8 +193,9 @@ export function GatewayPhonesPage() {
     if (background) setRefreshing(true);
     else setLoading(true);
     try {
-      const result = await api<{ phones: GatewayPhone[] }>("/api/admin/gateway-phones");
+      const result = await api<{ phones: GatewayPhone[]; defaults?: typeof FALLBACK_PHONE_DEFAULTS }>("/api/admin/gateway-phones");
       setPhones([...result.phones].sort((a, b) => a.slot - b.slot));
+      if (result.defaults?.host) setPhoneDefaults(result.defaults);
       setPageError("");
     } catch (error) {
       setPageError(errorText(error, "Gateway phones could not be loaded."));
@@ -303,9 +317,29 @@ export function GatewayPhonesPage() {
       });
       setPhones((current) => current.map((item) => item.slot === phone.slot ? { ...item, ...result.phone } : item));
       setInviteBySlot((current) => ({ ...current, [phone.slot]: { slot: phone.slot, username: result.username, expiresAt: result.expiresAt, url: result.url } }));
-      setNotice(`Line ${phone.slot} now uses ${transport.toUpperCase()} on port ${sipPortFor(transport)}. A new invite link is ready.`);
+      const udpWarning = transport === "udp" ? ` ${UDP_PORT_WARNING}` : "";
+      setNotice(`Line ${phone.slot} now uses ${transport.toUpperCase()} on port ${sipPortFor(transport)}. A new invite link is ready.${udpWarning}`);
     } catch (error) {
       setPageError(errorText(error, `Line ${phone.slot} could not switch to ${transport.toUpperCase()}.`));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function changeOutboundSim(phone: GatewayPhone, outboundSimSlot: number) {
+    if (outboundSimSlot === (phone.outboundSimSlot ?? 0)) return;
+    setBusy(`sim-${phone.slot}`);
+    setPageError("");
+    setNotice("");
+    try {
+      const result = await api<{ phone: GatewayPhone }>(`/api/admin/gateway-phones/${phone.slot}/outbound-sim`, {
+        method: "POST",
+        body: JSON.stringify({ outboundSimSlot }),
+      });
+      setPhones((current) => current.map((item) => item.slot === phone.slot ? { ...item, ...result.phone } : item));
+      setNotice(`Line ${phone.slot} places outbound calls on SIM ${outboundSimSlot + 1}.`);
+    } catch (error) {
+      setPageError(errorText(error, `Line ${phone.slot} could not change its outbound SIM.`));
     } finally {
       setBusy(null);
     }
@@ -489,7 +523,7 @@ export function GatewayPhonesPage() {
         <div className="gateway-table-scroll">
           <table className="gateway-table">
             <thead><tr>
-              <th scope="col">Line / slot</th><th scope="col">Username</th><th scope="col">SIM number</th><th scope="col">Transport</th><th scope="col">Enabled</th><th scope="col">Registration</th><th scope="col">Health</th><th scope="col">IP address</th><th scope="col">Last seen</th><th scope="col">Actions</th>
+              <th scope="col">Line / slot</th><th scope="col">Username</th><th scope="col">SIM number</th><th scope="col">Transport</th><th scope="col">Outbound SIM</th><th scope="col">Enabled</th><th scope="col">Registration</th><th scope="col">Health</th><th scope="col">IP address</th><th scope="col">Last seen</th><th scope="col">Actions</th>
             </tr></thead>
             <tbody>
               {phones.map((phone) => {
@@ -506,9 +540,19 @@ export function GatewayPhonesPage() {
                       <option value="tcp">TCP</option>
                     </select>
                   </td>
+                  <td>
+                    <label className="sr-only" htmlFor={`gateway-outbound-sim-${phone.slot}`}>Outbound SIM for line {phone.slot}</label>
+                    <select id={`gateway-outbound-sim-${phone.slot}`} value={phone.outboundSimSlot ?? 0} disabled={rowBusy} onChange={(event) => void changeOutboundSim(phone, Number(event.target.value))}>
+                      <option value={0}>SIM 1</option>
+                      <option value={1}>SIM 2</option>
+                    </select>
+                  </td>
                   <td><Badge tone={phone.enabled ? "success" : "neutral"}>{phone.enabled ? "Enabled" : "Disabled"}</Badge></td>
                   <td><Badge tone={phone.registration === "registered" && phone.enabled ? "success" : "neutral"}>{phone.registration === "registered" && phone.enabled ? "Online" : "Offline"}</Badge></td>
-                  <td><Badge tone={healthSummaryTone(phone.summary)}>{healthSummaryLabel(phone.summary)}</Badge></td>
+                  <td>
+                    <Badge tone={healthSummaryTone(phone.summary)}>{healthSummaryLabel(phone.summary)}</Badge>
+                    {phone.reasons?.length ? <ul className="gateway-health-reasons">{phone.reasons.map((line) => <li key={line}>{line}</li>)}</ul> : null}
+                  </td>
                   <td>{phone.address || "—"}</td>
                   <td title={dateTime(phone.lastSeen)}>{relativeTime(phone.lastSeen)}</td>
                   <td><div className="gateway-row-actions">
@@ -528,8 +572,8 @@ export function GatewayPhonesPage() {
                   </div></td>
                 </tr>;
               })}
-              {!loading && phones.length === 0 ? <tr><td colSpan={10} className="empty-state">No gateway phones yet. Add a phone to provision the first line.</td></tr> : null}
-              {loading ? <tr><td colSpan={10} className="empty-state">Loading gateway phones…</td></tr> : null}
+              {!loading && phones.length === 0 ? <tr><td colSpan={11} className="empty-state">No gateway phones yet. Add a phone to provision the first line.</td></tr> : null}
+              {loading ? <tr><td colSpan={11} className="empty-state">Loading gateway phones…</td></tr> : null}
             </tbody>
           </table>
         </div>
@@ -544,6 +588,7 @@ export function GatewayPhonesPage() {
           {healthError ? <p className="error" role="alert">{healthError}</p> : null}
           {healthLoading && !healthData ? <p className="hint" role="status">Loading phone health…</p> : null}
           {healthData && !healthData.latest ? <p className="warning-banner" role="status">This phone has not sent a health report yet.</p> : null}
+          {healthData?.reasons?.length ? <ul className="gateway-health-reasons" aria-label="Health report in plain words">{healthData.reasons.map((line) => <li key={line}>{line}</li>)}</ul> : null}
           {healthData?.latest ? <>
             <section className="gateway-health-section" aria-labelledby="gateway-health-current">
               <h3 id="gateway-health-current">Current report <span className="hint">{healthData.reportedAt ? dateTime(healthData.reportedAt) : "No report time"}</span></h3>
@@ -591,7 +636,7 @@ export function GatewayPhonesPage() {
 
       {showAdd ? <Modal title="Add gateway phone" onClose={() => { if (busy !== "add") { setShowAdd(false); setModalError(""); } }}>
         <form className="gateway-modal-body stack" onSubmit={(event) => void addPhone(event)}>
-          <p className="hint">Create a SIP account for a phone connected to one of the configured SIM lines.</p>
+          <p className="hint">New phones use TLS to {phoneDefaults.host} on port {phoneDefaults.tlsPort}.</p>
           <label className="gateway-form-field">Free line
             <select value={newSlot} onChange={(event) => setNewSlot(Number(event.target.value))} required>
               {freeSlots.map((slot) => <option key={slot} value={slot}>Line {slot} · slot {slot}</option>)}
@@ -602,6 +647,7 @@ export function GatewayPhonesPage() {
               <option value="tls">TLS</option><option value="udp">UDP</option><option value="tcp">TCP</option>
             </select>
           </label>
+          {newTransport === "udp" ? <p className="warning-banner" role="note">{UDP_PORT_WARNING}</p> : null}
           {modalError ? <p className="error" role="alert">{modalError}</p> : null}
           <div className="gateway-modal-actions"><Button onClick={() => setShowAdd(false)} disabled={busy === "add"}>Cancel</Button><Button variant="primary" type="submit" disabled={busy === "add" || freeSlots.length === 0}>{busy === "add" ? "Creating…" : "Create phone"}</Button></div>
         </form>

@@ -167,14 +167,17 @@ export function writeAsteriskGenerated(
   routes: SimRoute[] = [],
   infinixPassword = "",
   gatewayPhones = "",
+  outboundSlots = "",
 ): boolean {
   const dir = path.join(root, "asterisk", "generated");
   fs.mkdirSync(dir, { recursive: true });
   const agentBody = agents.map((agent) => renderAgent(agent)).join("\n") || "; no agents\n";
   const gatewayBody = `${renderGateway(gateway)}\n${renderInfinix(infinixPassword)}\n${gatewayPhones}`;
   const routesBody = renderSimRoutes(routes);
+  const slotBody = outboundSlots || "; no outbound SIM overrides\n";
   const agentsChanged = writeIfChanged(path.join(dir, "pjsip_agents.conf"), agentBody);
   const gatewayChanged = writeIfChanged(path.join(dir, "pjsip_gateway.conf"), gatewayBody);
   const routesChanged = writeIfChanged(path.join(dir, "sim_routes.conf"), routesBody);
-  return agentsChanged || gatewayChanged || routesChanged;
+  const slotsChanged = writeIfChanged(path.join(dir, "gw_outbound_slot.conf"), slotBody);
+  return agentsChanged || gatewayChanged || routesChanged || slotsChanged;
 }

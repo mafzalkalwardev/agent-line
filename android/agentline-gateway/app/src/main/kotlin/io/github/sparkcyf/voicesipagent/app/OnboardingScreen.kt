@@ -44,11 +44,11 @@ fun OnboardingScreen(
 ) {
     val scope = rememberCoroutineScope()
     val activity = LocalContext.current as Activity
-    var host by remember { mutableStateOf("") }
-    var port by remember { mutableStateOf("5060") }
+    var host by remember { mutableStateOf("agentline.induswebagency.com") }
+    var port by remember { mutableStateOf("5061") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var transport by remember { mutableStateOf("udp") }
+    var transport by remember { mutableStateOf("tls") }
     var pasted by remember { mutableStateOf(incoming.orEmpty()) }
     var message by remember { mutableStateOf("Enter the server, or scan the QR from the desk.") }
     var busy by remember { mutableStateOf(false) }
@@ -116,6 +116,13 @@ fun OnboardingScreen(
             visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), singleLine = true,
         )
         OutlinedTextField(transport, { transport = it }, label = { Text("Transport (udp, tcp, or tls)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        if (transport.trim().equals("udp", ignoreCase = true)) {
+            Text(
+                "UDP uses port 5060, which is blocked on many networks. TLS on port 5061 is the path that works.",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         Button(
             onClick = {
                 val sipPort = port.toIntOrNull()

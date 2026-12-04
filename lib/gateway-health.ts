@@ -94,6 +94,7 @@ export interface HealthSnapshot {
   reportedAt: string | null;
   latest: Record<string, unknown> | null;
   history: { reportedAt: string; summary: HealthSummary }[];
+  reasons: string[];
 }
 
 export function isHealthCommand(value: string): value is HealthCommand {
@@ -114,6 +115,46 @@ export function displaySummary(summary: HealthSummary, reportedAt: string | null
   const age = now.getTime() - Date.parse(reportedAt);
   if (!Number.isFinite(age) || age > OFFLINE_AFTER_MS) return "offline";
   return summary;
+}
+
+/** Plain sentences for the last phone report. Empty input means the phone has not reported. */
+export function healthReportReasons(report: Record<string, unknown> | null): string[] {
+  if (!report) return ["This phone has not sent a health report yet."];
+  const lines: string[] = [];
+  const version = typeof report.appVersion === "string" ? report.appVersion.trim() : "";
+  lines.push(version ? `App version ${version}.` : "The app version was not reported.");
+
+  const shizuku = typeof report.shizuku === "string" ? report.shizuku.trim() : "";
+  const shizukuError = typeof report.shizukuError === "string" ? report.shizukuError.trim() : "";
+  if (shizuku === "CONNECTED") lines.push("Shizuku is connected.");
+  else if (!shizuku) lines.push("Shizuku has not reported.");
+  else lines.push(`Shizuku is not connected (${shizuku}).${shizukuError ? ` ${shizukuError}` : ""}`);
+
+  if (report.dialer === true) lines.push("This app is the phone's dialer.");
+  else if (report.dialer === false) lines.push("The dialer role is not granted, so the phone cannot take the call audio.");
+  else lines.push("The dialer role has not been reported.");
+
+  const battery: string[] = [];
+  if (typeof report.batteryLevel === "number") battery.push(`Battery is ${report.batteryLevel}%.`);
+  else battery.push("Battery level was not reported.");
+  if (report.ignoringBatteryOptimizations === false) {
+    battery.push("Android battery optimization is still on, so the phone may sleep and drop the gateway.");
+  } else if (report.ignoringBatteryOptimizations === true) {
+    battery.push("Battery optimization is off for this app.");
+  }
+  if (report.powerSave === true) battery.push("Power saving is on.");
+  lines.push(battery.join(" "));
+
+  const sipReason = typeof report.sipReason === "string" ? report.sipReason.trim() : "";
+  if (report.sipRegistered === true) lines.push("SIP is registered.");
+  else lines.push(sipReason ? `SIP registration failed: ${sipReason}.` : "SIP is not registered.");
+
+  const selfTest = report.selfTest;
+  if (selfTest && typeof selfTest === "object" && !Array.isArray(selfTest)) {
+    const message = (selfTest as { message?: unknown }).message;
+    if (typeof message === "string" && message.trim()) lines.push(message.trim());
+  }
+  return lines;
 }
 
 export function laterTimestamp(left: string | null, right: string | null): string | null {
@@ -267,14 +308,16 @@ export class GatewayHealthBook {
       reportedAt: latest?.reported_at ?? null,
       latest: latest ? (JSON.parse(latest.report_json) as Record<string, unknown>) : null,
       history: history.map((row) => ({ reportedAt: row.reported_at, summary: row.summary as HealthSummary })),
+      reasons: healthReportReasons(latest ? (JSON.parse(latest.report_json) as Record<string, unknown>) : null),
     };
   }
 
-  summaries(): Map<number, { summary: HealthSummary; reportedAt: string | null }> {
-    const rows = this.db.prepare("SELECT slot, reported_at, summary FROM gateway_health").all() as {
+  summaries(): Map<number, { summary: HealthSummary; reportedAt: string | null; reasons: string[] }> {
+    const rows = this.db.prepare("SELECT slot, reported_at, summary, report_json FROM gateway_health").all() as {
       slot: number;
       reported_at: string;
       summary: string;
+      report_json: string;
     }[];
     return new Map(
       rows.map((row) => [
@@ -282,6 +325,7 @@ export class GatewayHealthBook {
         {
           summary: displaySummary(row.summary as HealthSummary, row.reported_at, this.now()),
           reportedAt: row.reported_at,
+          reasons: healthReportReasons(JSON.parse(row.report_json) as Record<string, unknown>),
         },
       ]),
     );
