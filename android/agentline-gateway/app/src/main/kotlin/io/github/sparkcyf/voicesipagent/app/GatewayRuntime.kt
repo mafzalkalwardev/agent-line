@@ -78,6 +78,8 @@ data class HealthState(
     val inCallServiceBound: Boolean = false,
     val loopbackTest: Boolean = false,
     val session: String? = null,
+    /** Last call-audio open failure. Empty after a successful open. */
+    val audioFailure: String = "",
     val lastSetupLog: String = "",
     val holdsDialer: Boolean = false,
     val dialerRoleAvailable: Boolean = false,
@@ -151,6 +153,7 @@ class GatewayRuntime private constructor(context: Context) {
             AppLog.i("earpiece mute stopped direct call capture; skipping it for direct audio on this build")
         },
         inProcess = InProcessCallAudio(app),
+        onAudioNoted = { _, failure -> _health.update { it.copy(audioFailure = failure) } },
         onFallbackWorked = { failed, worked ->
             worker.execute {
                 val switched = settingsStore.recordAudioFallback(failed, worked)
@@ -165,7 +168,8 @@ class GatewayRuntime private constructor(context: Context) {
         routeFlags = {
             val p = _health.value.privileged
             AudioMethodPlan.AudioRouteFacts(
-                helperRedirect = p?.get(HealthKeys.REDIRECT_AUDIO) == true,
+                helperRedirect = p?.get(HealthKeys.INTERCEPT_PERMISSION) == true ||
+                    p?.get(HealthKeys.REDIRECT_AUDIO) == true,
                 pstnInterceptable = p?.get(HealthKeys.INTERCEPTABLE),
                 manageOngoingCalls = p?.get(HealthKeys.MANAGE_ONGOING_CALLS),
                 companionOverride = p?.get(HealthKeys.COMPANION_OVERRIDE),
@@ -1078,6 +1082,18 @@ class GatewayRuntime private constructor(context: Context) {
         AppLog.i("earpiece mute ${if (on) "on" else "off"} (from next call)")
     }
 
+    /** Applies to the next call even when other settings are waiting for the current call to end. */
+    fun setAudioMethod(method: Int) = worker.execute {
+        require(method in AudioMethod.AUTO..AudioMethod.LEGACY) { "unknown audio method $method" }
+        fun GatewaySettings.picked() = copy(audioMethod = method, audioMethodExplicit = true, audioMethodChosen = true)
+        val next = settings.picked()
+        settingsStore.save(next)
+        _settings.value = next
+        pendingSettings = pendingSettings?.picked()
+        AppLog.i("call audio method ${AudioMethodPlan.name(method)} chosen=true (from next call)")
+        updateReadiness()
+    }
+
     /** Outbound SIM for PBX calls without X-VSA-SIMSLOT; read at each placement, so no restart is needed. */
     fun setDefaultSimSlot(slot: Int) = worker.execute {
         require(DefaultSim.isValid(slot)) { "invalid default SIM $slot" }
@@ -1199,7 +1215,7 @@ class GatewayRuntime private constructor(context: Context) {
             " domain=${s.domain.ifEmpty { "(server)" }} user=${s.username}" +
             " password=${if (s.password.isEmpty()) "unset" else "set"} target=${s.inboundTarget.ifEmpty { "(user)" }}" +
             " prefixes=${s.allowedPrefixes.ifEmpty { "(any)" }}" +
-            " audio_method=${s.audioMethod}:${audioMethodName(s.audioMethod)} call_access=${s.callAccess}" +
+            " audio_method=${s.audioMethod}:${audioMethodName(s.audioMethod)} chosen=${onOff(s.audioMethodChosen)} call_access=${s.callAccess}" +
             " earpiece_mute=${onOff(s.muteEarpiece)} hold_sip=${onOff(s.holdSipWhenNotReady)} sip_debug=${onOff(s.sipDebugLog)}" +
             " default_sim=${DefaultSim.id(s.defaultSimSlot)} inbound_off=${inboundOffLabel(s)}" +
             (if (pendingSettings != null) " (applies after current calls end)" else "")
@@ -1260,7 +1276,7 @@ class GatewayRuntime private constructor(context: Context) {
                 domain = account.host,
                 sipTransport = account.transport,
                 sipStack = SipStack.PJSUA2,
-                audioMethod = AudioMethodPlan.forProvision(cur.audioMethod, cur.audioMethodExplicit),
+                audioMethod = AudioMethodPlan.forProvision(cur.audioMethod, cur.audioMethodExplicit, cur.audioMethodChosen),
                 muteEarpiece = false,
                 defaultSimSlot = if (cur.defaultSimSlot < 0) 0 else cur.defaultSimSlot,
                 takeover = true,

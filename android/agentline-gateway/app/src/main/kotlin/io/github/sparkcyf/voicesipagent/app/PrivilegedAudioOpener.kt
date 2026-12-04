@@ -36,6 +36,8 @@ class PrivilegedAudioOpener(
     private val inProcess: InProcessCallAudio? = null,
     /** Failed method, then the method that opened. Called when a fallback saved the call. */
     private val onFallbackWorked: (Int, Int) -> Unit = { _, _ -> },
+    /** Method name and failure text. Failure is empty after a successful open. */
+    private val onAudioNoted: (String, String) -> Unit = { _, _ -> },
     private val sdkInt: () -> Int = { Build.VERSION.SDK_INT },
     /** Helper health. In-process availability is filled in at open time. */
     private val routeFlags: () -> AudioMethodPlan.AudioRouteFacts = { AudioMethodPlan.AudioRouteFacts() },
@@ -77,6 +79,7 @@ class PrivilegedAudioOpener(
         val cleanMethod = method.trim().take(80)
         if (cleanMethod.isNotEmpty()) lastAudioMethod = cleanMethod
         lastAudioFailure = failure.trim().take(240)
+        runCatching { onAudioNoted(lastAudioMethod, lastAudioFailure) }
     }
 
     private fun methodName(method: Int) = when (method) {

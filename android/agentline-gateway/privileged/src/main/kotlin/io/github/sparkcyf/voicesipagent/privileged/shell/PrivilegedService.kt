@@ -10,6 +10,7 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import com.induswebagency.agentline.AudioMethodPlan
 import com.induswebagency.agentline.CaptureCommands
 import io.github.sparkcyf.voicesipagent.privileged.HealthKeys
 import io.github.sparkcyf.voicesipagent.privileged.CallAccess
@@ -116,10 +117,15 @@ class PrivilegedService(context: Context) : IPrivilegedService.Stub() {
         }
         val companion = Build.VERSION.SDK_INT >= 31 && callAccess != CallAccess.DIALER
         // Reuse observations only until setup attempts to change the corresponding setting.
-        var ongoingCallsAllowed: Boolean? = if (companion) appOpAllowed(packageName) else null
-        if (ongoingCallsAllowed == false) {
+        var ongoingCallsAllowed: Boolean? = if (Build.VERSION.SDK_INT >= 31) appOpAllowed(packageName) else null
+        if (Build.VERSION.SDK_INT >= 31 && ongoingCallsAllowed == false) {
             step("appops", "appops", "set", packageName, "MANAGE_ONGOING_CALLS", "allow")
             ongoingCallsAllowed = null
+        } else if (ongoingCallsAllowed == true) {
+            log.append("appops=already-allow\n")
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            step("grant:CALL_AUDIO_INTERCEPTION", "pm", "grant", packageName, "android.permission.CALL_AUDIO_INTERCEPTION")
         }
         // The override is lost on every reboot and Telecom restart, so it is re-checked each time. Telecom
         // keeps it as a plain list: adding appends a duplicate and removing drops one entry.
@@ -175,14 +181,26 @@ class PrivilegedService(context: Context) : IPrivilegedService.Stub() {
         b.putBoolean(HealthKeys.MANAGE_ONGOING_CALLS, Build.VERSION.SDK_INT >= 31 && (ongoingCallsAllowed ?: appOpAllowed(packageName)))
         b.putBoolean(HealthKeys.COMPANION_OVERRIDE, Build.VERSION.SDK_INT >= 31 && (hasCompanionOverride ?: companionOverridden(packageName)))
         b.putBoolean(HealthKeys.DOZE_ALLOWLISTED, dozeAllowed ?: dozeAllowlisted(packageName))
-        val icp = ShellEnv.isPstnCallAudioInterceptable()
-        b.putBoolean(HealthKeys.INTERCEPTABLE, icp == true)
-        b.putString(HealthKeys.DETAIL, if (icp == null) "isPstnCallAudioInterceptable unavailable" else "")
+        val probe = ShellEnv.probePstnCallAudioInterceptable()
+        val probeText = AudioMethodPlan.pstnProbeText(probe.value, probe.error)
+        val permission = ShellEnv.hasPermission("android.permission.CALL_AUDIO_INTERCEPTION", shellCtx)
+        b.putBoolean(HealthKeys.INTERCEPTABLE, probe.value == true)
+        b.putString(HealthKeys.DETAIL, probeText)
         val capabilities = asHelper { AudioCapabilities.inspect(shellCtx) }
+        val redirectionBlocked = !permission || probe.value == false
         b.putBoolean(HealthKeys.DIRECT_AUDIO, capabilities.direct)
-        b.putBoolean(HealthKeys.REDIRECT_AUDIO, capabilities.redirect)
+        b.putBoolean(HealthKeys.INTERCEPT_PERMISSION, permission)
+        // Permission alone is not enough: a false intercept probe means redirection is blocked.
+        b.putBoolean(HealthKeys.REDIRECT_AUDIO, capabilities.redirect && !redirectionBlocked)
         b.putBoolean(HealthKeys.LOCAL_SUPPRESSION, capabilities.suppression)
-        b.putString(HealthKeys.AUDIO_DETAIL, capabilities.detail)
+        val ongoing = Build.VERSION.SDK_INT >= 31 && (ongoingCallsAllowed ?: appOpAllowed(packageName))
+        b.putString(HealthKeys.AUDIO_DETAIL, listOf(
+            capabilities.detail,
+            probeText,
+            "interceptionPermission=$permission",
+            "manage_ongoing_calls=$ongoing",
+            if (redirectionBlocked) "redirection blocked" else "",
+        ).filter { it.isNotBlank() }.joinToString("; "))
         return b
     }
 

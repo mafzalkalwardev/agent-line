@@ -56,6 +56,10 @@ type GatewayPhoneHealth = {
     manageOngoingCalls?: boolean | null;
     companionOverride?: boolean | null;
     pstnInterceptable?: boolean | null;
+    interceptPermission?: boolean | null;
+    redirectAudio?: boolean | null;
+    redirectionBlocked?: boolean | null;
+    pstnProbe?: string | null;
     logs?: string[];
   } | null;
   history: { reportedAt: string; summary: HealthSummary }[];
@@ -625,6 +629,9 @@ export function GatewayPhonesPage() {
                 <div className="gateway-health-wide"><dt>Call audio failure</dt><dd>{healthData.latest.audioFailure || "None reported"}</dd></div>
                 <div><dt>pstn_interceptable</dt><dd>{stateLabel(healthData.latest.pstnInterceptable)}</dd></div>
                 <div><dt>manage_ongoing_calls</dt><dd>{stateLabel(healthData.latest.manageOngoingCalls)}</dd></div>
+                <div><dt>interception permission</dt><dd>{stateLabel(healthData.latest.interceptPermission, "Held", "Missing")}</dd></div>
+                <div><dt>redirect_audio</dt><dd>{healthData.latest.redirectionBlocked ? "Blocked" : stateLabel(healthData.latest.redirectAudio, "Available", "Unavailable")}</dd></div>
+                <div className="gateway-health-wide"><dt>PSTN probe</dt><dd>{healthData.latest.pstnProbe || "Not reported"}</dd></div>
                 <div><dt>companion_override</dt><dd>{stateLabel(healthData.latest.companionOverride)}</dd></div>
               </dl>
             </section>

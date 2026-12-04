@@ -103,7 +103,8 @@ class GatewayHealthReporter(private val context: Context) {
         for (sim in health.sims) sims.put(JSONObject().put("slot", sim.slot).put("carrier", sim.carrier))
         val logs = JSONArray()
         for (line in redactHealthLogs(AppLog.tail.value, listOf(password))) logs.put(line)
-        val doze = health.privileged?.get(HealthKeys.DOZE_ALLOWLISTED)
+        val privileged = health.privileged
+        val doze = privileged?.get(HealthKeys.DOZE_ALLOWLISTED)
         val body = JSONObject()
             .put("appVersion", info?.versionName ?: "")
             .put("versionCode", info?.longVersionCode?.toInt() ?: 0)
@@ -126,9 +127,14 @@ class GatewayHealthReporter(private val context: Context) {
             .put("audioMethod", runtime.lastAudioMethod())
             .put("audioFailure", runtime.lastAudioFailure())
             .put("audioSetting", AudioMethodPlan.name(runtime.settings.audioMethod))
-            .put("manageOngoingCalls", health.privileged?.get(HealthKeys.MANAGE_ONGOING_CALLS) ?: JSONObject.NULL)
-            .put("companionOverride", health.privileged?.get(HealthKeys.COMPANION_OVERRIDE) ?: JSONObject.NULL)
-            .put("pstnInterceptable", health.privileged?.get(HealthKeys.INTERCEPTABLE) ?: JSONObject.NULL)
+            .put("manageOngoingCalls", privileged?.get(HealthKeys.MANAGE_ONGOING_CALLS) ?: JSONObject.NULL)
+            .put("companionOverride", privileged?.get(HealthKeys.COMPANION_OVERRIDE) ?: JSONObject.NULL)
+            .put("pstnInterceptable", privileged?.get(HealthKeys.INTERCEPTABLE) ?: JSONObject.NULL)
+            .put("interceptPermission", privileged?.get(HealthKeys.INTERCEPT_PERMISSION) ?: JSONObject.NULL)
+            .put("redirectAudio", privileged?.get(HealthKeys.REDIRECT_AUDIO) ?: JSONObject.NULL)
+            .put("redirectionBlocked", privileged != null && privileged[HealthKeys.REDIRECT_AUDIO] == false &&
+                privileged.containsKey(HealthKeys.INTERCEPT_PERMISSION))
+            .put("pstnProbe", health.privilegedDetail)
             .put("logs", logs)
         SelfTestMemory.report?.let { body.put("selfTest", it) }
         return body
@@ -148,7 +154,9 @@ class GatewayHealthReporter(private val context: Context) {
             sims = runtime.health.value.sims.joinToString(",") { "${it.slot}:${it.carrier}" },
         ) + "|" + report.optString("shizukuStep") + "|" + report.optString("audioMethod") + "|" + report.optString("audioFailure") +
             "|" + report.optString("audioSetting") + "|" + report.opt("manageOngoingCalls") + "|" +
-            report.opt("companionOverride") + "|" + report.opt("pstnInterceptable") +
+            report.opt("companionOverride") + "|" + report.opt("pstnInterceptable") + "|" +
+            report.opt("interceptPermission") + "|" + report.opt("redirectAudio") + "|" + report.opt("redirectionBlocked") + "|" +
+            report.optString("pstnProbe") +
             "|" + report.optJSONObject("selfTest")?.optString("message").orEmpty()
     }
 

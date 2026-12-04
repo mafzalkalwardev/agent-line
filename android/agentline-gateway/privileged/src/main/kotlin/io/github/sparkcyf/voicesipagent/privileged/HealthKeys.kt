@@ -10,11 +10,13 @@ object HealthKeys {
     const val DETAIL = "detail"
     const val DIRECT_AUDIO = "direct_audio"
     const val REDIRECT_AUDIO = "redirect_audio"
+    /** Helper process holds CALL_AUDIO_INTERCEPTION. Separate from [REDIRECT_AUDIO], which is false when interception is blocked. */
+    const val INTERCEPT_PERMISSION = "intercept_permission"
     const val LOCAL_SUPPRESSION = "local_suppression"
     const val AUDIO_DETAIL = "audio_detail"
 
     val BOOLEAN_KEYS = listOf(MANAGE_ONGOING_CALLS, COMPANION_OVERRIDE, INTERCEPTABLE, DOZE_ALLOWLISTED,
-        DIRECT_AUDIO, REDIRECT_AUDIO, LOCAL_SUPPRESSION)
+        DIRECT_AUDIO, REDIRECT_AUDIO, INTERCEPT_PERMISSION, LOCAL_SUPPRESSION)
 }
 
 object CallAccess {
