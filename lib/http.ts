@@ -16,7 +16,11 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       const result = runtime.login(str(body, "username"), str(body, "password"));
       return json({ user: result.user }, 200, { "Set-Cookie": sessionCookie(result.token) });
     }
-    if (path === "logout" && method === "POST") return json({ ok: true }, 200, { "Set-Cookie": clearCookie() });
+    if (path === "logout" && method === "POST") {
+      const signingOut = runtime.userFromToken(tokenFromRequest(request));
+      if (signingOut) runtime.deskLogout(signingOut.id);
+      return json({ ok: true }, 200, { "Set-Cookie": clearCookie() });
+    }
     if (path === "gateway/app" && method === "GET") return json(await readGatewayAppManifest());
     if (path === "gateway/health" && method === "POST") return postGatewayHealth(request, runtime);
     if (path === "gateway/provision" && method === "POST") {
@@ -142,6 +146,51 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
           "Cache-Control": "no-store",
         },
       });
+    }
+    if (path === "desk/activity" && method === "GET") {
+      if (user.role !== "agent") throw new HttpError(403, "forbidden", "Desk time is for agents.");
+      return json({ session: runtime.deskSnapshot(user.id) });
+    }
+    if (path === "desk/activity" && method === "POST") {
+      if (user.role !== "agent") throw new HttpError(403, "forbidden", "Desk time is for agents.");
+      const body = await readJson(request);
+      const action = str(body, "action");
+      if (action === "disconnect") {
+        runtime.deskDisconnect(user.id);
+        return json({ ok: true });
+      }
+      if (action === "logout") {
+        runtime.deskLogout(user.id);
+        return json({ ok: true });
+      }
+      if (action !== "heartbeat") throw new HttpError(400, "invalid", "Send a heartbeat.");
+      return json({
+        session: runtime.deskHeartbeat(user.id, { presence: body.presence, onCall: body.onCall === true }),
+      });
+    }
+    if (path === "admin/desk-report" && method === "GET") {
+      requireAdmin(user);
+      const url = new URL(request.url);
+      const result = runtime.deskReport({
+        range: url.searchParams.get("range") ?? "today",
+        from: url.searchParams.get("from") ?? undefined,
+        to: url.searchParams.get("to") ?? undefined,
+        agentId: /^\d+$/.test(url.searchParams.get("agentId") ?? "") ? Number(url.searchParams.get("agentId")) : undefined,
+        format: url.searchParams.get("format") ?? undefined,
+      });
+      if (result.csv) {
+        return new Response(result.csv, {
+          headers: {
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": 'attachment; filename="agent-line-desk-time.csv"',
+          },
+        });
+      }
+      return json(result.report);
+    }
+    if (path === "admin/desk-live" && method === "GET") {
+      requireAdmin(user);
+      return json(runtime.deskLive());
     }
     if (path === "admin/reports" && method === "GET") {
       requireAdmin(user);

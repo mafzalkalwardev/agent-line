@@ -56,6 +56,9 @@ import {
   retentionDays,
   setSetting,
 } from "./recordings";
+import { DeskActivityStore, type DeskLiveRow } from "./desk-activity-store";
+import type { DeskTimerSnapshot } from "./desk-activity";
+import { deskReportToCsv, type DeskReportPayload } from "./desk-report";
 import { buildCallReport, reportToCsv } from "./reports";
 import { resolveReportRange, type ReportRangeKey } from "./report-ranges";
 import { verifiedTalkSeconds } from "./talk-time";
@@ -790,6 +793,39 @@ export class Runtime {
     const report = buildCallReport(rows, names, range, new Date(), filterAgentId);
     if (query.format === "csv") return { csv: reportToCsv(report) };
     return { report };
+  }
+
+  deskSnapshot(userId: number, now = new Date()): DeskTimerSnapshot | null {
+    return this.deskStore().current(userId, now);
+  }
+
+  deskHeartbeat(userId: number, input: { presence?: unknown; onCall?: unknown }, now = new Date()): DeskTimerSnapshot {
+    return this.deskStore().heartbeat(userId, input, now);
+  }
+
+  deskDisconnect(userId: number, now = new Date()): void {
+    this.deskStore().disconnect(userId, now);
+  }
+
+  deskLogout(userId: number, now = new Date()): void {
+    this.deskStore().logout(userId, now);
+  }
+
+  deskReport(
+    query: { range?: string; from?: string; to?: string; agentId?: number; format?: string },
+    now = new Date(),
+  ): { report?: DeskReportPayload; csv?: string } {
+    const report = this.deskStore().report(query, now);
+    if (query.format === "csv") return { csv: deskReportToCsv(report) };
+    return { report };
+  }
+
+  deskLive(now = new Date()): { timeZone: string; agents: DeskLiveRow[] } {
+    return this.deskStore().live(now);
+  }
+
+  private deskStore(): DeskActivityStore {
+    return new DeskActivityStore(this.db);
   }
 
   recordingInfo(actor: UserRow, callId: number) {

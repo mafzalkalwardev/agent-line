@@ -31,6 +31,11 @@ export function IconReports() {
     <svg {...common}><path d="M5 19V9M12 19V5M19 19v-7" /></svg>
   );
 }
+export function IconDesk() {
+  return (
+    <svg {...common}><circle cx="12" cy="12" r="8" /><path d="M12 8v5l3 2" /></svg>
+  );
+}
 export function IconHistory() {
   return (
     <svg {...common}><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></svg>

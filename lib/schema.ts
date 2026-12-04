@@ -83,10 +83,34 @@ export const settings = sqliteTable("settings", {
   value: text("value").notNull(),
 });
 
+export const deskSessions = sqliteTable("desk_sessions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  loginAt: text("login_at").notNull(),
+  logoutAt: text("logout_at"),
+  lastHeartbeatAt: text("last_heartbeat_at").notNull(),
+  activeSeconds: integer("active_seconds").notNull().default(0),
+  idleSeconds: integer("idle_seconds").notNull().default(0),
+  closeReason: text("close_reason"),
+  pendingCloseAt: text("pending_close_at"),
+});
+
+export const deskActivitySegments = sqliteTable("desk_activity_segments", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  sessionId: integer("session_id").notNull(),
+  userId: integer("user_id").notNull(),
+  startedAt: text("started_at").notNull(),
+  endedAt: text("ended_at"),
+  segmentType: text("segment_type").notNull(),
+  lastHeartbeatAt: text("last_heartbeat_at").notNull(),
+});
+
 export type UserRow = typeof users.$inferSelect;
 export type SimRow = typeof sims.$inferSelect;
 export type CustomerRow = typeof customers.$inferSelect;
 export type CallRow = typeof calls.$inferSelect;
+export type DeskSessionRow = typeof deskSessions.$inferSelect;
+export type DeskActivitySegmentRow = typeof deskActivitySegments.$inferSelect;
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS users (
