@@ -71,6 +71,13 @@ class TapRecoveryTest {
         assertEquals(Action.Close, r.onCaptureFailure(muteWithdrawn = false))
     }
 
+    @Test fun forcedRedirectionKeepsAutomaticSilenceFallback() {
+        val auto = recoveryAfterForcedRedirection(AudioMethod.AUTO).apply { opened(TapBackend.REDIRECTION) }
+        assertEquals(Action.Switch(TapBackend.DIRECT), auto.onDownlinkFrames(TapRecovery.ZERO_DOWNLINK_FRAMES, 0))
+        val explicit = recoveryAfterForcedRedirection(AudioMethod.OFFICIAL).apply { opened(TapBackend.REDIRECTION) }
+        assertNull(explicit.onDownlinkFrames(TapRecovery.ZERO_DOWNLINK_FRAMES, 0))
+    }
+
     @Test fun digitalZeroRedirectionDownlinkSwitchesToDirectAfterThreeSeconds() {
         val r = TapRecovery(AudioMethod.AUTO).apply { opened(TapBackend.REDIRECTION) }
         assertNull(r.onDownlinkFrames(TapRecovery.ZERO_DOWNLINK_FRAMES - 1, 0))

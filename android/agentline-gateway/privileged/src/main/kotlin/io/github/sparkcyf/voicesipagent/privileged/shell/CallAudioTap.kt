@@ -165,7 +165,7 @@ internal class CallAudioTap(
     /** Opens redirection after direct failed, even when it was left out of the capability plan. */
     private fun tryRedirection(failures: ArrayList<String>): Boolean = try {
         openRedirected()
-        recovery = TapRecovery(AudioMethod.OFFICIAL, redirectSupported = true, directSupported = true)
+        recovery = recoveryAfterForcedRedirection(method)
         recovery.opened(TapBackend.REDIRECTION)
         backendFailures = failures.joinToString("; ")
         true
