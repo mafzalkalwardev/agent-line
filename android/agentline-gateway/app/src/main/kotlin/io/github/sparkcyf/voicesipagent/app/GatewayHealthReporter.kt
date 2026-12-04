@@ -8,6 +8,7 @@ import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
+import com.induswebagency.agentline.AudioMethodPlan
 import com.induswebagency.agentline.ProvisionException
 import com.induswebagency.agentline.acceptedHealthCommands
 import com.induswebagency.agentline.enqueueHealth
@@ -124,6 +125,10 @@ class GatewayHealthReporter(private val context: Context) {
             .put("sims", sims)
             .put("audioMethod", runtime.lastAudioMethod())
             .put("audioFailure", runtime.lastAudioFailure())
+            .put("audioSetting", AudioMethodPlan.name(runtime.settings.audioMethod))
+            .put("manageOngoingCalls", health.privileged?.get(HealthKeys.MANAGE_ONGOING_CALLS) ?: JSONObject.NULL)
+            .put("companionOverride", health.privileged?.get(HealthKeys.COMPANION_OVERRIDE) ?: JSONObject.NULL)
+            .put("pstnInterceptable", health.privileged?.get(HealthKeys.INTERCEPTABLE) ?: JSONObject.NULL)
             .put("logs", logs)
         SelfTestMemory.report?.let { body.put("selfTest", it) }
         return body
@@ -142,6 +147,8 @@ class GatewayHealthReporter(private val context: Context) {
             batteryBucket = level?.div(10),
             sims = runtime.health.value.sims.joinToString(",") { "${it.slot}:${it.carrier}" },
         ) + "|" + report.optString("shizukuStep") + "|" + report.optString("audioMethod") + "|" + report.optString("audioFailure") +
+            "|" + report.optString("audioSetting") + "|" + report.opt("manageOngoingCalls") + "|" +
+            report.opt("companionOverride") + "|" + report.opt("pstnInterceptable") +
             "|" + report.optJSONObject("selfTest")?.optString("message").orEmpty()
     }
 

@@ -57,6 +57,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
+import com.induswebagency.agentline.AudioMethodPlan
 import io.github.sparkcyf.voicesipagent.pjsua2.SipTransport
 import io.github.sparkcyf.voicesipagent.pjsua2.SrtpPolicy
 import io.github.sparkcyf.voicesipagent.pjsua2.TlsCertificates
@@ -317,10 +318,21 @@ private fun GatewayHome(rt: GatewayRuntime, editor: SipSettingsDraft, modifier: 
                     }
                 }
                 Text(when (preferredAudioMethod) {
-                    AudioMethod.AUTO -> "Prefers call redirection on Android 13 and later when this phone supports it, and direct telephony otherwise."
+                    AudioMethod.AUTO -> "On Android 13 and later, opens call redirection first when the helper reports it, then direct telephony if that open fails."
                     AudioMethod.LEGACY -> "Tries direct telephony first. If that fails during a call, redirection is tried when this phone supports it."
-                    else -> "Tries call redirection first. If that fails during a call, direct telephony is tried. Requires Android 13+."
-                } + " A failed method is not the end of the call. Changes apply to the next call.", style = MaterialTheme.typography.bodySmall)
+                    else -> "Opens call redirection first. If this phone cannot intercept the mobile call, the screen names the missing requirement instead of hiding it behind direct telephony."
+                } + " Changes apply to the next call.", style = MaterialTheme.typography.bodySmall)
+                val audioGaps = if (preferredAudioMethod == AudioMethod.LEGACY ||
+                    (preferredAudioMethod == AudioMethod.AUTO && Build.VERSION.SDK_INT < 33)) emptyList()
+                else AudioMethodPlan.redirectionGaps(AudioMethodPlan.AudioRouteFacts(
+                    pstnInterceptable = h.privileged?.get(HealthKeys.INTERCEPTABLE),
+                    manageOngoingCalls = h.privileged?.get(HealthKeys.MANAGE_ONGOING_CALLS),
+                    companionOverride = h.privileged?.get(HealthKeys.COMPANION_OVERRIDE),
+                ))
+                if (audioGaps.isNotEmpty()) {
+                    Text(audioGaps.joinToString("\n"), color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall)
+                }
                 if (preferredAudioMethod != cur.audioMethod) {
                     Text("Applies after current calls end.", style = MaterialTheme.typography.bodySmall)
                 }

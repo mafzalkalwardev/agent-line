@@ -6,6 +6,13 @@ import io.github.sparkcyf.voicesipagent.privileged.AudioMethod
 /** Capture/injection backends the tap can open. */
 internal enum class TapBackend { REDIRECTION, DIRECT }
 
+/**
+ * Redirection opened after the capability plan left it out. The requested method stays in force,
+ * so an automatic call still abandons a silent redirection downlink for direct.
+ */
+internal fun recoveryAfterForcedRedirection(requestedMethod: Int): TapRecovery =
+    TapRecovery(requestedMethod, redirectSupported = true, directSupported = true)
+
 internal fun tapBackend(id: String): TapBackend = when (id) {
     AudioMethodPlan.BACKEND_REDIRECTION -> TapBackend.REDIRECTION
     AudioMethodPlan.BACKEND_DIRECT -> TapBackend.DIRECT

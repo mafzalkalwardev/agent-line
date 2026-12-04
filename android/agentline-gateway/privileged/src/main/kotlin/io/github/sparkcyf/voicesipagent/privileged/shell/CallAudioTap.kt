@@ -16,6 +16,7 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
+import com.induswebagency.agentline.AudioMethodPlan
 import io.github.sparkcyf.voicesipagent.privileged.AudioMethod
 import io.github.sparkcyf.voicesipagent.voice.AudioOpenRetry
 import io.github.sparkcyf.voicesipagent.voice.PcmFormat
@@ -128,10 +129,15 @@ internal class CallAudioTap(
         val capabilities = AudioCapabilities.inspect(ctx)
         recovery = TapRecovery(method, capabilities.redirect, capabilities.direct)
         check(isCellularMode(audioManager.mode)) { "not in a cellular call: audio mode=${audioManager.mode}" }
+        Log.i(TAG, "tap open selected=$method plan=${recovery.plan.joinToString(",")}")
+        if (method == AudioMethod.OFFICIAL && recovery.plan.none { it == TapBackend.REDIRECTION }) {
+            error(capabilities.detail.ifBlank { "call redirection API unavailable" })
+        }
         if (recovery.plan.isEmpty()) error("no call-audio method available: ${capabilities.detail}")
         val failures = ArrayList<String>()
         for (backend in recovery.plan) {
             try {
+                Log.i(TAG, "tap attempt backend=$backend selected=$method")
                 openBackend(backend)
                 recovery.opened(backend)
                 if (failures.isNotEmpty()) backendFailures = failures.joinToString("; ")
@@ -140,6 +146,11 @@ internal class CallAudioTap(
                 val described = "${label(backend)}: ${describe(t)}"
                 failures += described
                 releaseAudio()
+                // An explicit redirection choice must not hide a missing grant behind direct telephony.
+                if (backend == TapBackend.REDIRECTION && method == AudioMethod.OFFICIAL &&
+                    AudioMethodPlan.redirectionRequirementMissed(described)) {
+                    throw IllegalStateException(described)
+                }
                 // Capability checks can exclude redirection in the app process while the helper
                 // still reports redirect_audio. A missing telephony output is that case.
                 if (backend == TapBackend.DIRECT && AudioOpenRetry.telephonyOutputUnavailable(described) &&
@@ -154,7 +165,7 @@ internal class CallAudioTap(
     /** Opens redirection after direct failed, even when it was left out of the capability plan. */
     private fun tryRedirection(failures: ArrayList<String>): Boolean = try {
         openRedirected()
-        recovery = TapRecovery(AudioMethod.OFFICIAL, redirectSupported = true, directSupported = true)
+        recovery = recoveryAfterForcedRedirection(method)
         recovery.opened(TapBackend.REDIRECTION)
         backendFailures = failures.joinToString("; ")
         true

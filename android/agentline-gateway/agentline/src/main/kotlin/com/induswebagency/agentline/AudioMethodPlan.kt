@@ -19,6 +19,12 @@ object AudioMethodPlan {
     const val BACKEND_REDIRECTION = "redirection"
     const val BACKEND_DIRECT = "direct"
 
+    fun name(method: Int) = when (method) {
+        REDIRECTION -> "redirection"
+        DIRECT -> "direct"
+        else -> "auto"
+    }
+
     fun order(method: Int, redirectSupported: Boolean, directSupported: Boolean): List<String> {
         if (method !in AUTO..DIRECT) throw IllegalArgumentException("unknown audio method $method")
         val preferRedirect = method == REDIRECTION || (method == AUTO && redirectSupported)
@@ -30,6 +36,85 @@ object AudioMethodPlan {
         return ranked.filter { backend ->
             (backend == BACKEND_REDIRECTION && redirectSupported) || (backend == BACKEND_DIRECT && directSupported)
         }
+    }
+
+    /**
+     * Where this call's audio open must run.
+     *
+     * The app process can hold direct-capture grants while still lacking call redirection.
+     * Health `redirect_audio` is the helper's grant. An automatic or redirection choice on
+     * Android 13+ has to open in the process that can actually redirect, or the tap builds
+     * a direct-only plan and the log only ever says `legacy:`.
+     */
+    data class AudioRouteFacts(
+        val helperRedirect: Boolean = false,
+        val inProcessAvailable: Boolean = false,
+        val inProcessRedirect: Boolean = false,
+        val pstnInterceptable: Boolean? = null,
+        val manageOngoingCalls: Boolean? = null,
+        val companionOverride: Boolean? = null,
+    )
+
+    data class AudioRoute(
+        val useInProcess: Boolean,
+        val openMethod: Int,
+        val attempts: List<String>,
+        /** Set when redirection was requested and neither process can attempt it. */
+        val blocker: String? = null,
+    )
+
+    fun route(selected: Int, sdk: Int, facts: AudioRouteFacts): AudioRoute {
+        if (selected !in AUTO..DIRECT) throw IllegalArgumentException("unknown audio method $selected")
+        val redirectPossible = facts.helperRedirect || facts.inProcessRedirect
+        val wantsRedirect = selected == REDIRECTION || (selected == AUTO && sdk >= 33 && redirectPossible)
+        if (selected == REDIRECTION && !redirectPossible) {
+            return AudioRoute(useInProcess = false, openMethod = REDIRECTION, attempts = emptyList(),
+                blocker = redirectionBlocked("CALL_AUDIO_INTERCEPTION unavailable", facts))
+        }
+        val useInProcess = when {
+            wantsRedirect && facts.inProcessRedirect -> true
+            wantsRedirect -> false
+            else -> facts.inProcessAvailable
+        }
+        val redirectSupported = if (useInProcess) facts.inProcessRedirect else facts.helperRedirect || wantsRedirect
+        return AudioRoute(useInProcess, selected,
+            order(selected, redirectSupported = redirectSupported, directSupported = true))
+    }
+
+    /** True when this failure means redirection was not possible, so direct must not hide it. */
+    fun redirectionRequirementMissed(message: String?): Boolean {
+        val text = message.orEmpty()
+        return text.contains("PSTN audio interception unavailable") ||
+            text.contains("CALL_AUDIO_INTERCEPTION") ||
+            text.contains("call redirection API unavailable") ||
+            text.contains("Call redirection was not opened")
+    }
+
+    /** Names only the requirements that are actually false, plus what to tap. */
+    fun redirectionBlocked(detail: String, facts: AudioRouteFacts = AudioRouteFacts()): String {
+        val parts = mutableListOf("Call redirection was not opened. $detail")
+        if (facts.pstnInterceptable == false || detail.contains("PSTN") || detail.contains("pstn_interceptable")) {
+            parts += "pstn_interceptable=false. Turn off Wi-Fi calling and place the call on the mobile network. Redirection applies only while that mobile call is up."
+        }
+        if (facts.manageOngoingCalls == false) {
+            parts += "manage_ongoing_calls=false. Tap Re-run setup. That sets the MANAGE_ONGOING_CALLS app op to allow."
+        }
+        if (facts.companionOverride == false) {
+            parts += "companion_override=false. Alongside-dialer mode needs Re-run setup, which adds this app as a call companion. Default dialer mode does not use the companion override."
+        }
+        if (detail.contains("CALL_AUDIO_INTERCEPTION") || detail.contains("redirection API")) {
+            parts += "The helper needs android.permission.CALL_AUDIO_INTERCEPTION. Tap Re-run setup."
+        }
+        return parts.joinToString(" ")
+    }
+
+    /** Sentences for the phone screen when the saved method wants redirection. */
+    fun redirectionGaps(facts: AudioRouteFacts): List<String> {
+        val gaps = mutableListOf<String>()
+        if (facts.pstnInterceptable == false) gaps += "pstn_interceptable=false. Turn off Wi-Fi calling and use the mobile network. An idle report can read false until a mobile call is up."
+        if (facts.manageOngoingCalls == false) gaps += "manage_ongoing_calls=false. Tap Re-run setup so the helper allows the MANAGE_ONGOING_CALLS app op."
+        if (facts.companionOverride == false) gaps += "companion_override=false. Alongside dialer needs Re-run setup to add this app as a call companion. Default dialer mode does not use it."
+        return gaps
     }
 
     /** Invite provisioning keeps a method only when the user chose it. Otherwise automatic. */

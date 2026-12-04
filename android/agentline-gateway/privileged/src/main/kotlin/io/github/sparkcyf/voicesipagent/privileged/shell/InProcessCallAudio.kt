@@ -22,6 +22,9 @@ class InProcessCallAudio(private val ctx: Context) {
 
     fun isAvailable(): Boolean = available(ctx)
 
+    /** True only when this process itself holds call-redirection grants. The helper often does when the app does not. */
+    fun canRedirect(): Boolean = runCatching { AudioCapabilities.inspect(ctx).redirect }.getOrDefault(false)
+
     val isOpen: Boolean @Synchronized get() = tap?.isOpen == true
 
     /** Opens the tap and returns the app's end of the PCM socket pair. */

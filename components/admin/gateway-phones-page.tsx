@@ -52,6 +52,10 @@ type GatewayPhoneHealth = {
     sims?: { slot: number; carrier: string }[];
     audioMethod?: string | null;
     audioFailure?: string | null;
+    audioSetting?: string | null;
+    manageOngoingCalls?: boolean | null;
+    companionOverride?: boolean | null;
+    pstnInterceptable?: boolean | null;
     logs?: string[];
   } | null;
   history: { reportedAt: string; summary: HealthSummary }[];
@@ -613,8 +617,12 @@ export function GatewayPhonesPage() {
                 <div><dt>Ignoring battery optimizations</dt><dd>{stateLabel(healthData.latest.ignoringBatteryOptimizations)}</dd></div>
                 <div><dt>Power save</dt><dd>{stateLabel(healthData.latest.powerSave)}</dd></div>
                 <div className="gateway-health-wide"><dt>SIM</dt><dd>{healthData.latest.sims?.length ? healthData.latest.sims.map((sim) => `SIM ${sim.slot + 1}: ${sim.carrier || "Unknown carrier"}`).join(" · ") : "No SIM details reported"}</dd></div>
+                <div><dt>Saved audio method</dt><dd>{healthData.latest.audioSetting || "Not reported"}</dd></div>
                 <div><dt>Call audio</dt><dd>{healthData.latest.audioMethod || "Not reported"}</dd></div>
                 <div className="gateway-health-wide"><dt>Call audio failure</dt><dd>{healthData.latest.audioFailure || "None reported"}</dd></div>
+                <div><dt>pstn_interceptable</dt><dd>{stateLabel(healthData.latest.pstnInterceptable)}</dd></div>
+                <div><dt>manage_ongoing_calls</dt><dd>{stateLabel(healthData.latest.manageOngoingCalls)}</dd></div>
+                <div><dt>companion_override</dt><dd>{stateLabel(healthData.latest.companionOverride)}</dd></div>
               </dl>
             </section>
 
