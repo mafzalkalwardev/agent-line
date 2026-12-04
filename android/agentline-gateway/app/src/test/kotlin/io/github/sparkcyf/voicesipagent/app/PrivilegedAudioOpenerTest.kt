@@ -387,6 +387,7 @@ class PrivilegedAudioOpenerTest {
         report(CallAudioStatus(active = true, backend = "redirection-manual"))
         val handle = opener(mute = false, sdk = 33).open {}
         verify(service).setLocalOutputMuted(true)
+        assertTrue(handle.keepsMicrophoneLive)
         handle.close()
     }
 
@@ -394,6 +395,7 @@ class PrivilegedAudioOpenerTest {
         report(CallAudioStatus(active = true, backend = "direct"))
         val handle = opener(mute = false, sdk = 33).open {}
         verify(service, never()).setLocalOutputMuted(true)
+        assertFalse(handle.keepsMicrophoneLive)
         handle.close()
     }
 

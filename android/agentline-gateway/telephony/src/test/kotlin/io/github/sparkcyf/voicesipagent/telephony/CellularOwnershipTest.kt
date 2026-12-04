@@ -40,6 +40,7 @@ class CellularOwnershipTest {
     private var openFailure = false
     private var openFailureMessage = "mode not settled"
     private var failHandleClose = false
+    private var redirectedTap = false
     private var earlyLoss = false
     private var opened: Handle? = null
     private var lost: ((String) -> Unit)? = null
@@ -58,7 +59,7 @@ class CellularOwnershipTest {
         override fun defaultAccount() = defaultSim
     }
 
-    private class Handle(private val failClose: Boolean) : CallAudioHandle {
+    private class Handle(private val failClose: Boolean, override val keepsMicrophoneLive: Boolean = false) : CallAudioHandle {
         override val port = mock(MediaPort::class.java)
         var closes = 0
         override fun close() { closes++; if (failClose) error("close failed") }
@@ -81,7 +82,7 @@ class CellularOwnershipTest {
             lost = onLost
             if (earlyLoss) onLost("socket died during open")
             if (openFailure) error(openFailureMessage)
-            Handle(failHandleClose).also { opened = it }
+            Handle(failHandleClose, redirectedTap).also { opened = it }
         }, {}, main, Executor { audioTasks += it }, sims, { defaultSlot }, { inboundExcluded })
         endpoint.setReadiness(true, "ready")
         endpoint.setIncomingCallHandler { leg = it as CellularLeg }
@@ -181,6 +182,26 @@ class CellularOwnershipTest {
         verify(call, never()).answer(anyInt())
         verify(call, never()).disconnect()
         verify(service, never()).setMuted(anyBoolean())
+    }
+
+    @Test fun redirectedTapReleasesTelecomMicMuteOnceAudioIsUp() {
+        redirectedTap = true
+        active()
+        verify(service).setMuted(true)
+        open()
+        assertNotNull(leg.media)
+        verify(service).setMuted(false)
+        leg.hangup(HangupCause.NORMAL)
+        drainMain()
+        verify(service, times(1)).setMuted(false) // stop must not unmute twice
+    }
+
+    @Test fun directTapKeepsTelecomMicMuteWhileAudioIsUp() {
+        active()
+        open()
+        assertNotNull(leg.media)
+        verify(service).setMuted(true)
+        verify(service, never()).setMuted(false)
     }
 
     @Test fun hangupCancelsQueuedOpenBeforeTelecomDisconnects() {
