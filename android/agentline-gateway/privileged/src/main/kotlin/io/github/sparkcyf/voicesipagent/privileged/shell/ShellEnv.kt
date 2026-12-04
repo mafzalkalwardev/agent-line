@@ -85,15 +85,20 @@ internal object ShellEnv {
         return c.newInstance(ctx)
     }
 
-    fun isPstnCallAudioInterceptable(): Boolean? = try {
+    data class PstnInterceptProbe(val value: Boolean?, val error: String?)
+
+    /** Distinguishes a false answer from a missing or throwing API. */
+    fun probePstnCallAudioInterceptable(): PstnInterceptProbe = try {
         val b = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
             .invoke(null, "audio") as IBinder
         val svc = Class.forName("android.media.IAudioService\$Stub").getMethod("asInterface", IBinder::class.java)
             .invoke(null, b)
-        svc.javaClass.getMethod("isPstnCallAudioInterceptable").invoke(svc) as Boolean
+        PstnInterceptProbe(svc.javaClass.getMethod("isPstnCallAudioInterceptable").invoke(svc) as Boolean, null)
     } catch (t: Throwable) {
-        null
+        PstnInterceptProbe(null, "${t.javaClass.simpleName}: ${t.message}")
     }
+
+    fun isPstnCallAudioInterceptable(): Boolean? = probePstnCallAudioInterceptable().value
 
     data class Result(val exit: Int, val out: String)
 

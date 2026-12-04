@@ -16,6 +16,8 @@ object AudioOpenRetry {
     /** True only for one more try of the same method. Telephony-output failures never qualify. */
     fun sameMethodRetry(message: String?, priorFailures: Int): Boolean {
         if (telephonyOutputUnavailable(message)) return false
+        val text = message.orEmpty()
+        if (text.contains("official:") || text.contains("redirection")) return false
         return priorFailures < 1
     }
 

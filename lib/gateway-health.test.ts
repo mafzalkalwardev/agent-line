@@ -91,6 +91,14 @@ describe("gateway health reports", () => {
       sipRegistered: true,
       shizuku: "CONNECTED",
       capture: true,
+      redirectionBlocked: true,
+      pstnInterceptable: false,
+      manageOngoingCalls: false,
+    })).toBe("call_audio");
+    expect(summarizeHealthReport({
+      sipRegistered: true,
+      shizuku: "CONNECTED",
+      capture: true,
       audioMethod: "direct",
       audioFailure: "legacy: IllegalStateException: TYPE_TELEPHONY output unavailable",
     })).toBe("call_audio");

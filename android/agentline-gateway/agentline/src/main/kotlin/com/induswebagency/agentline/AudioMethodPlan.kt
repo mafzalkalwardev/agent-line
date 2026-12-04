@@ -118,8 +118,19 @@ object AudioMethodPlan {
     }
 
     /** Invite provisioning keeps a method only when the user chose it. Otherwise automatic. */
-    fun forProvision(current: Int, explicit: Boolean): Int =
-        if (explicit && current in AUTO..DIRECT) current else AUTO
+    fun forProvision(current: Int, explicit: Boolean, chosen: Boolean = false): Int =
+        if ((chosen || explicit) && current in AUTO..DIRECT) current else AUTO
+
+    /** How to log isPstnCallAudioInterceptable without treating a false answer as a reason to skip the open. */
+    fun pstnProbeText(value: Boolean?, error: String?): String = when {
+        !error.isNullOrBlank() -> "isPstnCallAudioInterceptable threw: $error"
+        value == false -> "isPstnCallAudioInterceptable returned false"
+        value == true -> "isPstnCallAudioInterceptable returned true"
+        else -> "isPstnCallAudioInterceptable unavailable"
+    }
+
+    /** A false or throwing probe is not a reason to skip building redirection. */
+    fun abortRedirectionBeforeOpen(value: Boolean?, error: String?): Boolean = false
 
     /**
      * Invite provisioning used to force direct. 1.0.7 then marked every saved direct method as

@@ -41,6 +41,22 @@ class AudioMethodPlanTest {
         )
     }
 
+    @Test fun aFalsePstnProbeDoesNotSkipBuildingRedirection() {
+        assertEquals(false, AudioMethodPlan.abortRedirectionBeforeOpen(false, null))
+        assertEquals(false, AudioMethodPlan.abortRedirectionBeforeOpen(null, "NoSuchMethodException: isPstnCallAudioInterceptable"))
+        assertEquals("isPstnCallAudioInterceptable returned false", AudioMethodPlan.pstnProbeText(false, null))
+        assertEquals(
+            "isPstnCallAudioInterceptable threw: NoSuchMethodException: missing",
+            AudioMethodPlan.pstnProbeText(null, "NoSuchMethodException: missing"),
+        )
+    }
+
+    @Test fun aUserChosenMethodSurvivesProvisioning() {
+        assertEquals(AudioMethodPlan.AUTO, AudioMethodPlan.forProvision(AudioMethodPlan.AUTO, explicit = true, chosen = true))
+        assertEquals(AudioMethodPlan.REDIRECTION, AudioMethodPlan.forProvision(AudioMethodPlan.REDIRECTION, explicit = true, chosen = true))
+        assertEquals(AudioMethodPlan.DIRECT, AudioMethodPlan.forProvision(AudioMethodPlan.DIRECT, explicit = false, chosen = true))
+    }
+
     @Test fun provisioningKeepsOnlyAnExplicitChoice() {
         assertEquals(AudioMethodPlan.AUTO, AudioMethodPlan.forProvision(AudioMethodPlan.DIRECT, explicit = false))
         assertEquals(AudioMethodPlan.AUTO, AudioMethodPlan.forProvision(AudioMethodPlan.AUTO, explicit = false))

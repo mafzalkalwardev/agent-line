@@ -114,6 +114,7 @@ export function summarizeHealthReport(report: Record<string, unknown>): HealthSu
   const step = typeof report.shizukuStep === "string" ? report.shizukuStep.trim() : "";
   const capture = report.capture === true;
   if (!capture || shizuku !== "CONNECTED" || SHIZUKU_STEP_ERRORS.has(step)) return "capture_degraded";
+  if (report.redirectionBlocked === true) return "call_audio";
   if (audioFailureText(report)) return "call_audio";
   return "ok";
 }
@@ -174,7 +175,12 @@ export function healthReportReasons(report: Record<string, unknown> | null): str
     lines.push(`Last call audio method: ${audioMethod}.`);
   }
   const setting = typeof report.audioSetting === "string" ? report.audioSetting.trim() : "";
-  if (setting === "redirection" || setting === "auto") {
+  if (report.redirectionBlocked === true) {
+    lines.push("Call redirection is blocked. redirect_audio is not reported as available.");
+  }
+  const probe = typeof report.pstnProbe === "string" ? report.pstnProbe.trim() : "";
+  if (probe) lines.push(probe);
+  if (setting === "redirection" || setting === "auto" || report.redirectionBlocked === true) {
     const gaps = redirectionGapSentences(report);
     if (gaps.length) lines.push(gaps.join(" "));
   }

@@ -43,7 +43,9 @@ class AudioOpenRetryTest {
 
     @Test fun redirectionFailureDoesNotLoop() {
         val message = "official: IllegalStateException: PSTN audio interception unavailable"
+        assertFalse(AudioOpenRetry.sameMethodRetry(message, priorFailures = 0))
         assertFalse(AudioOpenRetry.sameMethodRetry(message, priorFailures = 1))
+        assertNull(AudioOpenRetry.fallbackMethod(AudioOpenRetry.REDIRECTION, message, priorFailures = 0))
         assertNull(AudioOpenRetry.fallbackMethod(AudioOpenRetry.REDIRECTION, message, priorFailures = 1))
     }
 }

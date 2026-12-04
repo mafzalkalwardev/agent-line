@@ -215,7 +215,13 @@ internal class CallAudioTap(
     // sees the APK permissions, which are deliberately not used for privileged audio.
     @SuppressLint("MissingPermission")
     private fun openRedirected() {
-        check(ShellEnv.isPstnCallAudioInterceptable() != false) { "PSTN audio interception unavailable" }
+        val probe = ShellEnv.probePstnCallAudioInterceptable()
+        val permission = ShellEnv.hasPermission("android.permission.CALL_AUDIO_INTERCEPTION", ctx)
+        val probeText = AudioMethodPlan.pstnProbeText(probe.value, probe.error)
+        Log.i(TAG, "redirection open $probeText interceptionPermission=$permission")
+        // A false or missing probe is logged only. The builders below are the real attempt.
+        if (AudioMethodPlan.abortRedirectionBeforeOpen(probe.value, probe.error)) error(probeText)
+        val contextNote = "$probeText; interceptionPermission=$permission"
         // Helpers are usable only when their process-default attribution is valid. If Shizuku's
         // bootstrap uses the gateway package, use equivalent construction with the helper context.
         val helperFailure = runCatching {
@@ -260,11 +266,11 @@ internal class CallAudioTap(
             check(track.state == AudioTrack.STATE_INITIALIZED) { "PSTN track not initialized at $rate Hz" }
             usedMethod = "redirection-manual"
             Log.i(TAG, "redirected: record src=${record.audioSource} dev=${record.routedDevice?.type} " +
-                "track usage=${track.audioAttributes.usage}")
+                "track usage=${track.audioAttributes.usage} $contextNote")
         } catch (t: Throwable) {
             record.release()
             if (::track.isInitialized) track.release()
-            throw t
+            throw IllegalStateException("$contextNote; helper: ${describe(helperFailure)}; manual: ${describe(t)}", t)
         }
     }
 
