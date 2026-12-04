@@ -636,6 +636,7 @@ export function Desk() {
         pbx={pbx}
         trunkMode={trunkMode}
         shopPhoneRegistered={shopPhoneRegistered}
+        gatewayLine={gatewayPhoneSlots.includes(me.simSlot ?? -1)}
       />
 
       <motion.section
@@ -872,7 +873,7 @@ export function Desk() {
                 number={call.remoteNumber}
                 duration={formatTalk(talkSeconds(call.startedAt, call.endedAt, now))}
                 time={formatFriendlyDateTime(call.startedAt, now)}
-                badge={<CallResultBadge disposition={call.disposition} endedAt={call.endedAt} />}
+                badge={<CallResultBadge disposition={call.disposition} endedAt={call.endedAt} callStatus={call.callStatus} />}
               />
             ))}
           </>
@@ -900,7 +901,7 @@ export function Desk() {
                 number={call.customer?.name || call.remoteNumber}
                 duration={formatTalk(talkSeconds(call.startedAt, call.endedAt, now))}
                 time={formatFriendlyDateTime(call.startedAt, now)}
-                badge={<CallResultBadge disposition={call.disposition} endedAt={call.endedAt} />}
+                badge={<CallResultBadge disposition={call.disposition} endedAt={call.endedAt} callStatus={call.callStatus} />}
                 onClick={() => setDigits(call.remoteNumber.replace(/\s/g, ""))}
               />
             ))}

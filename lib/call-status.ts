@@ -35,6 +35,24 @@ export interface FinishedCallInput {
   signal?: string | null;
   elapsedMs: number;
   hangupCause?: string | null;
+  /** Asterisk Hangup Cause-txt, or a SIP reason such as "487 Request Terminated". */
+  causeText?: string | null;
+  /** Dial() status when the leg was a Dial, including CANCEL. */
+  dialStatus?: string | null;
+}
+
+/** Caller hung up before answer: SIP CANCEL/487, or a normal clear (16/0) from the gateway leg. */
+export function isCallerCancel(input: FinishedCallInput): boolean {
+  if (input.answeredAt || input.signal === "answered") return false;
+  const dial = (input.dialStatus ?? "").trim().toUpperCase();
+  if (dial === "CANCEL") return true;
+  const text = `${input.causeText ?? ""} ${input.hangupCause ?? ""}`.toLowerCase();
+  if (text.includes("487") || text.includes("request terminated") || text.includes("cancel")) return true;
+  const cause = (input.hangupCause ?? "").trim();
+  if (input.direction === "inbound" && (cause === "16" || cause === "0") && input.elapsedMs < INBOUND_CANCEL_BEFORE_MS) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -50,8 +68,9 @@ export function resolveFinishedCall(input: FinishedCallInput): { disposition: st
     const chosen = WRAP_UP.has(requested) ? requested : WRAP_UP.has(stored) ? stored : "answered";
     return { disposition: chosen, callStatus: "answered" };
   }
+  if (isCallerCancel(input)) return { disposition: stored || "no_answer", callStatus: "cancelled" };
   if (input.signal === "busy") return { disposition: stored || "no_answer", callStatus: "busy" };
-  if (input.signal === "unreachable") return { disposition: stored || null, callStatus: "failed" };
+  if (input.signal === "unreachable") return { disposition: stored || "no_answer", callStatus: "failed" };
   if (input.signal === "no_answer") return { disposition: stored || "no_answer", callStatus: "no_answer" };
   if (requested === "callback" || requested === "order_confirmed" || requested === "answered") {
     return { disposition: requested, callStatus: "answered" };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseNumber } from "./numbers";
+import { inboundCallerDigits, parseNumber } from "./numbers";
 
 describe("parseNumber", () => {
   it("stores a Pakistani number as +92 and dials it with a leading 0", () => {
@@ -25,6 +25,13 @@ describe("parseNumber", () => {
       expect(parsed.gateway).toBe(code);
       expect(parsed.needsConfirm).toBe(false);
     }
+  });
+
+  it("keeps a cellular caller and drops a gateway SIP username", () => {
+    expect(inboundCallerDigits("03113980246")).toBe("03113980246");
+    expect(inboundCallerDigits("<sip:03113980246@agentline.example>")).toBe("03113980246");
+    expect(inboundCallerDigits("gw02")).toBe("");
+    expect(parseNumber(inboundCallerDigits("03113980246")).stored).toBe("+923113980246");
   });
 
   it("asks before dialing an international 00 number", () => {

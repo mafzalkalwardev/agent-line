@@ -119,6 +119,7 @@ function mergeCall(previous: CallRecord | undefined, next: CallRecord): CallReco
     ...next,
     endedAt: previous.endedAt,
     disposition: next.disposition ?? previous.disposition,
+    callStatus: next.callStatus ?? previous.callStatus,
     note: next.note || previous.note,
   };
 }

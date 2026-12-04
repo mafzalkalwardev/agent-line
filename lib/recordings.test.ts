@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { RECORDING_WARN_USAGE_BYTES, asteriskCanWriteDir, asteriskIdsFromPasswd, mixMonitorAction, pickRecordingFile, recordingDiskWarning, recordingLookupPaths, recordingNoticePresent, recordingNoticeWarning, recordingWriteWarning } from "./recordings";
+import { RECORDING_WARN_USAGE_BYTES, asteriskAclAllowsWrite, asteriskCanWriteDir, asteriskIdsFromPasswd, mixMonitorAction, pickRecordingFile, recordingDiskWarning, recordingLookupPaths, recordingNoticePresent, recordingNoticeWarning, recordingWriteWarning } from "./recordings";
 import { renderRecordingNotice } from "./asterisk-files";
 
 describe("recording disk warning", () => {
@@ -41,6 +41,28 @@ describe("recording disk warning", () => {
       gid: 120,
       asteriskUid: 115,
       asteriskGid: 120,
+    })).toBeNull();
+    const acl = "user::rwx\nuser:asterisk:rwx\ngroup::r-x\nother::r-x\n";
+    expect(asteriskAclAllowsWrite(acl)).toBe(true);
+    expect(recordingWriteWarning({
+      dir: "/opt/agent-line/data/recordings",
+      exists: true,
+      mode: 0o755,
+      uid: 1000,
+      gid: 1000,
+      asteriskUid: 115,
+      asteriskGid: 120,
+      aclText: acl,
+    })).toBeNull();
+    expect(recordingWriteWarning({
+      dir: "/opt/agent-line/data/recordings",
+      exists: true,
+      mode: 0o755,
+      uid: 1000,
+      gid: 1000,
+      asteriskUid: 115,
+      asteriskGid: 120,
+      recentSuccess: true,
     })).toBeNull();
   });
 

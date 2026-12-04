@@ -14,6 +14,15 @@ const empty: ParsedNumber = {
   needsConfirm: false,
 };
 
+/** Digits of a cellular caller. SIP usernames such as gw02 are not a phone number. */
+export function inboundCallerDigits(raw: string | undefined): string {
+  const value = (raw ?? "").trim();
+  if (!value || /^gw\d{2}$/i.test(value) || value.toLowerCase() === "infinix") return "";
+  const digits = value.replace(/\D/g, "");
+  if (digits.length >= 7 && digits.length <= 15) return digits;
+  return "";
+}
+
 export function parseNumber(input: string): ParsedNumber {
   const compact = input.trim().replace(/[\s().-]/g, "");
   if (!compact) return empty;

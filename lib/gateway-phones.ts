@@ -205,6 +205,7 @@ context=from-gw
 aors=${account.username}
 auth=${account.username}-auth
 identify_by=username
+trust_id_inbound=yes
 disallow=all
 allow=ulaw,alaw
 ${account.transport === "tls" ? "media_encryption=sdes\nmedia_encryption_optimistic=yes\n" : ""}dtmf_mode=rfc4733

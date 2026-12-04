@@ -13,6 +13,7 @@ export function LineRack({
   pbx,
   trunkMode,
   shopPhoneRegistered,
+  gatewayLine = false,
 }: {
   channels: Channel[];
   mySlot: number | null;
@@ -21,6 +22,8 @@ export function LineRack({
   pbx: PbxState;
   trunkMode?: string | null;
   shopPhoneRegistered?: boolean | null;
+  /** This agent's line is a gateway phone, so the Infinix shop-phone status does not apply. */
+  gatewayLine?: boolean;
 }) {
   const [showAll, setShowAll] = useState(false);
   const configured = useMemo(() => channels.filter((c) => c.e164), [channels]);
@@ -68,8 +71,8 @@ export function LineRack({
         <span>
           {stream === "live" ? "Live updates on" : stream === "connecting" ? "Connecting…" : "Reconnecting…"}
           {pbx === "down" ? " · PBX offline" : ""}
-          {trunkMode === "infinix" && shopPhoneRegistered === false ? " · Shop phone offline" : ""}
-          {trunkMode === "infinix" && shopPhoneRegistered === true ? " · Shop phone on network" : ""}
+          {!gatewayLine && trunkMode === "infinix" && shopPhoneRegistered === false ? " · Shop phone offline" : ""}
+          {!gatewayLine && trunkMode === "infinix" && shopPhoneRegistered === true ? " · Shop phone on network" : ""}
         </span>
       </p>
     </aside>
