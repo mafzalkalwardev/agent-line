@@ -41,6 +41,11 @@ export function IconHistory() {
     <svg {...common}><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></svg>
   );
 }
+export function IconAudit() {
+  return (
+    <svg {...common}><path d="M6 4h9l3 3v13H6z" /><path d="M9 11h6M9 15h6" /></svg>
+  );
+}
 export function IconCustomers() {
   return (
     <svg {...common}><path d="M4 6h16M4 12h10M4 18h14" /></svg>

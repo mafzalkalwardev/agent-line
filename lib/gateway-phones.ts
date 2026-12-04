@@ -383,6 +383,20 @@ export class GatewayPhoneBook {
     return this.rows().filter((row) => row.enabled).map((row) => row.slot);
   }
 
+  /** Every gateway phone row, including a disabled phone. */
+  knownSlots(): number[] {
+    return (this.db.prepare("SELECT slot FROM gateway_phones ORDER BY slot").all() as { slot: number }[]).map(
+      (row) => row.slot,
+    );
+  }
+
+  identity(slot: number): { slot: number; username: string } | undefined {
+    const target = assertGatewaySlot(slot);
+    return this.db.prepare("SELECT slot, username FROM gateway_phones WHERE slot = ?").get(target) as
+      | { slot: number; username: string }
+      | undefined;
+  }
+
   accounts(): GatewayPhoneAccount[] {
     return this.rows()
       .filter((row) => row.enabled)

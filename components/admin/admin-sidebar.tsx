@@ -9,6 +9,7 @@ import {
   IconConnection,
   IconCustomers,
   IconHistory,
+  IconAudit,
   IconOverview,
   IconDesk,
   IconReports,
@@ -27,6 +28,7 @@ const links = [
   { href: "/admin/reports", label: "Reports", Icon: IconReports },
   { href: "/admin/desk", label: "Desk time", Icon: IconDesk },
   { href: "/admin/call-history", label: "Call history", Icon: IconHistory },
+  { href: "/admin/audit", label: "Audit", Icon: IconAudit },
   { href: "/admin/customers", label: "Customers", Icon: IconCustomers },
 ];
 

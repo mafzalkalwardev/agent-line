@@ -79,6 +79,18 @@ describe("gateway health reports", () => {
       sipRegistered: true,
       shizuku: "CONNECTED",
       capture: true,
+      shizukuStep: "userservice_exit",
+    })).toBe("capture_degraded");
+    expect(summarizeHealthReport({
+      sipRegistered: true,
+      shizuku: "CONNECTED",
+      capture: true,
+      audioFailure: "legacy: IllegalStateException: TYPE_TELEPHONY output unavailable",
+    })).not.toBe("ok");
+    expect(summarizeHealthReport({
+      sipRegistered: true,
+      shizuku: "CONNECTED",
+      capture: true,
       audioMethod: "direct",
       audioFailure: "legacy: IllegalStateException: TYPE_TELEPHONY output unavailable",
     })).toBe("call_audio");

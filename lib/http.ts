@@ -249,6 +249,10 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
         }),
       );
     }
+    if (path === "admin/audit" && method === "GET") {
+      requireAdmin(user);
+      return json({ entries: runtime.auditEntries(100) });
+    }
     if (path === "admin/agents" && method === "GET") {
       requireAdmin(user);
       return json({
@@ -258,6 +262,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
           .all()
           .filter((row) => row.role === "agent")
           .map((row) => runtime.present(row)),
+        gatewaySlots: runtime.gatewayPhones().knownSlots(),
       });
     }
     if (path === "admin/agents" && method === "POST") {
@@ -270,7 +275,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
             displayName: str(body, "displayName") || str(body, "username"),
             password: str(body, "password"),
             simSlot: typeof body.simSlot === "number" ? body.simSlot : null,
-          }),
+          }, actorOf(user)),
         },
         201,
       );
@@ -294,11 +299,11 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       const body = await readJson(request);
       const simSlot = body.simSlot === null ? null : typeof body.simSlot === "number" ? body.simSlot : NaN;
       if (simSlot !== null && !Number.isInteger(simSlot)) throw new HttpError(400, "invalid", "Choose a SIM or clear the number.");
-      return json({ agent: runtime.assignSim(Number(agentMatch[1]), simSlot) });
+      return json({ agent: runtime.assignSim(Number(agentMatch[1]), simSlot, actorOf(user)) });
     }
     if (agentMatch && method === "DELETE") {
       requireAdmin(user);
-      runtime.deleteAgent(Number(agentMatch[1]));
+      runtime.deleteAgent(Number(agentMatch[1]), actorOf(user));
       return json({ ok: true });
     }
     if (path === "admin/sims" && method === "GET") {
@@ -331,7 +336,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       const slot = num(body, "slot");
       if (!slot) throw new HttpError(400, "invalid", "Choose a line from 1 to 10.");
       try {
-        return json(runtime.createGatewayPhone(slot, str(body, "transport") || "tls"), 201);
+        return json(runtime.createGatewayPhone(slot, str(body, "transport") || "tls", actorOf(user)), 201);
       } catch (error) {
         return gatewayPhoneFailure(error, "That line cannot be created.");
       }
@@ -349,7 +354,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
           host: target.host,
           port: target.port,
           httpsPort: target.httpsPort,
-        }), 201);
+        }, actorOf(user)), 201);
       } catch (error) {
         return gatewayPhoneFailure(error, "That line cannot be provisioned.");
       }
@@ -361,7 +366,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       const simSlot = num(body, "outboundSimSlot");
       if (simSlot !== 0 && simSlot !== 1) throw new HttpError(400, "invalid", "Choose SIM 1 or SIM 2.");
       try {
-        return json(runtime.setGatewayOutboundSim(Number(gatewayPhoneOutboundSim[1]), simSlot));
+        return json(runtime.setGatewayOutboundSim(Number(gatewayPhoneOutboundSim[1]), simSlot, actorOf(user)));
       } catch (error) {
         return gatewayPhoneFailure(error, "That outbound SIM cannot be saved.");
       }
@@ -374,7 +379,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       const transport = str(body, "transport");
       try {
         const target = gatewayTarget(request, transport);
-        const changed = runtime.setGatewayPhoneTransport(slot, transport, target);
+        const changed = runtime.setGatewayPhoneTransport(slot, transport, target, actorOf(user));
         const origin = portalOrigin(request);
         return json({
           phone: changed.phone,
@@ -392,7 +397,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
     if (gatewayPhonePassword && method === "POST") {
       requireAdmin(user);
       try {
-        return json(runtime.rotateGatewayPhone(Number(gatewayPhonePassword[1])));
+        return json(runtime.rotateGatewayPhone(Number(gatewayPhonePassword[1]), actorOf(user)));
       } catch (error) {
         return gatewayPhoneFailure(error, "That password cannot be rotated.");
       }
@@ -403,7 +408,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       try {
         const slot = Number(gatewayPhoneInvite[1]);
         const target = gatewayTarget(request, runtime.gatewayPhoneTransport(slot));
-        const created = runtime.createGatewayInvite(slot, target);
+        const created = runtime.createGatewayInvite(slot, target, actorOf(user));
         const origin = portalOrigin(request);
         return json({
           slot: created.slot,
@@ -428,7 +433,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
     if (gatewayPhoneDisable && method === "POST") {
       requireAdmin(user);
       try {
-        return json(runtime.setGatewayPhoneEnabled(Number(gatewayPhoneDisable[1]), false));
+        return json(runtime.setGatewayPhoneEnabled(Number(gatewayPhoneDisable[1]), false, actorOf(user)));
       } catch (error) {
         return gatewayPhoneFailure(error, "That line cannot be disabled.");
       }
@@ -437,7 +442,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
     if (gatewayPhoneEnable && method === "POST") {
       requireAdmin(user);
       try {
-        return json(runtime.setGatewayPhoneEnabled(Number(gatewayPhoneEnable[1]), true));
+        return json(runtime.setGatewayPhoneEnabled(Number(gatewayPhoneEnable[1]), true, actorOf(user)));
       } catch (error) {
         return gatewayPhoneFailure(error, "That line cannot be enabled.");
       }
@@ -465,7 +470,7 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
     if (gatewayPhoneRemove && method === "DELETE") {
       requireAdmin(user);
       try {
-        return json(runtime.removeGatewayPhone(Number(gatewayPhoneRemove[1])));
+        return json(runtime.removeGatewayPhone(Number(gatewayPhoneRemove[1]), actorOf(user)));
       } catch (error) {
         return gatewayPhoneFailure(error, "That line cannot be removed.");
       }
@@ -584,6 +589,10 @@ function gatewayPhoneFailure(error: unknown, fallback: string): Response {
   if (error instanceof HttpError) return json({ error: error.code, message: error.message }, error.status);
   console.error(fallback);
   return json({ error: "invalid", message: fallback }, 400);
+}
+
+function actorOf(user: UserRow): { id: number; username: string } {
+  return { id: user.id, username: user.username };
 }
 
 function requireAdmin(user: UserRow): void {

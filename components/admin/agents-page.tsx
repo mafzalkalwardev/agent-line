@@ -8,6 +8,7 @@ const blankAgent = { username: "", displayName: "", password: "", simSlot: "" };
 
 export function AgentsPage() {
   const [channels, setChannels] = useState<Channel[]>([]);
+  const [gatewaySlots, setGatewaySlots] = useState<number[]>([]);
   const [agents, setAgents] = useState<AgentUser[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [agentForm, setAgentForm] = useState(blankAgent);
@@ -22,9 +23,10 @@ export function AgentsPage() {
     try {
       const [lineData, agentData] = await Promise.all([
         api<{ channels: Channel[] }>("/api/admin/sims"),
-        api<{ agents: AgentUser[] }>("/api/admin/agents"),
+        api<{ agents: AgentUser[]; gatewaySlots?: number[] }>("/api/admin/agents"),
       ]);
       setChannels(lineData.channels);
+      setGatewaySlots(agentData.gatewaySlots ?? []);
       setAgents(agentData.agents);
     } finally {
       setLoading(false);
@@ -140,9 +142,10 @@ export function AgentsPage() {
                     <option value="">No line</option>
                     {channels.map((line) => {
                       const holder = agents.find((item) => item.simSlot === line.slot && item.id !== agent.id);
+                      const missingPhone = !gatewaySlots.includes(line.slot);
                       return (
-                        <option key={line.slot} value={line.slot} disabled={!line.e164}>
-                          {line.e164 || `Line ${line.slot}`}{holder ? ` · ${holder.displayName}` : ""}
+                        <option key={line.slot} value={line.slot} disabled={!line.e164 || missingPhone}>
+                          {line.e164 || `Line ${line.slot}`}{missingPhone ? " · no gateway phone" : ""}{holder ? ` · ${holder.displayName}` : ""}
                         </option>
                       );
                     })}
@@ -173,7 +176,9 @@ export function AgentsPage() {
                 <select value={agentForm.simSlot} onChange={(e) => setAgentForm({ ...agentForm, simSlot: e.target.value })}>
                   <option value="">Assign later</option>
                   {channels.map((line) => (
-                    <option key={line.slot} value={line.slot} disabled={!line.e164}>{line.e164 || `Line ${line.slot}`}</option>
+                    <option key={line.slot} value={line.slot} disabled={!line.e164 || !gatewaySlots.includes(line.slot)}>
+                      {line.e164 || `Line ${line.slot}`}{gatewaySlots.includes(line.slot) ? "" : " · no gateway phone"}
+                    </option>
                   ))}
                 </select>
               </label>

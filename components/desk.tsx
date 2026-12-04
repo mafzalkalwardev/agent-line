@@ -89,6 +89,7 @@ export function Desk() {
   const [trunkMode, setTrunkMode] = useState<string | null>(null);
   const [shopPhoneRegistered, setShopPhoneRegistered] = useState<boolean | null>(null);
   const [gatewayPhoneSlots, setGatewayPhoneSlots] = useState<number[]>([]);
+  const [phoneSlots, setPhoneSlots] = useState<number[] | null>(null);
   const [lineSignals, setLineSignals] = useState<Record<number, LineSignalState>>({});
   const actionLock = useRef(false);
   const lastDialCallId = useRef<number | null>(null);
@@ -118,6 +119,7 @@ export function Desk() {
       trunkMode?: string;
       shopPhoneRegistered?: boolean | null;
       gatewayPhoneSlots?: number[];
+      phoneSlots?: number[];
     }>(
       "/api/channels",
     )
@@ -127,6 +129,7 @@ export function Desk() {
         if (result.trunkMode) setTrunkMode(result.trunkMode);
         if (result.shopPhoneRegistered !== undefined) setShopPhoneRegistered(result.shopPhoneRegistered ?? null);
         if (result.gatewayPhoneSlots) setGatewayPhoneSlots(result.gatewayPhoneSlots);
+        if (result.phoneSlots) setPhoneSlots(result.phoneSlots);
         setBoardError("");
         setStream((current) => (current === "connecting" ? "live" : current));
       })
@@ -167,6 +170,7 @@ export function Desk() {
           trunkMode?: string;
           shopPhoneRegistered?: boolean | null;
           gatewayPhoneSlots?: number[];
+          phoneSlots?: number[];
           lineSignals?: LineSignal[];
         };
         if (payload.code === "signed_out_elsewhere" || payload.event === "signed_out") {
@@ -188,6 +192,7 @@ export function Desk() {
           if (payload.trunkMode) setTrunkMode(payload.trunkMode);
           if (payload.shopPhoneRegistered !== undefined) setShopPhoneRegistered(payload.shopPhoneRegistered ?? null);
           if (payload.gatewayPhoneSlots) setGatewayPhoneSlots(payload.gatewayPhoneSlots);
+          if (payload.phoneSlots) setPhoneSlots(payload.phoneSlots);
           if (fallbackTimer !== undefined) {
             window.clearInterval(fallbackTimer);
             fallbackTimer = undefined;
@@ -601,6 +606,19 @@ export function Desk() {
           <p>Manage agents, lines, and call reports from one place.</p>
           <Link className="primary button-link" href="/admin/overview">Open admin</Link>
           <Link href="/history">Review call history</Link>
+        </section>
+      </main>
+    );
+  }
+
+  if (me.simSlot && phoneSlots && !phoneSlots.includes(me.simSlot)) {
+    return (
+      <main className="desk admin-desk">
+        <section className="panel stack">
+          <h1 className="display">Your line isn't connected</h1>
+          <p>Line {me.simSlot} has no gateway phone, so a call would fail immediately. Ask an admin to add that phone or assign you a line that exists.</p>
+          <Link href="/history">View your call history</Link>
+          <Link href="/agent/reports">My call summary</Link>
         </section>
       </main>
     );

@@ -375,7 +375,7 @@ export function GatewayPhonesPage() {
     setPageError("");
     setNotice("");
     try {
-      await api<{ ok: true }>(`/api/admin/gateway-phones/${phone.slot}`, { method: "DELETE" });
+      const removed = await api<{ ok: true; unassigned?: string[] }>(`/api/admin/gateway-phones/${phone.slot}`, { method: "DELETE" });
       setPhones((current) => current.filter((item) => item.slot !== phone.slot));
       setInviteBySlot((current) => {
         const next = { ...current };
@@ -383,7 +383,10 @@ export function GatewayPhonesPage() {
         return next;
       });
       if (copiedInviteSlot === phone.slot) setCopiedInviteSlot(null);
-      setNotice(`Gateway phone on line ${phone.slot} deleted.`);
+      const names = removed.unassigned ?? [];
+      setNotice(names.length
+        ? `Gateway phone on line ${phone.slot} deleted. Unassigned: ${names.join(", ")}.`
+        : `Gateway phone on line ${phone.slot} deleted.`);
       setConfirmDelete(null);
     } catch (error) {
       setPageError(errorText(error, `Gateway phone on line ${phone.slot} could not be deleted.`));
@@ -696,7 +699,7 @@ export function GatewayPhonesPage() {
 
       {confirmDelete ? <Modal title="Delete gateway phone?" onClose={() => { if (busy !== `delete-${confirmDelete.slot}`) setConfirmDelete(null); }}>
         <div className="gateway-modal-body stack">
-          <p>Delete <strong>{confirmDelete.username}</strong> on line {confirmDelete.slot}? This removes its SIP account. The line will fall back to the laptop phone path.</p>
+          <p>Delete <strong>{confirmDelete.username}</strong> on line {confirmDelete.slot}? This removes its SIP account. Desk users assigned to this line are unassigned so their calls do not fail immediately.</p>
           {pageError ? <p className="error" role="alert">{pageError}</p> : null}
           <div className="gateway-modal-actions"><Button onClick={() => setConfirmDelete(null)} disabled={busy === `delete-${confirmDelete.slot}`}>Cancel</Button><Button variant="danger" onClick={() => void deletePhone()} disabled={busy === `delete-${confirmDelete.slot}`}>{busy === `delete-${confirmDelete.slot}` ? "Deleting…" : "Delete phone"}</Button></div>
         </div>

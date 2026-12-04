@@ -106,6 +106,22 @@ CREATE INDEX IF NOT EXISTS desk_segments_user_started ON desk_activity_segments(
 ALTER TABLE users ADD COLUMN active_session_id TEXT;
 `,
   },
+  {
+    id: "008_audit_log",
+    sql: `
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at TEXT NOT NULL,
+  actor_id INTEGER,
+  actor_username TEXT NOT NULL,
+  action TEXT NOT NULL,
+  subject_type TEXT NOT NULL,
+  subject_id TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS audit_log_created ON audit_log(created_at);
+`,
+  },
 ];
 
 export function runMigrations(sqlite: Database.Database): void {
