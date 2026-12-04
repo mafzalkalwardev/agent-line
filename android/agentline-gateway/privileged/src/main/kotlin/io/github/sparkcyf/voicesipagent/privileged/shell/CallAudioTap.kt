@@ -17,6 +17,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import io.github.sparkcyf.voicesipagent.privileged.AudioMethod
+import io.github.sparkcyf.voicesipagent.voice.AudioOpenRetry
 import io.github.sparkcyf.voicesipagent.voice.PcmFormat
 import java.io.FileDescriptor
 
@@ -136,11 +137,31 @@ internal class CallAudioTap(
                 if (failures.isNotEmpty()) backendFailures = failures.joinToString("; ")
                 return
             } catch (t: Throwable) {
-                failures += "${label(backend)}: ${describe(t)}"
+                val described = "${label(backend)}: ${describe(t)}"
+                failures += described
                 releaseAudio()
+                // Capability checks can exclude redirection in the app process while the helper
+                // still reports redirect_audio. A missing telephony output is that case.
+                if (backend == TapBackend.DIRECT && AudioOpenRetry.telephonyOutputUnavailable(described) &&
+                    recovery.plan.none { it == TapBackend.REDIRECTION && recovery.plan.indexOf(it) > recovery.plan.indexOf(backend) }) {
+                    if (tryRedirection(failures)) return
+                }
             }
         }
         throw IllegalStateException(failures.joinToString("; "))
+    }
+
+    /** Opens redirection after direct failed, even when it was left out of the capability plan. */
+    private fun tryRedirection(failures: ArrayList<String>): Boolean = try {
+        openRedirected()
+        recovery = TapRecovery(AudioMethod.OFFICIAL, redirectSupported = true, directSupported = true)
+        recovery.opened(TapBackend.REDIRECTION)
+        backendFailures = failures.joinToString("; ")
+        true
+    } catch (t: Throwable) {
+        failures += "official: ${describe(t)}"
+        releaseAudio()
+        false
     }
 
     private fun openBackend(backend: TapBackend) {

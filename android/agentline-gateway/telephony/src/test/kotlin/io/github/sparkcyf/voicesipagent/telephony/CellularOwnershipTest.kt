@@ -38,6 +38,7 @@ class CellularOwnershipTest {
     private lateinit var call: Call
     private var openCount = 0
     private var openFailure = false
+    private var openFailureMessage = "mode not settled"
     private var failHandleClose = false
     private var earlyLoss = false
     private var opened: Handle? = null
@@ -79,7 +80,7 @@ class CellularOwnershipTest {
             openCount++
             lost = onLost
             if (earlyLoss) onLost("socket died during open")
-            if (openFailure) error("mode not settled")
+            if (openFailure) error(openFailureMessage)
             Handle(failHandleClose).also { opened = it }
         }, {}, main, Executor { audioTasks += it }, sims, { defaultSlot }, { inboundExcluded })
         endpoint.setReadiness(true, "ready")
@@ -431,11 +432,22 @@ class CellularOwnershipTest {
         verify(service).setMuted(false)
     }
 
+    @Test fun telephonyOutputFailureEndsWithoutRetryingDirect() {
+        openFailure = true
+        openFailureMessage = "legacy: IllegalStateException: TYPE_TELEPHONY output unavailable"
+        active(); open()
+        assertEquals(1, openCount)
+        assertTrue(delayedTasks.isEmpty())
+        assertEquals(LegState.ENDED, leg.state)
+        verify(call).disconnect()
+        verify(service).setMuted(false)
+    }
+
     @Test fun exhaustedRetriesEndCallAndRestoreMute() {
         openFailure = true
         active(); open()
-        repeat(4) { delayedTasks.removeFirst().run(); open() }
-        assertEquals(5, openCount)
+        delayedTasks.removeFirst().run(); open()
+        assertEquals(2, openCount)
         assertEquals(LegState.ENDED, leg.state)
         assertTrue(delayedTasks.isEmpty())
         verify(call).disconnect()

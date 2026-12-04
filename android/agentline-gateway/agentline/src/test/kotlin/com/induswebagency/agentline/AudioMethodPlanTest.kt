@@ -50,11 +50,25 @@ class AudioMethodPlanTest {
         assertTrue(runCatching { AudioMethodPlan.order(7, true, true) }.isFailure)
     }
 
-    @Test fun upgradeKeepsASavedDirectOrRedirectionChoice() {
-        assertEquals(true, AudioMethodPlan.explicitFromStored(AudioMethodPlan.DIRECT, markerPresent = false, markerValue = false))
-        assertEquals(true, AudioMethodPlan.explicitFromStored(AudioMethodPlan.REDIRECTION, markerPresent = false, markerValue = false))
-        assertEquals(false, AudioMethodPlan.explicitFromStored(AudioMethodPlan.AUTO, markerPresent = false, markerValue = false))
-        assertEquals(false, AudioMethodPlan.explicitFromStored(AudioMethodPlan.DIRECT, markerPresent = true, markerValue = false))
-        assertEquals(true, AudioMethodPlan.explicitFromStored(AudioMethodPlan.AUTO, markerPresent = true, markerValue = true))
+    @Test fun forcedDirectMigratesToAutomaticEvenWhen107MarkedItExplicit() {
+        val forced = AudioMethodPlan.migratedAudioMethod(AudioMethodPlan.DIRECT, userChose = false)
+        assertEquals(AudioMethodPlan.AUTO, forced.first)
+        assertEquals(false, forced.second)
+        val chosen = AudioMethodPlan.migratedAudioMethod(AudioMethodPlan.DIRECT, userChose = true)
+        assertEquals(AudioMethodPlan.DIRECT, chosen.first)
+        assertEquals(true, chosen.second)
+        val redirection = AudioMethodPlan.migratedAudioMethod(AudioMethodPlan.REDIRECTION, userChose = false)
+        assertEquals(AudioMethodPlan.REDIRECTION, redirection.first)
+        assertEquals(true, redirection.second)
+    }
+
+    @Test fun twoCallsThatFallBackPersistTheMethodThatWorked() {
+        val (once, firstSwitch) = AudioMethodPlan.noteWorkingFallback(
+            AudioMethodPlan.FailureStreak(), AudioMethodPlan.DIRECT, AudioMethodPlan.REDIRECTION,
+        )
+        assertEquals(null, firstSwitch)
+        assertEquals(1, once.count)
+        val (_, secondSwitch) = AudioMethodPlan.noteWorkingFallback(once, AudioMethodPlan.DIRECT, AudioMethodPlan.REDIRECTION)
+        assertEquals(AudioMethodPlan.REDIRECTION, secondSwitch)
     }
 }

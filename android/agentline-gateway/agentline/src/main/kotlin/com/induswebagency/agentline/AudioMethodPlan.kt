@@ -37,11 +37,30 @@ object AudioMethodPlan {
         if (explicit && current in AUTO..DIRECT) current else AUTO
 
     /**
-     * Older builds stored a chosen method without [markerPresent]. Provisioning only ever wrote
-     * direct, so a saved redirection was the user's choice, and a saved direct method is kept too
-     * so an upgrade does not silently change a phone that was already on that method.
-     * Automatic stays automatic. A marker written by this build is used as stored.
+     * Invite provisioning used to force direct. 1.0.7 then marked every saved direct method as
+     * explicit, so a phone that never chose it in the UI stayed on direct. Only [userChose]
+     * (set from the UI, adb, or a settings file) keeps that method. Forced direct becomes automatic.
+     * Redirection was never written by provisioning, so a saved redirection stays.
      */
-    fun explicitFromStored(method: Int, markerPresent: Boolean, markerValue: Boolean): Boolean =
-        if (markerPresent) markerValue else method == REDIRECTION || method == DIRECT
+    fun migratedAudioMethod(storedMethod: Int, userChose: Boolean): Pair<Int, Boolean> {
+        if (userChose && storedMethod in AUTO..DIRECT) return storedMethod to true
+        if (storedMethod == REDIRECTION) return REDIRECTION to true
+        return AUTO to false
+    }
+
+    data class FailureStreak(val failedMethod: Int = -1, val workedMethod: Int = -1, val count: Int = 0)
+
+    /** After the chosen method fails and another works on two calls, persist the one that worked. */
+    fun noteWorkingFallback(previous: FailureStreak, failedMethod: Int, workedMethod: Int): Pair<FailureStreak, Int?> {
+        if (failedMethod !in AUTO..DIRECT || workedMethod !in AUTO..DIRECT || failedMethod == workedMethod) {
+            return previous to null
+        }
+        val count = if (previous.failedMethod == failedMethod && previous.workedMethod == workedMethod) {
+            previous.count + 1
+        } else {
+            1
+        }
+        val streak = FailureStreak(failedMethod, workedMethod, count)
+        return streak to if (count >= 2) workedMethod else null
+    }
 }

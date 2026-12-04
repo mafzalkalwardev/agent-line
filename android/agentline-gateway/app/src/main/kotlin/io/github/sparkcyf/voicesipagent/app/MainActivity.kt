@@ -312,7 +312,9 @@ private fun GatewayHome(rt: GatewayRuntime, editor: SipSettingsDraft, modifier: 
                 Choice("Cellular audio", listOf(AudioMethod.AUTO, AudioMethod.LEGACY, AudioMethod.OFFICIAL), preferredAudioMethod,
                     { when (it) { AudioMethod.AUTO -> "Automatic"; AudioMethod.LEGACY -> "Direct telephony"; else -> "Cellular redirection" } },
                     enabled = { it != AudioMethod.OFFICIAL || Build.VERSION.SDK_INT >= 33 }) {
-                    rt.applySettings { current -> current.copy(audioMethod = it, audioMethodExplicit = true) }
+                    rt.applySettings { current ->
+                        current.copy(audioMethod = it, audioMethodExplicit = true, audioMethodChosen = true)
+                    }
                 }
                 Text(when (preferredAudioMethod) {
                     AudioMethod.AUTO -> "Prefers call redirection on Android 13 and later when this phone supports it, and direct telephony otherwise."

@@ -30,6 +30,7 @@ class AdbControlReceiverTest {
             inboundTarget = "old-target", allowedPrefixes = "123", sipDebugLog = true)
         assertEquals(current.copy(server = "new.invalid", password = "test-secret", inboundTarget = "",
             sipTransport = "tls", srtp = "mandatory", port = 5061, audioMethod = 2, audioMethodExplicit = true,
+            audioMethodChosen = true,
             callAccess = 1,
             holdSipWhenNotReady = false, tlsVerify = false), update!!(current))
 

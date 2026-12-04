@@ -34,7 +34,8 @@ class ConfigFileTest {
         val imported = ConfigFile.parse(text)
         assertEquals(22, imported.keys.size)
         // Takeover is the only setting the file leaves alone.
-        assertEquals(full.copy(takeover = true, audioMethodExplicit = true), imported.applyTo(GatewaySettings(takeover = true)))
+        assertEquals(full.copy(takeover = true, audioMethodExplicit = true, audioMethodChosen = true),
+            imported.applyTo(GatewaySettings(takeover = true)))
     }
 
     @Test fun defaultsExportSymbolicValues() {
