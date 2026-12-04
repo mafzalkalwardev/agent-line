@@ -52,6 +52,46 @@ export function partitionFreeBytes(dir: string): number | null {
   }
 }
 
+export function asteriskIdsFromPasswd(text: string): { uid: number; gid: number } | null {
+  const line = text.split("\n").find((row) => row.startsWith("asterisk:"));
+  if (!line) return null;
+  const parts = line.split(":");
+  const uid = Number(parts[2]);
+  const gid = Number(parts[3]);
+  if (!Number.isInteger(uid) || !Number.isInteger(gid)) return null;
+  return { uid, gid };
+}
+
+/** True when the directory mode lets the asterisk user create a recording file. */
+export function asteriskCanWriteDir(
+  mode: number,
+  uid: number,
+  gid: number,
+  asteriskUid: number,
+  asteriskGid: number,
+): boolean {
+  if (uid === asteriskUid && (mode & 0o200) !== 0) return true;
+  if (gid === asteriskGid && (mode & 0o020) !== 0) return true;
+  return (mode & 0o002) !== 0;
+}
+
+export function recordingWriteWarning(input: {
+  dir: string;
+  exists: boolean;
+  mode?: number;
+  uid?: number;
+  gid?: number;
+  asteriskUid: number | null;
+  asteriskGid: number | null;
+}): string | null {
+  if (input.asteriskUid === null || input.asteriskGid === null) return null;
+  if (!input.exists || input.mode === undefined || input.uid === undefined || input.gid === undefined) {
+    return `Asterisk cannot write call recordings in ${input.dir} because that directory is missing. Run sudo scripts/ensure-recording-dir.sh.`;
+  }
+  if (asteriskCanWriteDir(input.mode, input.uid, input.gid, input.asteriskUid, input.asteriskGid)) return null;
+  return `Asterisk cannot write call recordings in ${input.dir}. The directory is not writable by user asterisk, so MixMonitor fails and the recording stays empty. Run sudo scripts/ensure-recording-dir.sh.`;
+}
+
 export function recordingDiskWarning(dir: string, usageBytes: number): { warn: boolean; message: string } {
   const free = partitionFreeBytes(dir);
   if (free !== null && free < RECORDING_WARN_FREE_BYTES) {

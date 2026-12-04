@@ -558,6 +558,7 @@ input[type="radio"] {
 .chart-card { margin: 0; min-width: 0; }
 
 .chart { width: 100%; height: 160px; background: transparent; }
+.chart-flex { height: auto; }
 
 .table-wrap { width: 100%; overflow-x: auto; }
 

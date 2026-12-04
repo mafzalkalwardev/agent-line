@@ -4,7 +4,7 @@ import path from "node:path";
 import { eq, isNull } from "drizzle-orm";
 import { audioExten, audioUuid, callIdFromUuid } from "./audio-id";
 import { AmiClient, type AmiFrame } from "./ami";
-import { writeAsteriskGenerated } from "./asterisk-files";
+import { asteriskConfigRoot, writeAsteriskGenerated } from "./asterisk-files";
 import { GatewayHealthBook, laterTimestamp } from "./gateway-health";
 import {
   DEFAULT_GATEWAY_TLS_HOST,
@@ -40,10 +40,11 @@ import {
   matchOpenCallChannels,
 } from "./runtime-channel";
 import { businessTimeZone } from "./business-timezone";
-import { inferCallStatusFromLegacy } from "./call-status";
+import { inferCallStatusFromLegacy, resolveFinishedCall } from "./call-status";
 import { isCallOutcome } from "./outcome";
 import {
   agentRecordingsAllowed,
+  asteriskIdsFromPasswd,
   diskUsageBytes,
   formatBytes,
   getRecordingRow,
@@ -53,6 +54,7 @@ import {
   recordingDisclaimerEnabled,
   recordingDiskWarning,
   recordingFileForCall,
+  recordingWriteWarning,
   retentionDays,
   setSetting,
 } from "./recordings";
@@ -177,6 +179,7 @@ export class Runtime {
       ami: this.amiState,
       trunkMode,
       shopPhoneRegistered: trunkMode === "infinix" ? this.readShopPhoneRegistered() : null,
+      gatewayPhoneSlots: this.gatewayPhones().activeSlots(),
       lineSignals: [...this.lineSignals.values()],
       now: new Date().toISOString(),
     };
@@ -714,6 +717,7 @@ export class Runtime {
   }
 
   health() {
+    const recordingsWarning = this.recordingDirectoryWarning();
     return {
       ok: true,
       ami: this.amiState,
@@ -722,7 +726,42 @@ export class Runtime {
       gatewayConfigured: Boolean(process.env.GATEWAY_HOST),
       infinixConfigured: Boolean(process.env.INFINIX_SIP_PASSWORD),
       adminReady: this.db.select().from(users).all().some((user) => user.role === "admin"),
+      recordingsWritable: !recordingsWarning,
+      recordingsWarning,
     };
+  }
+
+  private recordingDirectoryWarning(): string | null {
+    const dir = recordingDir(this.db);
+    let exists = false;
+    let mode: number | undefined;
+    let uid: number | undefined;
+    let gid: number | undefined;
+    try {
+      const stat = fs.statSync(dir);
+      exists = stat.isDirectory();
+      mode = stat.mode;
+      uid = stat.uid;
+      gid = stat.gid;
+    } catch {
+      exists = false;
+    }
+    let asteriskUid: number | null = null;
+    let asteriskGid: number | null = null;
+    try {
+      const ids = asteriskIdsFromPasswd(fs.readFileSync("/etc/passwd", "utf8"));
+      asteriskUid = ids?.uid ?? null;
+      asteriskGid = ids?.gid ?? null;
+    } catch {
+      asteriskUid = null;
+      asteriskGid = null;
+    }
+    const warning = recordingWriteWarning({ dir, exists, mode, uid, gid, asteriskUid, asteriskGid });
+    if (warning && !this.recordingsWarningLogged) {
+      this.recordingsWarningLogged = true;
+      console.warn(warning);
+    }
+    return warning;
   }
 
   present(user: UserRow): PublicUser {
@@ -981,20 +1020,6 @@ export class Runtime {
     this.publish();
   }
 
-  private resolveFinishDisposition(
-    id: number,
-    disposition: string | undefined,
-    call: { startedAt: string; disposition: string | null },
-  ): string | null | undefined {
-    if (disposition) return disposition;
-    if (call.disposition) return call.disposition;
-    const signal = this.lineSignals.get(id)?.state;
-    if (signal === "answered") return "answered";
-    const talkedMs = Date.now() - Date.parse(call.startedAt);
-    if (talkedMs >= 20_000 && signal !== "busy" && signal !== "unreachable") return "answered";
-    return undefined;
-  }
-
   private recordCallAnswered(callId: number, channel?: string, source: "line_answered" | "agent_answer" | "dial_answer" = "line_answered"): void {
     const call = this.db.select().from(calls).where(eq(calls.id, callId)).get();
     if (!call || call.endedAt) return;
@@ -1168,14 +1193,24 @@ export class Runtime {
     }
     hangupCallAudio(audioUuid(id));
     void this.stopRecording(id);
-    const resolvedDisposition = this.resolveFinishDisposition(id, disposition, call);
+    const elapsedMs = Number.isFinite(Date.parse(call.startedAt)) ? Date.now() - Date.parse(call.startedAt) : 0;
+    const finished = resolveFinishedCall({
+      direction: call.direction,
+      answeredAt: call.answeredAt,
+      storedDisposition: call.disposition,
+      requestedDisposition: disposition ?? null,
+      signal: this.lineSignals.get(id)?.state ?? null,
+      elapsedMs,
+      hangupCause: this.hangupCauses.get(id) ?? null,
+    });
+    this.hangupCauses.delete(id);
     const endedAt = call.endedAt ?? new Date().toISOString();
-    const callStatus = this.resolveCallStatusOnEnd(call, resolvedDisposition ?? call.disposition);
+    const callStatus = finished.callStatus;
     this.db
       .update(calls)
       .set({
         endedAt,
-        disposition: resolvedDisposition ?? call.disposition,
+        disposition: finished.disposition,
         callStatus,
         note: note ?? call.note,
         customerId: customerId ?? call.customerId,
@@ -1374,7 +1409,7 @@ export class Runtime {
     });
     const phones = this.gatewayPhones().accounts();
     const changed = writeAsteriskGenerated(
-      process.cwd(),
+      asteriskConfigRoot(),
       agents,
       gatewayConfig(),
       routes,
@@ -1426,6 +1461,8 @@ export class Runtime {
 
   private pending = new Map<string, { slot: number; callId: number }>();
   private liveChannels = new Map<number, string>();
+  private hangupCauses = new Map<number, string>();
+  private recordingsWarningLogged = false;
 
   private onAmi(frame: AmiFrame): void {
     if (frame.Event === "OriginateResponse" && frame.ActionID) {
@@ -1477,10 +1514,7 @@ export class Runtime {
       }
       const signal = lineSignalFromDialStatus(frame.DialStatus);
       if (signal === "no_answer" && callId) {
-        const call = this.db.select().from(calls).where(eq(calls.id, callId)).get();
-        const prior = this.lineSignals.get(callId)?.state;
-        const talkedMs = call ? Date.now() - Date.parse(call.startedAt) : 0;
-        if (prior === "answered" || talkedMs >= 20_000) return;
+        if (this.lineSignals.get(callId)?.state === "answered") return;
       }
       this.noteLineSignal(callId, signal);
       return;
@@ -1509,6 +1543,7 @@ export class Runtime {
         }
       }
       if (callId) {
+        if (frame.Cause) this.hangupCauses.set(callId, frame.Cause);
         void this.finishIfLineGone(callId, name);
         return;
       }
@@ -1681,18 +1716,6 @@ export class Runtime {
     if (!call.agentId) this.db.update(calls).set({ agentId: user.id }).where(eq(calls.id, call.id)).run();
     this.recordCallAnswered(call.id, channel, "agent_answer");
     this.publish();
-  }
-
-  private resolveCallStatusOnEnd(
-    call: CallRow,
-    disposition: string | null | undefined,
-  ): string {
-    if (call.answeredAt && call.talkSecondsVerified) return "answered";
-    const signal = this.lineSignals.get(call.id)?.state;
-    if (signal === "busy") return "busy";
-    if (signal === "no_answer" || disposition === "no_answer") return "no_answer";
-    if (signal === "unreachable") return "failed";
-    return inferCallStatusFromLegacy(disposition ?? call.disposition, call.endedAt ?? new Date().toISOString()) ?? "failed";
   }
 
   private noteLineAnswered(): void {

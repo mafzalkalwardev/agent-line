@@ -2,7 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import { mkdtempSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { renderGateway, renderInfinix, renderSimRoutes, writeAsteriskGenerated } from "./asterisk-files";
+import { asteriskConfigRoot, renderGateway, renderInfinix, renderSimRoutes, writeAsteriskGenerated } from "./asterisk-files";
 
 describe("renderGateway", () => {
   it("does not invent a caller id and omits the password when the host is empty", () => {
@@ -52,5 +52,7 @@ describe("writeAsteriskGenerated", () => {
     expect(
       writeAsteriskGenerated(root, [{ sipUsername: "agent2", sipPassword: "other-secret" }], gateway, [], "", "; no phones\n"),
     ).toBe(true);
+    expect(asteriskConfigRoot({ AGENT_LINE_ASTERISK_ROOT: root, NODE_ENV: "test" })).toBe(root);
+    expect(asteriskConfigRoot({ NODE_ENV: "test" }, "/opt/agent-line")).toBe("/opt/agent-line");
   });
 });

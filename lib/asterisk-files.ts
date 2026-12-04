@@ -149,6 +149,12 @@ ${dids.join("\n") || "exten => s,1,Queue(brand,r,,,300)"}
 `;
 }
 
+/** Directory that holds `asterisk/generated`. Tests set `AGENT_LINE_ASTERISK_ROOT` so they do not overwrite a live PBX. */
+export function asteriskConfigRoot(env: NodeJS.ProcessEnv = process.env, cwd = process.cwd()): string {
+  const override = env.AGENT_LINE_ASTERISK_ROOT?.trim();
+  return override || cwd;
+}
+
 function writeIfChanged(file: string, body: string): boolean {
   try {
     if (fs.readFileSync(file, "utf8") === body) return false;
