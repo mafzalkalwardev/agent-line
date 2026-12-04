@@ -546,7 +546,6 @@ class GatewayRuntimeLifecycleTest {
                 `when`(mock.state).thenAnswer { helperState }
                 `when`(mock.service).thenAnswer { if (helperState == ShizukuConnector.State.CONNECTED) helper else null }
                 `when`(mock.detail).thenReturn("")
-                `when`(mock.failureStep).thenReturn("")
                 doAnswer { listener = it.getArgument(0); null }.`when`(mock).addListener(
                     any(ShizukuConnector.Listener::class.java) ?: ShizukuConnector.Listener { _, _ -> })
                 doAnswer { transition(ShizukuConnector.State.BINDING); null }.`when`(mock).start()

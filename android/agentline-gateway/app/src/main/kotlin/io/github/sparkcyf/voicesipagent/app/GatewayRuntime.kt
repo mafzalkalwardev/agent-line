@@ -251,7 +251,8 @@ class GatewayRuntime private constructor(context: Context) {
         }
         shizuku.addListener { state, svc ->
             val detail = shizuku.detail
-            val step = shizuku.failureStep
+            // An absent step must not abort the connection update or the dialer handoff after it.
+            val step = (shizuku.failureStep as String?).orEmpty()
             worker.execute {
                 if (shizuku.state != state || shizuku.service !== svc) return@execute
                 _health.update { it.copy(shizuku = state, shizukuDetail = detail, shizukuStep = step) }
