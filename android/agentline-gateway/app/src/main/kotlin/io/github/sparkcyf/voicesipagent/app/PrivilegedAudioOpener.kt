@@ -359,8 +359,12 @@ class PrivilegedAudioOpener(
     private fun logRedirectionDiag(svc: IPrivilegedService, at: String) {
         runCatching {
             val stats = svc.audioStats()
-            val diag = stats.substringBefore("] method=", "").let { if (it.isEmpty()) "unavailable" else "$it]" }
+            val head = stats.substringBefore("] method=", "").let { if (it.isEmpty()) "unavailable" else "$it]" }
+            // Two short lines: health reports keep 240 characters per log line.
+            val route = head.substringAfter("] route[", "")
+            val diag = if (route.isEmpty()) head else head.substringBefore(" route[")
             AppLog.i("redirection diag $at: $diag")
+            if (route.isNotEmpty()) AppLog.i("redirection route $at: route[$route")
         }
     }
 
