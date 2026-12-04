@@ -1508,6 +1508,11 @@ export class Runtime {
     return this.phoneBook;
   }
 
+  /** Slots that have a gateway phone row. Used by the admin agents list. */
+  knownGatewaySlots(): number[] {
+    return this.gatewayPhones().knownSlots();
+  }
+
   private gatewayHealth(): GatewayHealthBook {
     if (!this.healthBook) this.healthBook = new GatewayHealthBook(sqliteClient(this.db));
     return this.healthBook;
