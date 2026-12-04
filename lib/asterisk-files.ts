@@ -149,6 +149,17 @@ ${dids.join("\n") || "exten => s,1,Queue(brand,r,,,300)"}
 `;
 }
 
+function writeIfChanged(file: string, body: string): boolean {
+  try {
+    if (fs.readFileSync(file, "utf8") === body) return false;
+  } catch {
+    // The file is not there yet.
+  }
+  fs.writeFileSync(file, body);
+  return true;
+}
+
+/** Writes generated Asterisk files. Returns true only when the bytes on disk changed. */
 export function writeAsteriskGenerated(
   root: string,
   agents: AgentEndpoint[],
@@ -156,14 +167,14 @@ export function writeAsteriskGenerated(
   routes: SimRoute[] = [],
   infinixPassword = "",
   gatewayPhones = "",
-): void {
+): boolean {
   const dir = path.join(root, "asterisk", "generated");
   fs.mkdirSync(dir, { recursive: true });
   const agentBody = agents.map((agent) => renderAgent(agent)).join("\n") || "; no agents\n";
-  fs.writeFileSync(path.join(dir, "pjsip_agents.conf"), agentBody);
-  fs.writeFileSync(
-    path.join(dir, "pjsip_gateway.conf"),
-    `${renderGateway(gateway)}\n${renderInfinix(infinixPassword)}\n${gatewayPhones}`,
-  );
-  fs.writeFileSync(path.join(dir, "sim_routes.conf"), renderSimRoutes(routes));
+  const gatewayBody = `${renderGateway(gateway)}\n${renderInfinix(infinixPassword)}\n${gatewayPhones}`;
+  const routesBody = renderSimRoutes(routes);
+  const agentsChanged = writeIfChanged(path.join(dir, "pjsip_agents.conf"), agentBody);
+  const gatewayChanged = writeIfChanged(path.join(dir, "pjsip_gateway.conf"), gatewayBody);
+  const routesChanged = writeIfChanged(path.join(dir, "sim_routes.conf"), routesBody);
+  return agentsChanged || gatewayChanged || routesChanged;
 }
