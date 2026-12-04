@@ -5,6 +5,7 @@ import android.os.ParcelFileDescriptor
 import com.induswebagency.agentline.AudioMethodPlan
 import io.github.sparkcyf.voicesipagent.privileged.AudioMethod
 import io.github.sparkcyf.voicesipagent.privileged.CallAudioStatus
+import io.github.sparkcyf.voicesipagent.privileged.IPrivilegedService
 import io.github.sparkcyf.voicesipagent.voice.AudioOpenRetry
 import io.github.sparkcyf.voicesipagent.privileged.PcmSocketPort
 import io.github.sparkcyf.voicesipagent.privileged.ShizukuConnector
@@ -188,6 +189,7 @@ class PrivilegedAudioOpener(
         return object : CallAudioHandle {
             private val closed = AtomicBoolean()
             override val port = port
+            override val keepsMicrophoneLive = local.usedMethod.startsWith("redirection")
             override fun close() {
                 if (!closed.compareAndSet(false, true)) return
                 try { port.close() } finally {
@@ -311,6 +313,16 @@ class PrivilegedAudioOpener(
             refreshStatus()
         }
         val reported = _status.value
+        val redirected = reported.backend.startsWith("redirection")
+        if (redirected) {
+            // Short lines: health reports keep 240 characters per log line.
+            logRedirectionDiag(svc, "after mode")
+            val diagTicket = ticket
+            Thread({
+                Thread.sleep(REDIRECTION_DIAG_DELAY_MS)
+                if (diagTicket == generation) logRedirectionDiag(svc, "after 3s")
+            }, "redirection-diag").apply { isDaemon = true }.start()
+        }
         if (selectedMethod != AudioMethod.OFFICIAL && reported.backend.startsWith("redirection") &&
             AudioMethodPlan.fallbackCountsAsMethodFailure(reported.backend, reported.openFailures)) {
             onFallbackWorked(selectedMethod, AudioMethod.OFFICIAL)
@@ -318,6 +330,7 @@ class PrivilegedAudioOpener(
         return object : CallAudioHandle {
             private val closed = AtomicBoolean()
             override val port = port
+            override val keepsMicrophoneLive = redirected
             override fun close() {
                 if (!closed.compareAndSet(false, true)) return
                 // Telecom calls close on main. Never acquire the IPC lock here: an open/status
@@ -342,7 +355,17 @@ class PrivilegedAudioOpener(
         }
     }
 
+    /** Logs the helper's `diag[...]` prefix: track device, play state, head position, mode, mic mute. */
+    private fun logRedirectionDiag(svc: IPrivilegedService, at: String) {
+        runCatching {
+            val stats = svc.audioStats()
+            val diag = stats.substringBefore("] method=", "").let { if (it.isEmpty()) "unavailable" else "$it]" }
+            AppLog.i("redirection diag $at: $diag")
+        }
+    }
+
     companion object {
+        private const val REDIRECTION_DIAG_DELAY_MS = 3_000L
         // Serialize remote closes without keeping a thread alive while the gateway is idle.
         private val audioCleanupExecutor = ThreadPoolExecutor(0, 1, 1, TimeUnit.SECONDS,
             LinkedBlockingQueue()) { task -> Thread(task, "audio-cleanup").apply { isDaemon = true } }

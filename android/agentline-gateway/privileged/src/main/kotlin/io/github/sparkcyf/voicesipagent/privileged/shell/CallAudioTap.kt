@@ -491,6 +491,8 @@ internal class CallAudioTap(
         if (closed) return
         closed = true
         running = false
+        // Snapshot the track before release; afterwards its device and head position are gone.
+        closedDiag = runCatching { liveDiag() }.getOrDefault("diag[unavailable]")
         try { Os.shutdown(local, OsConstants.SHUT_RDWR) } catch (_: Throwable) {}
         try { record.stop() } catch (_: Throwable) {}
         try { track.pause(); track.flush(); track.stop() } catch (_: Throwable) {}
@@ -504,7 +506,30 @@ internal class CallAudioTap(
         runCatching(hooks::onClosed).onFailure { Log.w(TAG, "onClosed failed: $it") }
     }
 
-    fun stats() = "method=$usedMethod rate=$rate frameBytes=$frameBytes down=$downFrames up=$upFrames downPeak=$downPeak upPeak=$upPeak " +
+    @Volatile private var closedDiag: String? = null
+
+    /**
+     * Compact redirection diagnostics, first in [stats] so health reports (240 chars per line) keep it:
+     * track state (1 = initialized, so AudioPolicy accepted it), routed device type#id (18 = telephony),
+     * playState (3 = playing), frames actually played, track underruns, record device, audio mode,
+     * and AudioManager.isMicrophoneMute.
+     */
+    private fun liveDiag(): String {
+        if (!::track.isInitialized) return "diag[no track]"
+        val t = track
+        val dev = runCatching { t.routedDevice?.let { "${it.type}#${it.id}" } }.getOrNull() ?: "none"
+        val st = runCatching { t.state }.getOrDefault(-1)
+        val play = runCatching { t.playState }.getOrDefault(-1)
+        val head = runCatching { t.playbackHeadPosition.toLong() and 0xffffffffL }.getOrDefault(-1L)
+        val under = runCatching { t.underrunCount }.getOrDefault(-1)
+        val rec = if (::record.isInitialized) runCatching { record.routedDevice?.type }.getOrNull() else null
+        val mode = runCatching { audioManager.mode }.getOrDefault(-1)
+        val mic = runCatching { audioManager.isMicrophoneMute }.getOrNull()
+        return "diag[trk st=$st dev=$dev play=$play head=$head und=$under rec=$rec mode=$mode mic=$mic]"
+    }
+
+    fun stats() = (if (closed) closedDiag ?: "diag[closed]" else runCatching { liveDiag() }.getOrDefault("diag[unavailable]")) +
+        " method=$usedMethod rate=$rate frameBytes=$frameBytes down=$downFrames up=$upFrames downPeak=$downPeak upPeak=$upPeak " +
         "downVoiced=$downVoiced upVoiced=$upVoiced" +
         " backendFailures=$backendFailures preferred=${if (::track.isInitialized) runCatching { track.preferredDevice?.type }.getOrNull() else null}" +
         " routed=${if (::track.isInitialized) runCatching { track.routedDevice?.type }.getOrNull() else null}" +

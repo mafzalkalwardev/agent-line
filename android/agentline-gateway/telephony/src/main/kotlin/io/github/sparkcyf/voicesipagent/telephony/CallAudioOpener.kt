@@ -5,6 +5,12 @@ import io.github.sparkcyf.voicesipagent.voice.MediaPort
 /** An open cellular audio tap. */
 interface CallAudioHandle {
     val port: MediaPort
+    /**
+     * True when this tap injects through call redirection. The Telecom microphone mute is then
+     * released after open: on some vendor builds (Samsung, Xiaomi) that mute also silences the
+     * injected uplink. Direct taps keep the mute.
+     */
+    val keepsMicrophoneLive: Boolean get() = false
     /** Called on main: release local media promptly and defer remote cleanup without waiting for IPC. */
     fun close()
 }

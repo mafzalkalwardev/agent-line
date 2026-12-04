@@ -313,6 +313,9 @@ class CellularEndpoint(
         mute.release(leg)
     }
 
+    /** Telecom's last reported microphone mute, for diagnostics; null when unknown. */
+    internal fun telecomMicMuted(): Boolean? = runCatching { service?.microphoneMuted }.getOrNull()
+
     private fun reconcileCalls() {
         if (observed.keys.count { it.telecomState != Call.STATE_DISCONNECTED } > 1) {
             legs.values.toList().forEach { it.abortAudio("additional call makes telephony routing unsafe") }

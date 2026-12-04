@@ -104,6 +104,12 @@ class CellularLeg internal constructor(
                     if (state == LegState.CONNECTED && endpoint.canTap(this)) {
                         if (audio.install(ticket, h)) {
                             endpoint.log("cell $id audio up")
+                            if (h.keepsMicrophoneLive) {
+                                val before = endpoint.telecomMicMuted()
+                                runCatching { endpoint.releaseMute(this) }
+                                    .onFailure { endpoint.log("cell $id mic unmute failed: ${it.javaClass.simpleName}") }
+                                endpoint.log("cell $id redirection: telecom mic mute released (muted before=$before)")
+                            }
                             publishMedia(h.port)
                         }
                     } else {
