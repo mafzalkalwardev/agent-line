@@ -1,7 +1,7 @@
 import { clearCookie, sessionCookie, tokenFromRequest } from "./auth";
 import { readGatewayAppManifest } from "./gateway-app";
 import { HealthBodyTooLarge, MAX_HEALTH_BYTES, healthUsernameKey, readCappedStream, rememberHealthPost } from "./gateway-health";
-import { GatewayPhoneError, gatewaySipHost, gatewaySipPort } from "./gateway-phones";
+import { GatewayPhoneError, gatewaySipCandidates, gatewaySipHost, gatewaySipPort } from "./gateway-phones";
 import { HttpError, getRuntime } from "./runtime";
 import type { UserRow } from "./schema";
 
@@ -26,14 +26,18 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
       const body = await readJson(request);
       try {
         const token = str(body, "token");
-        const transport = runtime.gatewayTransportForToken(token);
-        if (!transport) return json({ error: "invalid", message: "That provisioning link is not valid." }, 400);
-        const target = gatewayTarget(request, transport);
-        const tlsVerify = transport === "tls" && process.env.ASTERISK_TLS_VERIFY !== "0";
+        const classified = runtime.classifyGatewayProvision(token);
+        if (!classified.ok) {
+          noteProvisionFailure(request);
+          return json({ error: classified.code, message: classified.message }, 400);
+        }
+        const target = gatewayTarget(request, classified.transport);
+        const tlsVerify = classified.transport === "tls" && process.env.ASTERISK_TLS_VERIFY !== "0";
         return json(runtime.redeemGatewayPhone(token, target.host, target.port, tlsVerify));
       } catch (error) {
         noteProvisionFailure(request);
-        const message = error instanceof Error ? error.message : "That provisioning link is not valid.";
+        if (error instanceof GatewayPhoneError) return json({ error: error.code, message: error.message }, error.status);
+        const message = error instanceof Error ? error.message : "This invite is not valid. Ask the admin for a new one.";
         return json({ error: "invalid", message }, 400);
       }
     }
@@ -293,6 +297,18 @@ export async function dispatch(request: Request, slug: string[]): Promise<Respon
         return gatewayPhoneFailure(error, "That line cannot be provisioned.");
       }
     }
+    const gatewayPhoneOutboundSim = path.match(/^admin\/gateway-phones\/(\d+)\/outbound-sim$/);
+    if (gatewayPhoneOutboundSim && method === "POST") {
+      requireAdmin(user);
+      const body = await readJson(request);
+      const simSlot = num(body, "outboundSimSlot");
+      if (simSlot !== 0 && simSlot !== 1) throw new HttpError(400, "invalid", "Choose SIM 1 or SIM 2.");
+      try {
+        return json(runtime.setGatewayOutboundSim(Number(gatewayPhoneOutboundSim[1]), simSlot));
+      } catch (error) {
+        return gatewayPhoneFailure(error, "That outbound SIM cannot be saved.");
+      }
+    }
     const gatewayPhoneTransportRoute = path.match(/^admin\/gateway-phones\/(\d+)\/transport$/);
     if (gatewayPhoneTransportRoute && method === "POST") {
       requireAdmin(user);
@@ -479,7 +495,7 @@ function events(runtime: ReturnType<typeof getRuntime>, _user: UserRow): Respons
 }
 
 function gatewayPhoneFailure(error: unknown, fallback: string): Response {
-  if (error instanceof GatewayPhoneError) return json({ error: "invalid", message: error.message }, error.status);
+  if (error instanceof GatewayPhoneError) return json({ error: error.code, message: error.message }, error.status);
   if (error instanceof HttpError) return json({ error: error.code, message: error.message }, error.status);
   console.error(fallback);
   return json({ error: "invalid", message: fallback }, 400);
@@ -623,7 +639,10 @@ function httpsPort(request: Request): number | undefined {
 
 function gatewayTarget(request: Request, transport: string): { host: string; port: number; httpsPort?: number } {
   return {
-    host: gatewaySipHost(transport, [process.env.ASTERISK_PUBLIC_HOST ?? "", portalHost(request)]),
+    host: gatewaySipHost(
+      transport,
+      gatewaySipCandidates(transport, process.env.ASTERISK_PUBLIC_HOST ?? "", portalHost(request)),
+    ),
     port: gatewaySipPort(transport),
     httpsPort: httpsPort(request),
   };

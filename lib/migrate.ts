@@ -63,6 +63,14 @@ INSERT OR IGNORE INTO settings (key, value) VALUES ('recording_disclaimer_enable
 INSERT OR IGNORE INTO settings (key, value) VALUES ('recording_dir', 'data/recordings');
 `,
   },
+  {
+    id: "005_gateway_outbound_sim_slot",
+    sql: `
+ALTER TABLE gateway_phones ADD COLUMN outbound_sim_slot INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE gateway_phones ADD COLUMN retired_token_hash TEXT;
+ALTER TABLE gateway_phones ADD COLUMN retired_token_reason TEXT;
+`,
+  },
 ];
 
 export function runMigrations(sqlite: Database.Database): void {
@@ -85,7 +93,9 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
         sqlite.exec(statement);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        // gateway_phones is created on first use, so this column can be added before that table exists.
         if (message.includes("duplicate column")) continue;
+        if (message.includes("no such table") && statement.includes("gateway_phones")) continue;
         throw error;
       }
     }

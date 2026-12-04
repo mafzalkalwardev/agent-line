@@ -51,8 +51,11 @@ object ProvisionClient {
         val body = (if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream)
             ?.bufferedReader()?.use { it.readText() }.orEmpty()
         if (conn.responseCode !in 200..299) {
-            val message = runCatching { JSONObject(body).optString("message") }.getOrDefault("")
-            throw ProvisionException(message.ifBlank { "The server rejected this provisioning link (${conn.responseCode})." })
+            val json = runCatching { JSONObject(body) }.getOrNull()
+            val code = json?.optString("error").orEmpty()
+            val message = json?.optString("message").orEmpty()
+            val fallback = message.ifBlank { "The server rejected this provisioning link (${conn.responseCode})." }
+            throw ProvisionException(Provisioning.inviteError(code, fallback))
         }
         val json = JSONObject(body)
         val password = json.optString("password")

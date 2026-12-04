@@ -69,6 +69,14 @@ class ProvisioningTest {
         assertNull(link.slot)
     }
 
+    @Test fun inviteErrorsStayDistinct() {
+        assertEquals("This invite has expired. Ask the admin for a new one.", Provisioning.inviteError("expired", "nope"))
+        assertEquals("This invite was already used. Ask the admin for a new one.", Provisioning.inviteError("used", ""))
+        assertEquals("This invite was revoked. Ask the admin for a new one.", Provisioning.inviteError("revoked", "revoked"))
+        assertEquals("This invite is not valid. Ask the admin for a new one.", Provisioning.inviteError("invalid", ""))
+        assertEquals("Wait a minute.", Provisioning.inviteError("limited", "Wait a minute."))
+    }
+
     private fun assertFails(block: () -> Unit) {
         try {
             block()

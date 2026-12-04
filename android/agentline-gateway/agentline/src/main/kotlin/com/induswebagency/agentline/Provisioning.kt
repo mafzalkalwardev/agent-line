@@ -79,6 +79,18 @@ object Provisioning {
     fun slotOf(username: String): Int? =
         GW.matchEntire(username)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 1..10 }
 
+    /** Distinct sentences for a rejected invite. A known code wins over the server's wording. */
+    fun inviteError(code: String, serverMessage: String): String {
+        val local = when (code.trim().lowercase()) {
+            "expired" -> "This invite has expired. Ask the admin for a new one."
+            "used", "already_used" -> "This invite was already used. Ask the admin for a new one."
+            "revoked" -> "This invite was revoked. Ask the admin for a new one."
+            "invalid" -> "This invite is not valid. Ask the admin for a new one."
+            else -> ""
+        }
+        return local.ifBlank { serverMessage.ifBlank { "This invite is not valid. Ask the admin for a new one." } }
+    }
+
     private fun queryOf(uri: String): Map<String, String> {
         val q = uri.substringAfter("?", missingDelimiterValue = "")
         if (q.isEmpty()) throw ProvisionException("That provisioning link is missing its details.")

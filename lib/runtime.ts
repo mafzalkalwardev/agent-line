@@ -6,7 +6,18 @@ import { audioExten, audioUuid, callIdFromUuid } from "./audio-id";
 import { AmiClient, type AmiFrame } from "./ami";
 import { writeAsteriskGenerated } from "./asterisk-files";
 import { GatewayHealthBook, laterTimestamp } from "./gateway-health";
-import { GatewayPhoneBook, GatewayPhoneError, parseGatewayContacts, renderGatewayPhones, sqliteClient } from "./gateway-phones";
+import {
+  DEFAULT_GATEWAY_TLS_HOST,
+  GatewayPhoneBook,
+  GatewayPhoneError,
+  gatewaySipCandidates,
+  gatewaySipHost,
+  gatewaySipPort,
+  parseGatewayContacts,
+  renderGatewayOutboundSlots,
+  renderGatewayPhones,
+  sqliteClient,
+} from "./gateway-phones";
 import { hangupCallAudio, startCallAudio, stopCallAudio } from "./call-audio-server";
 import { hashPassword, readSession, signSession, sipPassword, verifyPassword } from "./auth";
 import { initialBoard, reduceBoard, toHuntChannels, type BoardChannel } from "./board";
@@ -1198,9 +1209,21 @@ export class Runtime {
           lastSeen: laterTimestamp(phone.lastSeen, health?.reportedAt ?? null),
           summary: health?.summary ?? "unknown",
           reportedAt: health?.reportedAt ?? null,
+          reasons: health?.reasons ?? ["This phone has not sent a health report yet."],
         };
       }),
+      defaults: this.gatewayPhoneDefaults(),
     };
+  }
+
+  private gatewayPhoneDefaults(): { transport: "tls"; host: string; tlsPort: number; udpPort: number } {
+    let host = DEFAULT_GATEWAY_TLS_HOST;
+    try {
+      host = gatewaySipHost("tls", gatewaySipCandidates("tls", process.env.ASTERISK_PUBLIC_HOST ?? "", DEFAULT_GATEWAY_TLS_HOST));
+    } catch {
+      host = DEFAULT_GATEWAY_TLS_HOST;
+    }
+    return { transport: "tls", host, tlsPort: gatewaySipPort("tls"), udpPort: gatewaySipPort("udp") };
   }
 
   acceptGatewayHealth(username: string, password: string, report: unknown) {
@@ -1227,6 +1250,16 @@ export class Runtime {
 
   gatewayTransportForToken(token: string) {
     return this.gatewayPhones().transportForToken(token);
+  }
+
+  classifyGatewayProvision(token: string) {
+    return this.gatewayPhones().classifyProvision(token);
+  }
+
+  setGatewayOutboundSim(slot: number, simSlot: number) {
+    const phone = this.gatewayPhones().setOutboundSim(slot, simSlot);
+    this.syncAsteriskFiles();
+    return { phone };
   }
 
   createGatewayPhone(slot: number, transport: string) {
@@ -1311,6 +1344,7 @@ export class Runtime {
       routes,
       process.env.INFINIX_SIP_PASSWORD ?? "",
       renderGatewayPhones(phones),
+      renderGatewayOutboundSlots(phones),
     );
     if (!changed) return;
     void asteriskCli("dialplan reload");

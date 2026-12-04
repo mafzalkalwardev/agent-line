@@ -34,8 +34,12 @@ class GatewayHealthReporter(private val context: Context) {
     private var lastFingerprint = ""
     private var reportedFailure = false
 
-    @Synchronized
-    fun tick(runtime: GatewayRuntime) {
+    fun tick(runtime: GatewayRuntime) = synchronized(lock) { send(runtime, force = false) }
+
+    /** Sends the current report immediately, including a connection self-test the user just ran. */
+    fun postNow(runtime: GatewayRuntime) = synchronized(lock) { send(runtime, force = true) }
+
+    private fun send(runtime: GatewayRuntime, force: Boolean) {
         val settings = runtime.settings
         if (!settings.sipConfigured || settings.username.isBlank()) return
         val report = buildReport(runtime, settings.password)
@@ -43,7 +47,7 @@ class GatewayHealthReporter(private val context: Context) {
         val pending = load()
         val now = System.currentTimeMillis()
         val changed = fingerprint != lastFingerprint
-        if (!healthDue(lastSentMs, now, changed || pending.isNotEmpty())) return
+        if (!force && !healthDue(lastSentMs, now, changed || pending.isNotEmpty())) return
         val url = try {
             URL(healthReportUrl(settings.server.trim(), runtime.settingsStore.portalHttpsPort()))
         } catch (_: ProvisionException) {
@@ -99,7 +103,7 @@ class GatewayHealthReporter(private val context: Context) {
         val logs = JSONArray()
         for (line in redactHealthLogs(AppLog.tail.value, listOf(password))) logs.put(line)
         val doze = health.privileged?.get(HealthKeys.DOZE_ALLOWLISTED)
-        return JSONObject()
+        val body = JSONObject()
             .put("appVersion", info?.versionName ?: "")
             .put("versionCode", info?.longVersionCode?.toInt() ?: 0)
             .put("android", Build.VERSION.RELEASE ?: "")
@@ -118,6 +122,8 @@ class GatewayHealthReporter(private val context: Context) {
             .put("powerSave", powerSave() ?: JSONObject.NULL)
             .put("sims", sims)
             .put("logs", logs)
+        SelfTestMemory.report?.let { body.put("selfTest", it) }
+        return body
     }
 
     private fun fingerprintOf(runtime: GatewayRuntime, report: JSONObject): String {
@@ -132,7 +138,11 @@ class GatewayHealthReporter(private val context: Context) {
             network = report.optString("network"),
             batteryBucket = level?.div(10),
             sims = runtime.health.value.sims.joinToString(",") { "${it.slot}:${it.carrier}" },
-        )
+        ) + "|" + report.optJSONObject("selfTest")?.optString("message").orEmpty()
+    }
+
+    companion object {
+        private val lock = Any()
     }
 
     private fun networkKind(): String {

@@ -132,6 +132,7 @@ private fun GatewayHome(rt: GatewayRuntime, editor: SipSettingsDraft, modifier: 
     ) {
         Text("Agent Line Gateway", style = MaterialTheme.typography.headlineSmall)
         LineHealthCard(rt)
+        ConnectionSelfTestCard(rt)
         PermissionsWizard(requestDialer)
         Section("Takeover") {
             Toggle("Take over calls", cur.takeover, setTakeover) {
