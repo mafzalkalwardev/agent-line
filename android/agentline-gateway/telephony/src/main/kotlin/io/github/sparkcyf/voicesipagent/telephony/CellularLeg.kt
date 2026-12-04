@@ -5,6 +5,7 @@ import android.telecom.Call
 import android.telecom.DisconnectCause
 import android.telecom.VideoProfile
 import io.github.sparkcyf.voicesipagent.voice.AbstractCallLeg
+import io.github.sparkcyf.voicesipagent.voice.AudioOpenRetry
 import io.github.sparkcyf.voicesipagent.voice.HangupCause
 import io.github.sparkcyf.voicesipagent.voice.LegDirection
 import io.github.sparkcyf.voicesipagent.voice.LegState
@@ -111,9 +112,11 @@ class CellularLeg internal constructor(
                 }
             } catch (e: Exception) {
                 main.post {
-                    // MODE_IN_CALL can lag the ACTIVE callback slightly; retry briefly.
+                    // MODE_IN_CALL can lag the ACTIVE callback slightly. A missing telephony
+                    // output will not appear on a later try, and one retry is enough otherwise.
                     if (!audio.isCurrent(ticket) || !endpoint.canTap(this)) return@post
-                    if (state == LegState.CONNECTED && ++audioAttempt < 5) {
+                    if (state == LegState.CONNECTED && AudioOpenRetry.sameMethodRetry(e.message, audioAttempt)) {
+                        audioAttempt++
                         endpoint.log("cell $id audio open failed (${e.message}); retry $audioAttempt")
                         later(300L * audioAttempt) {
                             if (audio.isCurrent(ticket) && endpoint.canTap(this)) openAudio(audio.begin())

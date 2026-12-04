@@ -181,6 +181,7 @@ class AdbControlReceiver : BroadcastReceiver() {
                             allowedPrefixes = prefixes ?: cur.allowedPrefixes,
                             audioMethod = audioMethod ?: cur.audioMethod,
                             audioMethodExplicit = if (audioMethod != null) true else cur.audioMethodExplicit,
+                            audioMethodChosen = if (audioMethod != null) true else cur.audioMethodChosen,
                             callAccess = callAccess ?: cur.callAccess,
                             holdSipWhenNotReady = holdSip ?: cur.holdSipWhenNotReady,
                         )

@@ -150,7 +150,18 @@ class GatewayRuntime private constructor(context: Context) {
             _directMuteIncompatible.value = true
             AppLog.i("earpiece mute stopped direct call capture; skipping it for direct audio on this build")
         },
-        inProcess = InProcessCallAudio(app))
+        inProcess = InProcessCallAudio(app),
+        onFallbackWorked = { failed, worked ->
+            worker.execute {
+                val switched = settingsStore.recordAudioFallback(failed, worked)
+                if (switched != null && switched != settings.audioMethod) {
+                    AppLog.w("call audio method $failed failed twice; saving method $switched")
+                    applySettings {
+                        it.copy(audioMethod = switched, audioMethodExplicit = true, audioMethodChosen = true)
+                    }
+                }
+            }
+        })
     val callAudioStatus get() = audioOpener.status
 
     val cellular = CellularEndpoint(app,
@@ -1028,6 +1039,7 @@ class GatewayRuntime private constructor(context: Context) {
             _directMuteIncompatible.value = false
         }
         val platformOnly = old.copy(audioMethod = new.audioMethod, audioMethodExplicit = new.audioMethodExplicit,
+            audioMethodChosen = new.audioMethodChosen,
             callAccess = new.callAccess,
             muteEarpiece = new.muteEarpiece, sipDebugLog = new.sipDebugLog,
             keepDefaultDialer = new.keepDefaultDialer, holdSipWhenNotReady = new.holdSipWhenNotReady,

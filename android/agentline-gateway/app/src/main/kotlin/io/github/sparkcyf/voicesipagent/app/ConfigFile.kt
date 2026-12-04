@@ -200,7 +200,7 @@ object ConfigFile {
                 toJson = { JSONArray(it.sorted()) }, fromJson = { intList(it)?.toSet() }),
         ),
         "device" to listOf(
-            choice("audioMethod", { it.audioMethod }, { copy(audioMethod = it, audioMethodExplicit = true) },
+            choice("audioMethod", { it.audioMethod }, { copy(audioMethod = it, audioMethodExplicit = true, audioMethodChosen = true) },
                 mapOf(AudioMethod.AUTO to "auto", AudioMethod.OFFICIAL to "redirection", AudioMethod.LEGACY to "direct")),
             choice("callAccess", { it.callAccess }, { copy(callAccess = it) },
                 mapOf(CallAccess.AUTO to "auto", CallAccess.COMPANION to "companion", CallAccess.DIALER to "dialer")),

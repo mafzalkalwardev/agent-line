@@ -3,6 +3,7 @@ package io.github.sparkcyf.voicesipagent.app
 import android.os.ParcelFileDescriptor
 import io.github.sparkcyf.voicesipagent.privileged.AudioMethod
 import io.github.sparkcyf.voicesipagent.privileged.CallAudioStatus
+import io.github.sparkcyf.voicesipagent.voice.AudioOpenRetry
 import io.github.sparkcyf.voicesipagent.privileged.PcmSocketPort
 import io.github.sparkcyf.voicesipagent.privileged.ShizukuConnector
 import io.github.sparkcyf.voicesipagent.privileged.shell.InProcessCallAudio
@@ -31,6 +32,8 @@ class PrivilegedAudioOpener(
     private val cleanupExecutor: Executor = audioCleanupExecutor,
     /** App-process tap, used instead of the helper when the app holds the capture grants. */
     private val inProcess: InProcessCallAudio? = null,
+    /** Failed method, then the method that opened. Called when a fallback saved the call. */
+    private val onFallbackWorked: (Int, Int) -> Unit = { _, _ -> },
 ) : CallAudioOpener {
     private val lock = Any()
     private var generation = 0L
@@ -147,21 +150,18 @@ class PrivilegedAudioOpener(
     /** Generation of the open app-process tap, 0 when none. Guarded by [lock]. */
     private var inProcessTicket = 0L
 
-    private fun openInProcess(local: InProcessCallAudio, onLost: (String) -> Unit): CallAudioHandle {
+    private fun openInProcess(local: InProcessCallAudio, onLost: (String) -> Unit, selectedMethod: Int): CallAudioHandle {
         val pcm = format()
         val ticket = ++generation
         // Close any helper tap left from an earlier call; the app process now owns call audio.
         runCatching { shizuku.service?.closeCallAudio() }
-        val selected = method()
-        val pfd = try {
-            local.open(selected, pcm.sampleRate)
-        } catch (e: Throwable) {
-            noteAudio(methodName(selected), e.message ?: e.javaClass.simpleName)
-            throw e
-        }
+        val pfd = local.open(selectedMethod, pcm.sampleRate)
         inProcessTicket = ticket
         requestedMute = false
         publish(CallAudioStatus(active = true, backend = local.usedMethod, available = true, openFailures = local.openFailures))
+        if (local.openFailures.isNotEmpty() && local.usedMethod.startsWith("redirection")) {
+            onFallbackWorked(selectedMethod, AudioMethod.OFFICIAL)
+        }
         var constructed: PcmSocketPort? = null
         val port = try {
             createPort(pfd, pcm) { reason ->
@@ -197,16 +197,37 @@ class PrivilegedAudioOpener(
     }
 
     override fun open(onLost: (String) -> Unit): CallAudioHandle = synchronized(lock) {
-        inProcess?.takeIf { it.isAvailable() }?.let { return@synchronized openInProcess(it, onLost) }
+        val selected = method()
+        try {
+            openWithMethod(selected, onLost, preferInProcess = true)
+        } catch (e: Throwable) {
+            val message = e.message.orEmpty()
+            if (selected != AudioMethod.OFFICIAL && AudioOpenRetry.telephonyOutputUnavailable(message) && shizuku.service != null) {
+                AppLog.w("direct call audio unavailable; trying redirection")
+                try {
+                    val opened = openWithMethod(AudioMethod.OFFICIAL, onLost, preferInProcess = false)
+                    noteAudio(methodName(AudioMethod.OFFICIAL), message)
+                    onFallbackWorked(selected, AudioMethod.OFFICIAL)
+                    return@synchronized opened
+                } catch (second: Throwable) {
+                    noteAudio(methodName(AudioMethod.OFFICIAL), "$message; ${second.message.orEmpty()}")
+                    throw second
+                }
+            }
+            noteAudio(methodName(selected), message)
+            throw e
+        }
+    }
+
+    private fun openWithMethod(selectedMethod: Int, onLost: (String) -> Unit, preferInProcess: Boolean): CallAudioHandle {
+        inProcess?.takeIf { preferInProcess && it.isAvailable() }?.let { return openInProcess(it, onLost, selectedMethod) }
         val svc = shizuku.service ?: error("privileged service not connected (${shizuku.state})")
         val pcm = format()
-        val selectedMethod = method()
         val suppressLocal = muteEarpiece()
         val ticket = ++generation
         // Best effort: without it the helper still recovers in-call, after a short capture gap.
         runCatching { svc.setDirectOutputMuteBlocked(suppressLocal && directMuteBlocked()) }
         val pfd = try { svc.openCallAudio(selectedMethod, pcm.sampleRate) } catch (e: Throwable) {
-            noteAudio(methodName(selectedMethod), e.message ?: e.javaClass.simpleName)
             refreshStatus()
             throw e
         }
@@ -240,7 +261,12 @@ class PrivilegedAudioOpener(
             runCatching { AppLog.i("earpiece mute: $result") }
         }
         refreshStatus()
-        object : CallAudioHandle {
+        val reported = _status.value
+        if (selectedMethod != AudioMethod.OFFICIAL && reported.backend.startsWith("redirection") &&
+            reported.openFailures.isNotEmpty()) {
+            onFallbackWorked(selectedMethod, AudioMethod.OFFICIAL)
+        }
+        return object : CallAudioHandle {
             private val closed = AtomicBoolean()
             override val port = port
             override fun close() {

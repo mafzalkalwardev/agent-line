@@ -50,6 +50,8 @@ data class GatewaySettings(
     val audioMethod: Int = AudioMethod.AUTO,
     /** Set only when the user picks a method. Invite provisioning does not set this. */
     val audioMethodExplicit: Boolean = false,
+    /** True only when the user picked the method in the UI, over adb, or in a settings file. */
+    val audioMethodChosen: Boolean = false,
     val callAccess: Int = CallAccess.AUTO,
     /** Which SIP implementation backs the PBX side. */
     val sipStack: SipStack = SipStack.PJSUA2,
@@ -83,7 +85,9 @@ enum class SipStack(val id: String) {
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("gateway", Context.MODE_PRIVATE)
 
-    fun load(): GatewaySettings = GatewaySettings(
+    fun load(): GatewaySettings {
+        val audio = loadAudioChoice()
+        return GatewaySettings(
         takeover = prefs.getBoolean("takeover", true),
         keepDefaultDialer = prefs.getBoolean("keep_default_dialer", false),
         muteEarpiece = prefs.getBoolean("mute_earpiece", true),
@@ -102,25 +106,53 @@ class SettingsStore(context: Context) {
         inboundTarget = prefs.getString("inbound_target", "")!!,
         allowedPrefixes = prefs.getString("allowed_prefixes", "")!!,
         busyPolicy = runCatching { BusyPolicy.valueOf(prefs.getString("busy_policy", "REJECT")!!) }.getOrDefault(BusyPolicy.REJECT),
-        audioMethod = prefs.getInt("audio_method", AudioMethod.AUTO).takeIf { it in 0..2 } ?: AudioMethod.AUTO,
-        audioMethodExplicit = loadAudioMethodExplicit(),
+        audioMethod = audio.method,
+        audioMethodExplicit = audio.explicit,
+        audioMethodChosen = audio.chosen,
         callAccess = prefs.getInt("call_access", CallAccess.AUTO).takeIf { it in 0..2 } ?: CallAccess.AUTO,
         sipStack = SipStack.of(prefs.getString("sip_stack", null)) ?: SipStack.PJSUA2,
         defaultSimSlot = prefs.getInt("default_sim_slot", DefaultSim.SYSTEM).takeIf(DefaultSim::isValid) ?: DefaultSim.SYSTEM,
         inboundExcludedSlots = prefs.getString("inbound_excluded_slots", "")!!.split(',')
             .mapNotNull { it.trim().toIntOrNull()?.takeIf { slot -> slot >= 0 } }.toSet(),
-    )
+        )
+    }
+
+    private data class AudioChoice(val method: Int, val explicit: Boolean, val chosen: Boolean)
 
     /**
-     * Builds before 1.0.7 had no explicit marker. A saved direct or redirection method is kept
-     * across the next invite so an upgrade does not change the method the phone was already using.
+     * Direct saved by invite provisioning, including the 1.0.7 explicit flag, becomes automatic.
+     * A method the user picked keeps its value.
      */
-    private fun loadAudioMethodExplicit(): Boolean {
-        val method = prefs.getInt("audio_method", AudioMethod.AUTO).takeIf { it in 0..2 } ?: AudioMethod.AUTO
-        val markerPresent = prefs.contains("audio_method_explicit")
-        val explicit = AudioMethodPlan.explicitFromStored(method, markerPresent, prefs.getBoolean("audio_method_explicit", false))
-        if (!markerPresent && explicit) prefs.edit().putBoolean("audio_method_explicit", true).apply()
-        return explicit
+    private fun loadAudioChoice(): AudioChoice {
+        val stored = prefs.getInt("audio_method", AudioMethod.AUTO).takeIf { it in 0..2 } ?: AudioMethod.AUTO
+        val userChose = prefs.contains(AUDIO_METHOD_CHOSEN) && prefs.getBoolean(AUDIO_METHOD_CHOSEN, false)
+        val (method, explicit) = AudioMethodPlan.migratedAudioMethod(stored, userChose)
+        val chosen = userChose && method == stored
+        if (method != stored || prefs.getBoolean("audio_method_explicit", false) != explicit ||
+            prefs.getBoolean(AUDIO_METHOD_CHOSEN, false) != chosen) {
+            prefs.edit()
+                .putInt("audio_method", method)
+                .putBoolean("audio_method_explicit", explicit)
+                .putBoolean(AUDIO_METHOD_CHOSEN, chosen)
+                .apply()
+        }
+        return AudioChoice(method, explicit, chosen)
+    }
+
+    /** Returns the method to persist after this fallback, once the same fallback has worked twice. */
+    fun recordAudioFallback(failedMethod: Int, workedMethod: Int): Int? {
+        val previous = AudioMethodPlan.FailureStreak(
+            prefs.getInt(AUDIO_FAIL_METHOD, -1),
+            prefs.getInt(AUDIO_FAIL_WORKED, -1),
+            prefs.getInt(AUDIO_FAIL_COUNT, 0),
+        )
+        val (streak, switched) = AudioMethodPlan.noteWorkingFallback(previous, failedMethod, workedMethod)
+        prefs.edit()
+            .putInt(AUDIO_FAIL_METHOD, streak.failedMethod)
+            .putInt(AUDIO_FAIL_WORKED, streak.workedMethod)
+            .putInt(AUDIO_FAIL_COUNT, if (switched != null) 0 else streak.count)
+            .apply()
+        return switched
     }
 
     fun save(s: GatewaySettings) {
@@ -145,6 +177,7 @@ class SettingsStore(context: Context) {
             .putString("busy_policy", s.busyPolicy.name)
             .putInt("audio_method", s.audioMethod)
             .putBoolean("audio_method_explicit", s.audioMethodExplicit)
+            .putBoolean(AUDIO_METHOD_CHOSEN, s.audioMethodChosen)
             .putInt("call_access", s.callAccess)
             .putString("sip_stack", s.sipStack.id)
             .putInt("default_sim_slot", s.defaultSimSlot)
@@ -249,5 +282,9 @@ class SettingsStore(context: Context) {
     companion object {
         private const val KEY_ALIAS = "sip-password"
         private const val DIRECT_MUTE_INCOMPATIBLE = "direct_mute_incompatible_build"
+        private const val AUDIO_METHOD_CHOSEN = "audio_method_chosen"
+        private const val AUDIO_FAIL_METHOD = "audio_fail_method"
+        private const val AUDIO_FAIL_WORKED = "audio_fail_worked"
+        private const val AUDIO_FAIL_COUNT = "audio_fail_count"
     }
 }
