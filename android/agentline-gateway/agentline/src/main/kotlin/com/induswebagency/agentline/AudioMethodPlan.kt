@@ -141,6 +141,18 @@ object AudioMethodPlan {
     }
 
     /**
+     * The warning text for a status. A redirection tap that opened leaves the earlier helper
+     * attempt in openFailures (for example "process-default audio attribution does not match
+     * helper"). That is a normal fallback to the manual builders, not a problem. A failure of
+     * the direct or legacy method still counts, as does any recovery detail.
+     */
+    fun openProblem(backend: String, openFailures: String, recoveryDetail: String): String {
+        val failures = if (backend.startsWith(BACKEND_REDIRECTION) &&
+            !fallbackCountsAsMethodFailure(backend, openFailures)) "" else openFailures
+        return listOf(failures, recoveryDetail).filter { it.isNotBlank() }.joinToString("; ")
+    }
+
+    /**
      * Whether a call that opened [backend] after [openFailures] counts toward saving another method.
      *
      * A failed redirection helper followed by working manual redirection is the same family, so

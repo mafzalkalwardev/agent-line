@@ -3,6 +3,7 @@ package io.github.sparkcyf.voicesipagent.app
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import com.induswebagency.agentline.AudioMethodPlan
+import com.induswebagency.agentline.RedirectDiag
 import io.github.sparkcyf.voicesipagent.privileged.AudioMethod
 import io.github.sparkcyf.voicesipagent.privileged.CallAudioStatus
 import io.github.sparkcyf.voicesipagent.privileged.IPrivilegedService
@@ -42,6 +43,8 @@ class PrivilegedAudioOpener(
     private val sdkInt: () -> Int = { Build.VERSION.SDK_INT },
     /** Helper health. In-process availability is filled in at open time. */
     private val routeFlags: () -> AudioMethodPlan.AudioRouteFacts = { AudioMethodPlan.AudioRouteFacts() },
+    /** Lines describing the app's own view: its device list, power-save and Wi-Fi calling state. */
+    private val appDiag: () -> List<String> = { emptyList() },
 ) : CallAudioOpener {
     private val lock = Any()
     private var generation = 0L
@@ -67,7 +70,7 @@ class PrivilegedAudioOpener(
     }
 
     private fun remember(value: CallAudioStatus) {
-        val problem = listOf(value.openFailures, value.recoveryDetail).filter { it.isNotBlank() }.joinToString("; ")
+        val problem = AudioMethodPlan.openProblem(value.backend, value.openFailures, value.recoveryDetail)
         when {
             // A live tap clears the admin warning. The open log still has any earlier attempt.
             value.active && value.available && value.backend.isNotBlank() -> noteAudio(value.backend, "")
@@ -316,7 +319,7 @@ class PrivilegedAudioOpener(
         val redirected = reported.backend.startsWith("redirection")
         if (redirected) {
             // Short lines: health reports keep 240 characters per log line.
-            logRedirectionDiag(svc, "after mode")
+            logRedirectionDiag(svc, "after mode", withApp = true)
             val diagTicket = ticket
             Thread({
                 Thread.sleep(REDIRECTION_DIAG_DELAY_MS)
@@ -355,17 +358,19 @@ class PrivilegedAudioOpener(
         }
     }
 
-    /** Logs the helper's `diag[...]` prefix: track device, play state, head position, mode, mic mute. */
-    private fun logRedirectionDiag(svc: IPrivilegedService, at: String) {
+    /**
+     * Logs the helper's diagnostic sections (track device, play state, head position, mode, mic
+     * mute, pin attempts, every device it can see) as short lines: health reports keep 240
+     * characters per log line. The first call also logs the app's own device list and the
+     * power-save and Wi-Fi calling state.
+     */
+    private fun logRedirectionDiag(svc: IPrivilegedService, at: String, withApp: Boolean = false) {
         runCatching {
-            val stats = svc.audioStats()
-            val head = stats.substringBefore("] method=", "").let { if (it.isEmpty()) "unavailable" else "$it]" }
-            // Two short lines: health reports keep 240 characters per log line.
-            val route = head.substringAfter("] route[", "")
-            val diag = if (route.isEmpty()) head else head.substringBefore(" route[")
-            AppLog.i("redirection diag $at: $diag")
-            if (route.isNotEmpty()) AppLog.i("redirection route $at: route[$route")
+            val lines = RedirectDiag.lines(svc.audioStats())
+            if (lines.isEmpty()) AppLog.i("redirection diag $at: unavailable")
+            for ((name, body) in lines) AppLog.i("redirection $name $at: $name[$body]")
         }
+        if (withApp) runCatching { appDiag().forEach { AppLog.i("redirection $it") } }
     }
 
     companion object {
