@@ -1,0 +1,397 @@
+From a02d90b8d9ee558737adb726efa3316cb2cbf73c Mon Sep 17 00:00:00 2001
+From: Grok Bot <grok-bot@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 19:06:30 -0500
+Subject: [PATCH] Run the call audio tap in the app process when shell
+ delegates capture
+
+Transsion/Infinix Android 11 (X697, MT6781) only allows RECORD_AUDIO for a uid
+with the foreground-microphone capability, even when the app-op is allow. The
+Shizuku helper (uid 2000) never has it, so every AudioRecord fails with
+'Cannot create AudioRecord' and the call drops ~3 s after answer.
+
+- InProcessCallAudio: run CallAudioTap in the gateway process when it holds
+  RECORD_AUDIO + CAPTURE_AUDIO_OUTPUT + MODIFY_PHONE_STATE.
+- CaptureDelegationInstrumentation: started with 'am instrument -w' from adb,
+  adopts shell's CAPTURE_AUDIO_OUTPUT and MODIFY_PHONE_STATE for the app uid
+  and primes audioserver's permission cache.
+- GatewayService gains the microphone FGS type; status shows app_capture.
+- applicationId overridable (-Pvsa.applicationId) for a side-by-side build.
+Without the delegation nothing changes: the helper path is used as before.
+---
+ app/build.gradle.kts                          |  3 +-
+ app/src/main/AndroidManifest.xml              | 10 ++-
+ .../app/CaptureDelegationInstrumentation.kt   | 67 +++++++++++++++++
+ .../voicesipagent/app/GatewayRuntime.kt       |  6 +-
+ .../voicesipagent/app/GatewayService.kt       |  5 +-
+ .../app/PrivilegedAudioOpener.kt              | 56 +++++++++++++++
+ .../privileged/shell/InProcessCallAudio.kt    | 72 +++++++++++++++++++
+ .../privileged/shell/ShellEnv.kt              |  4 ++
+ 8 files changed, 219 insertions(+), 4 deletions(-)
+ create mode 100644 app/src/main/kotlin/io/github/sparkcyf/voicesipagent/app/CaptureDelegationInstrumentation.kt
+ create mode 100644 privileged/src/main/kotlin/io/github/sparkcyf/voicesipagent/privileged/shell/InProcessCallAudio.kt
+
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 62261dd..c8a95e2 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -10,7 +10,8 @@ android {
+     }
+ 
+     defaultConfig {
+-        applicationId = "io.github.sparkcyf.voicesipagent"
++        // Overridable so a side-by-side build can coexist with a differently signed release.
++        applicationId = providers.gradleProperty("vsa.applicationId").orNull ?: "io.github.sparkcyf.voicesipagent"
+         minSdk = 30
+         targetSdk = 36
+         versionCode = 8
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 57f62a1..8d1eac8 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -11,6 +11,10 @@
+     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+     <uses-permission android:name="android.permission.WAKE_LOCK" />
+     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
++    <!-- In-app call audio tap (InProcessCallAudio): only used while shell delegates
++         CAPTURE_AUDIO_OUTPUT through CaptureDelegationInstrumentation. -->
++    <uses-permission android:name="android.permission.RECORD_AUDIO" />
++    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+ 
+     <application
+         android:name=".GatewayApp"
+@@ -58,7 +62,7 @@
+         <service
+             android:name=".GatewayService"
+             android:exported="false"
+-            android:foregroundServiceType="specialUse">
++            android:foregroundServiceType="specialUse|microphone">
+             <property
+                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                 android:value="Keeps a SIP registration alive to bridge cellular calls to a PBX" />
+@@ -91,4 +95,8 @@
+             android:name="moe.shizuku.client.V3_SUPPORT"
+             android:value="true" />
+     </application>
++
++    <instrumentation
++        android:name="io.github.sparkcyf.voicesipagent.app.CaptureDelegationInstrumentation"
++        android:targetPackage="${applicationId}" />
+ </manifest>
+diff --git a/app/src/main/kotlin/io/github/sparkcyf/voicesipagent/app/CaptureDelegationInstrumentation.kt b/app/src/main/kotlin/io/github/sparkcyf/voicesipagent/app/CaptureDelegationInstrumentation.kt
+new file mode 100644
+index 0000000..f54b80b
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/sparkcyf/voicesipagent/app/CaptureDelegationInstrumentation.kt
+@@ -0,0 +1,67 @@
++package io.github.sparkcyf.voicesipagent.app
++
++import android.annotation.SuppressLint
++import android.app.Instrumentation
++import android.app.UiAutomation
++import android.media.AudioFormat
++import android.media.AudioRecord
++import android.media.MediaRecorder
++import android.os.Bundle
++import io.github.sparkcyf.voicesipagent.privileged.shell.InProcessCallAudio
++
++/**
++ * Lends shell's CAPTURE_AUDIO_OUTPUT and MODIFY_PHONE_STATE to the gateway process so the call audio
++ * tap can run in the app (see [InProcessCallAudio]). Start it once per boot, after Shizuku:
++ *
++ *   adb shell "setsid nohup am instrument -w <applicationId>/io.github.sparkcyf.voicesipagent.app.CaptureDelegationInstrumentation >/dev/null 2>&1 </dev/null &"
++ *
++ * `am instrument` restarts the gateway process; this instrumentation then hosts the normal gateway
++ * (Application.onCreate starts it as usual) and never finishes, keeping the delegation alive.
++ * RECORD_AUDIO stays the app's own runtime permission, so its app-op is evaluated against the app's
++ * microphone foreground service instead of the shell UID.
++ */
++class CaptureDelegationInstrumentation : Instrumentation() {
++    override fun onCreate(arguments: Bundle?) {
++        super.onCreate(arguments)
++        start()
++    }
++
++    override fun onStart() {
++        val adopted = runCatching {
++            uiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
++                .adoptShellPermissionIdentity(*DELEGATED)
++        }
++        val ctx = targetContext
++        AppLog.i("capture delegation: adopt=${adopted.exceptionOrNull()?.message ?: "ok"} " +
++            "app_capture=${InProcessCallAudio.available(ctx)} missing=${InProcessCallAudio.missing(ctx)}")
++        GatewayService.start(ctx)
++        // Prime the audio server's permission cache once the microphone service is up, so the first
++        // real call does not pay the lookup (and fails loudly here instead of during a call).
++        for (attempt in 1..15) {
++            Thread.sleep(1000)
++            if (warmUp(attempt)) break
++        }
++        while (true) {
++            try { Thread.sleep(Long.MAX_VALUE) } catch (_: InterruptedException) { return }
++        }
++    }
++
++    private fun uiAutomation(flags: Int): UiAutomation = getUiAutomation(flags)
++
++    @SuppressLint("MissingPermission")
++    private fun warmUp(attempt: Int): Boolean {
++        if (!InProcessCallAudio.available(targetContext)) return false
++        val rec = runCatching {
++            AudioRecord(MediaRecorder.AudioSource.VOICE_DOWNLINK, 8000, AudioFormat.CHANNEL_IN_MONO,
++                AudioFormat.ENCODING_PCM_16BIT, 3200)
++        }.getOrNull()
++        val ok = rec?.state == AudioRecord.STATE_INITIALIZED
++        rec?.release()
++        AppLog.i("capture delegation warm-up #$attempt: voice-downlink record ${if (ok) "ok" else "not initialized"}")
++        return ok
++    }
++
++    companion object {
++        val DELEGATED = arrayOf("android.permission.CAPTURE_AUDIO_OUTPUT", "android.permission.MODIFY_PHONE_STATE")
++    }
++}
+diff --git a/app/src/main/kotlin/io/github/sparkcyf/voicesipagent/app/GatewayRuntime.kt b/app/src/main/kotlin/io/github/sparkcyf/voicesipagent/app/GatewayRuntime.kt
+index 7532ffd..6ae9134 100644
+--- a/app/src/main/kotlin/io/github/sparkcyf/voicesipagent/app/GatewayRuntime.kt
++++ b/app/src/main/kotlin/io/github/sparkcyf/voicesipagent/app/GatewayRuntime.kt
+@@ -1,5 +1,7 @@
+ package io.github.sparkcyf.voicesipagent.app
+ 
++import io.github.sparkcyf.voicesipagent.privileged.shell.InProcessCallAudio
++
+ import android.content.Context
+ import android.net.ConnectivityManager
+ import android.net.LinkProperties
+@@ -139,7 +141,8 @@ class GatewayRuntime private constructor(context: Context) {
+             settingsStore.setDirectMuteIncompatible(true)
+             _directMuteIncompatible.value = true
+             AppLog.i("earpiece mute stopped direct call capture; skipping it for direct audio on this build")
+-        })
++        },
++        inProcess = InProcessCallAudio(app))
+     val callAudioStatus get() = audioOpener.status
+ 
+     val cellular = CellularEndpoint(app,
+@@ -1083,6 +1086,7 @@ class GatewayRuntime private constructor(context: Context) {
+             (if (h.takeoverOffPending || h.takeoverOnPending) " pending" else "") +
+             " sip=${if (h.sip.ready) "ready" else "down"} (${h.sip.detail}) stack=${settings.sipStack.id}" +
+             " shizuku=${h.shizuku} audio_method=${settings.audioMethod}:${audioMethodName(settings.audioMethod)}" +
++            " app_capture=${if (InProcessCallAudio.available(app)) "on" else "off(" + InProcessCallAudio.missing(app).joinToString("+") + ")"}" +
+             " audioReady=${h.audioReady} tap=${if (audio.active) audio.backend else "idle"}" +
+             " earpiece_mute=${onOff(settings.muteEarpiece)} loopback=${onOff(h.loopbackTest)}" +
+             " sims=${h.sims.joinToString(",").ifEmpty { "none" }} default_sim=${defaultSimLabel(h)}" +
+diff --git a/app/src/main/kotlin/io/github/sparkcyf/voicesipagent/app/GatewayService.kt b/app/src/main/kotlin/io/github/sparkcyf/voicesipagent/app/GatewayService.kt
+index af88f2b..a07bc7b 100644
+--- a/app/src/main/kotlin/io/github/sparkcyf/voicesipagent/app/GatewayService.kt
++++ b/app/src/main/kotlin/io/github/sparkcyf/voicesipagent/app/GatewayService.kt
+@@ -81,7 +81,10 @@ class GatewayService : Service() {
+         val nm = getSystemService(NotificationManager::class.java)
+         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Gateway status", NotificationManager.IMPORTANCE_LOW))
+         if (Build.VERSION.SDK_INT >= 34) {
+-            startForeground(NOTIFICATION_ID, build(summary(health)), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
++            // The microphone type is needed only for the in-app tap (shell-delegated capture).
++            val mic = if (io.github.sparkcyf.voicesipagent.privileged.shell.InProcessCallAudio.available(this))
++                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
++            startForeground(NOTIFICATION_ID, build(summary(health)), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or mic)
+         } else {
+             startForeground(NOTIFICATION_ID, build(summary(health)))
+         }
+diff --git a/app/src/main/kotlin/io/github/sparkcyf/voicesipagent/app/PrivilegedAudioOpener.kt b/app/src/main/kotlin/io/github/sparkcyf/voicesipagent/app/PrivilegedAudioOpener.kt
+index d17981e..0899794 100644
+--- a/app/src/main/kotlin/io/github/sparkcyf/voicesipagent/app/PrivilegedAudioOpener.kt
++++ b/app/src/main/kotlin/io/github/sparkcyf/voicesipagent/app/PrivilegedAudioOpener.kt
+@@ -4,6 +4,7 @@ import android.os.ParcelFileDescriptor
+ import io.github.sparkcyf.voicesipagent.privileged.CallAudioStatus
+ import io.github.sparkcyf.voicesipagent.privileged.PcmSocketPort
+ import io.github.sparkcyf.voicesipagent.privileged.ShizukuConnector
++import io.github.sparkcyf.voicesipagent.privileged.shell.InProcessCallAudio
+ import io.github.sparkcyf.voicesipagent.telephony.CallAudioHandle
+ import io.github.sparkcyf.voicesipagent.telephony.CallAudioOpener
+ import io.github.sparkcyf.voicesipagent.voice.PcmFormat
+@@ -27,6 +28,8 @@ class PrivilegedAudioOpener(
+     private val directMuteBlocked: () -> Boolean = { false },
+     private val onDirectMuteIncompatible: () -> Unit = {},
+     private val cleanupExecutor: Executor = audioCleanupExecutor,
++    /** App-process tap, used instead of the helper when the app holds the capture grants. */
++    private val inProcess: InProcessCallAudio? = null,
+ ) : CallAudioOpener {
+     private val lock = Any()
+     private var generation = 0L
+@@ -45,6 +48,8 @@ class PrivilegedAudioOpener(
+     }
+ 
+     fun refreshStatus() = synchronized(lock) {
++        // The helper knows nothing about an app-process tap; keep the status published at open.
++        if (inProcessTicket != 0L) return@synchronized
+         val svc = shizuku.service ?: return@synchronized helperDisconnected()
+         val previous = _status.value
+         val reported = runCatching { CallAudioStatus.fromBundle(svc.callAudioStatus()) }.getOrElse {
+@@ -90,6 +95,10 @@ class PrivilegedAudioOpener(
+     /** Confirm graceful restoration before the runtime drops the helper connection. */
+     fun closeForShutdown() = synchronized(lock) {
+         ++generation
++        if (inProcessTicket != 0L) {
++            runCatching { inProcess?.close() }
++            inProcessTicket = 0L
++        }
+         runCatching { shizuku.service?.closeCallAudio() }
+         markClosed()
+         refreshStatus()
+@@ -105,7 +114,54 @@ class PrivilegedAudioOpener(
+             restoreDetail = if (uncertain) "Local playback restoration could not be confirmed." else previous.restoreDetail))
+     }
+ 
++    /** Generation of the open app-process tap, 0 when none. Guarded by [lock]. */
++    private var inProcessTicket = 0L
++
++    private fun openInProcess(local: InProcessCallAudio, onLost: (String) -> Unit): CallAudioHandle {
++        val pcm = format()
++        val ticket = ++generation
++        // Close any helper tap left from an earlier call; the app process now owns call audio.
++        runCatching { shizuku.service?.closeCallAudio() }
++        val pfd = local.open(method(), pcm.sampleRate)
++        inProcessTicket = ticket
++        requestedMute = false
++        publish(CallAudioStatus(active = true, backend = local.usedMethod, available = true))
++        var constructed: PcmSocketPort? = null
++        val port = try {
++            createPort(pfd, pcm) { reason ->
++                try { onLost(reason) } finally { notifyStatusChanged() }
++            }.also { constructed = it; it.start() }
++        } catch (e: Throwable) {
++            runCatching { constructed?.close() }.exceptionOrNull()?.let(e::addSuppressed)
++            runCatching { pfd.close() }
++            runCatching { local.close() }.exceptionOrNull()?.let(e::addSuppressed)
++            inProcessTicket = 0L
++            markClosed()
++            throw e
++        }
++        runCatching { AppLog.i("call audio tap opened in app process: ${local.stats()}") }
++        return object : CallAudioHandle {
++            private val closed = AtomicBoolean()
++            override val port = port
++            override fun close() {
++                if (!closed.compareAndSet(false, true)) return
++                try { port.close() } finally {
++                    cleanupExecutor.execute {
++                        synchronized(lock) {
++                            if (ticket != generation) return@synchronized
++                            val stats = runCatching { local.close() }.getOrDefault("")
++                            inProcessTicket = 0L
++                            markClosed()
++                            runCatching { AppLog.i("call audio tap closed: in=${port.framesIn} out=${port.framesOut} $stats") }
++                        }
++                    }
++                }
++            }
++        }
++    }
++
+     override fun open(onLost: (String) -> Unit): CallAudioHandle = synchronized(lock) {
++        inProcess?.takeIf { it.isAvailable() }?.let { return@synchronized openInProcess(it, onLost) }
+         val svc = shizuku.service ?: error("privileged service not connected (${shizuku.state})")
+         val pcm = format()
+         val selectedMethod = method()
+diff --git a/privileged/src/main/kotlin/io/github/sparkcyf/voicesipagent/privileged/shell/InProcessCallAudio.kt b/privileged/src/main/kotlin/io/github/sparkcyf/voicesipagent/privileged/shell/InProcessCallAudio.kt
+new file mode 100644
+index 0000000..7b24fe4
+--- /dev/null
++++ b/privileged/src/main/kotlin/io/github/sparkcyf/voicesipagent/privileged/shell/InProcessCallAudio.kt
+@@ -0,0 +1,72 @@
++package io.github.sparkcyf.voicesipagent.privileged.shell
++
++import android.content.Context
++import android.content.pm.PackageManager
++import android.os.Build
++import android.os.ParcelFileDescriptor
++
++/**
++ * Runs the call audio tap inside the gateway app process instead of the Shizuku helper.
++ *
++ * Some vendor builds (seen on Transsion/Infinix Android 11) only allow RECORD_AUDIO for a UID that
++ * holds the foreground-microphone process capability, even when the app-op mode is "allow". The
++ * Shizuku helper runs as uid 2000 without an Android process record, so it never gets that capability
++ * and every AudioRecord fails with "Cannot create AudioRecord". The gateway app does get it from its
++ * microphone-type foreground service, so the tap can run here when the app also holds
++ * CAPTURE_AUDIO_OUTPUT and MODIFY_PHONE_STATE, which shell can delegate to an instrumentation started
++ * from adb (see CaptureDelegationInstrumentation). Without those grants [isAvailable] is false and the
++ * Shizuku helper path is used as before.
++ */
++class InProcessCallAudio(private val ctx: Context) {
++    private var tap: CallAudioTap? = null
++
++    fun isAvailable(): Boolean = available(ctx)
++
++    val isOpen: Boolean @Synchronized get() = tap?.isOpen == true
++
++    /** Opens the tap and returns the app's end of the PCM socket pair. */
++    @Synchronized
++    fun open(method: Int, sampleRate: Int): ParcelFileDescriptor {
++        close()
++        val t = CallAudioTap(ctx, method, sampleRate, NoHooks)
++        val pfd = t.open()
++        tap = t
++        return pfd
++    }
++
++    val usedMethod: String @Synchronized get() = tap?.usedMethod ?: "none"
++
++    @Synchronized
++    fun stats(): String = tap?.stats() ?: ""
++
++    /** Closes the tap; returns its final counters (empty when none was open). */
++    @Synchronized
++    fun close(): String {
++        val t = tap ?: return ""
++        tap = null
++        t.close()
++        return t.stats()
++    }
++
++    private object NoHooks : CallAudioTap.Hooks {
++        override fun withdrawMuteForCaptureFailure(failure: String) = false
++        override fun beforeBackendSwitch() {}
++        override fun afterBackendSwitch(usedMethod: String) {}
++        override fun onClosed() {}
++    }
++
++    companion object {
++        private val REQUIRED = listOf(
++            "android.permission.RECORD_AUDIO",
++            "android.permission.CAPTURE_AUDIO_OUTPUT",
++            "android.permission.MODIFY_PHONE_STATE",
++        )
++
++        fun available(ctx: Context): Boolean = Build.VERSION.SDK_INT >= 30 &&
++            REQUIRED.all { ctx.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
++
++        fun missing(ctx: Context): List<String> =
++            REQUIRED.filter { ctx.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
++                .map { it.substringAfterLast('.') }
++    }
++}
+diff --git a/privileged/src/main/kotlin/io/github/sparkcyf/voicesipagent/privileged/shell/ShellEnv.kt b/privileged/src/main/kotlin/io/github/sparkcyf/voicesipagent/privileged/shell/ShellEnv.kt
+index c300840..05ab12a 100644
+--- a/privileged/src/main/kotlin/io/github/sparkcyf/voicesipagent/privileged/shell/ShellEnv.kt
++++ b/privileged/src/main/kotlin/io/github/sparkcyf/voicesipagent/privileged/shell/ShellEnv.kt
+@@ -31,6 +31,8 @@ internal object ShellEnv {
+         Build.VERSION.SDK_INT >= 31 && ModernAudioContext.hasMatchingDefaultAttribution(context)
+ 
+     fun prepareAudioAttribution(context: Context) {
++        // In-process tap: never rewrite the gateway app's own attribution.
++        if (Process.myUid() >= Process.FIRST_APPLICATION_UID) return
+         prepareOperationPackage()
+         // API 31–33 normally has a record context setter only; the track uses process attribution.
+         if (Build.VERSION.SDK_INT >= 31 &&
+@@ -45,6 +47,8 @@ internal object ShellEnv {
+     fun prepareOperationPackage() {
+         if (Build.VERSION.SDK_INT != 30 || operationPackagePrepared) return
+         val uid = Process.myUid()
++        // In-process tap (InProcessCallAudio): the app's own package is already the right attribution.
++        if (uid >= Process.FIRST_APPLICATION_UID) { operationPackagePrepared = true; return }
+         check(uid == SHELL_UID || uid == 0) { "unsupported helper uid $uid" }
+         val at = Class.forName("android.app.ActivityThread")
+         val application = at.getMethod("currentApplication").invoke(null) as? Application
+-- 
+2.47.3
+

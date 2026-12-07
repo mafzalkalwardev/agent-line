@@ -2,9 +2,9 @@
 setlocal
 cd /d "%~dp0"
 title Agent Line - fix phone audio
-echo Re-applies the phone settings that keep calls up after pickup:
-echo Shizuku running, Direct telephony, earpiece unmuted, fresh Voice SIP Agent.
-echo Run it with NO call in progress. Keep the phone plugged in by USB.
+echo Re-arms the phone so calls stay up after pickup:
+echo Shizuku running, in-app call capture on, Direct telephony, earpiece unmuted.
+echo Run it with NO call in progress. Keep the phone on adb (USB or wireless debugging).
 echo.
 if not exist sip-bridge.py (
   echo Missing sip-bridge.py in this folder. Download it from Admin - Setup guide first.
