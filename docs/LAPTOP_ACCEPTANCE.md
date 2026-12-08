@@ -46,3 +46,15 @@ adb shell am broadcast -n io.github.sparkcyf.voicesipagent/io.github.sparkcyf.vo
 6. Confirm `sudo asterisk -rx 'core show channels concise'` is empty and the Infinix returns idle.
 
 Do not place another test call if step 3 or 4 fails; fix laptop/phone first.
+
+## Self-update
+
+The laptop checks for a new bridge once, when the process starts, unless it was started with `--no-update`.
+
+The window prints `bridge build 2026-12-08-build7 number 7`. The name is for people. The update decision is build number 7, which is higher than every earlier build (the highest hold suffix was 6).
+
+Laptops that have not taken this build still compare the name as plain text. `2026-12-03-capture2` sorts before `2026-12-03-hold6`, so a hold6 laptop skipped capture2. `2026-12-08-build7` sorts after hold2 through hold6 and after capture2, so those laptops install this file on the next start. A separate manual download is not required for that jump.
+
+After this build is running, a later build only needs a higher build number. The name does not have to sort alphabetically.
+
+Close a window that is still running from before the deploy, or that was started with `--no-update`, and start it again without `--no-update`. To refresh by hand, download Laptop link from Admin → Setup guide, or run `refresh-bridge.ps1` from the public phone folder. That script downloads the current bridge. It does not pin an older copy.

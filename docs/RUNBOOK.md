@@ -56,6 +56,10 @@ Unpaid next step: none. Run Docker and `npm start` on the office PC. When the ga
 
 For a multi-SIM GSM box, follow [`GSM_GATEWAY_QUICKSTART.md`](./GSM_GATEWAY_QUICKSTART.md). The generic profile assumes one IP-based SIP peer with per-SIM selection through the dial prefix; confirm the box's exact SIP mode and dial string before switching the live route.
 
+### Laptop bridge files
+
+`asterisk/sip-bridge/laptop-client.py` is the only laptop bridge. Admin → Setup guide and `/phone/sip-bridge.py` both serve that file. `/phone/refresh-bridge.ps1` downloads that same current file. `npm run build` and `npm run fetch-setup-downloads` copy both into the phone web root when `/var/www/agentline-phone` or `AGENTLINE_PHONE_DIR` is present, so a static `/phone` directory cannot keep an older copy. Restart the portal after the copy. See [`LAPTOP_ACCEPTANCE.md`](./LAPTOP_ACCEPTANCE.md) for the laptop restart.
+
 ## Environment
 
 See `.env.example`.

@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { readLaptopBridgeRelease } from "./laptop-bridge";
 
 export type SetupDownloadId =
   | "voice-sip-agent-apk"
@@ -56,6 +57,18 @@ export async function listSetupDownloads(): Promise<
   const manifest = await loadManifest();
   const rows = [];
   for (const file of manifest.files) {
+    if (file.id === "laptop-link-py") {
+      const release = await readLaptopBridgeRelease();
+      rows.push({
+        id: file.id,
+        filename: file.filename,
+        version: release.name,
+        sizeBytes: release.bytes.length,
+        sha256: release.sha256,
+        ready: true,
+      });
+      continue;
+    }
     const dest = path.join(DOWNLOAD_DIR, file.filename);
     let ready = false;
     let sizeBytes = file.sizeBytes ?? null;
@@ -85,6 +98,10 @@ export async function openSetupDownload(
   const manifest = await loadManifest();
   const file = manifest.files.find((row) => row.id === id);
   if (!file) return null;
+  if (file.id === "laptop-link-py") {
+    const release = await readLaptopBridgeRelease();
+    return { stream: release.bytes, filename: file.filename, contentType: file.contentType };
+  }
   const dest = path.join(DOWNLOAD_DIR, file.filename);
   try {
     const stream = await readFile(dest);

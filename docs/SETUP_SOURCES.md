@@ -14,6 +14,8 @@ This file holds technical provenance for the admin Setup guide. The UI does not 
 | SIM lines | `lib/runtime.ts` (`saveSims`); `lib/numbers.ts`; `components/admin/sim-lines-page.tsx` |
 | Agents | `components/admin/agents-page.tsx`; `docs/ARCHITECTURE.md` |
 | Laptop bridge | `asterisk/sip-bridge/laptop-client.py`; `docs/LAPTOP_ACCEPTANCE.md` |
+| Public `/phone/sip-bridge.py` and the Setup guide laptop link | Both read `asterisk/sip-bridge/laptop-client.py`. `npm run fetch-setup-downloads` and `npm run build` also copy that file and `setup-packs/refresh-bridge.ps1` into the phone web root when it exists (`AGENTLINE_PHONE_DIR`, otherwise `/var/www/agentline-phone`). |
+| Bridge identity | `BRIDGE_BUILD` is the display name. `BRIDGE_NUMBER` is the integer self-update compares. The manifest `version` for `laptop-link-py` must match `BRIDGE_BUILD`. |
 | Voice SIP Agent provision | `asterisk/sip-bridge/laptop-client.py` (`adb_quote`, `adb_fix_audio`) |
 | Shop APKs and laptop files | Admin → Setup guide → download buttons; `scripts/setup-downloads.manifest.json`; `npm run fetch-setup-downloads` on server (`data/setup-downloads/`, not in git) |
 | Voice SIP Agent pin | v0.4.3 · package `io.github.sparkcyf.voicesipagent` (matches `laptop-client.py` ADB receiver) |

@@ -8,7 +8,7 @@
     "dev": "next dev",
     "test": "vitest run",
     "lint": "tsc --noEmit",
-    "build": "next build",
+    "build": "node scripts/publish-phone-bridge.mjs && next build",
     "fetch-setup-downloads": "node scripts/fetch-setup-downloads.mjs",
     "fetch-gateway-apk": "node scripts/fetch-gateway-apk.mjs",
     "ensure-test-agent": "node scripts/ensure-test-agent.mjs",

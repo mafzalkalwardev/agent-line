@@ -20,7 +20,11 @@ HEAD = struct.Struct("!BHHH")
 PBX_IPS = (b"89.168.127.135", b"10.0.0.22", b"127.0.0.1")
 PHONE = "192.168.1.9"
 UPDATE_URL = "https://agentline.89.168.127.135.nip.io/phone/sip-bridge.py"
-BRIDGE_BUILD = "2026-12-03-capture2"
+BRIDGE_BUILD = "2026-12-08-build7"
+# Display name only. Self-update compares BRIDGE_NUMBER, not this string.
+# The name still sorts after every shipped name through 2026-12-03-hold6, so a
+# laptop on the old string compare installs this build on its next start.
+BRIDGE_NUMBER = 7
 # Voice SIP Agent packages, preferred first. The ".agentline" build runs the call audio tap in the
 # app process (Infinix/Transsion Android 11 rejects RECORD_AUDIO for the Shizuku shell helper).
 VSA_PACKAGES = ("io.github.sparkcyf.voicesipagent.agentline", "io.github.sparkcyf.voicesipagent")
@@ -545,7 +549,7 @@ def phone_reset(password, lan, restart_shizuku=False, sip_stack=None, report=Non
         lines = adb_run(adb, "logcat", "-d", "-t", "600", "-s", "VoiceSipAgent:*", timeout=40)
         try:
             with open(report, "w", encoding="utf-8") as handle:
-                handle.write(f"bridge build {BRIDGE_BUILD}\n")
+                handle.write(f"bridge build {BRIDGE_BUILD} number {BRIDGE_NUMBER}\n")
                 handle.write("\n".join(log))
                 handle.write("\n\nproblems:\n" + ("\n".join(problems) or "none") + "\n")
                 handle.write("\n--- recent Voice SIP Agent log ---\n" + lines + "\n")
@@ -623,17 +627,32 @@ def open_windows_firewall():
     print("firewall elevation finished", flush=True)
 
 
+def parse_bridge_number(source: bytes):
+    """Integer build from a bridge script, or None when that script has no number."""
+    match = re.search(rb"(?m)^BRIDGE_NUMBER = ([0-9]+)\s*$", source or b"")
+    if not match:
+        return None
+    return int(match.group(1))
+
+
+def remote_is_newer(remote: bytes, local_number: int = BRIDGE_NUMBER) -> bool:
+    """True when the desk copy's build number is strictly greater.
+
+    Build names are not ordered. '2026-12-03-capture2' sorts before
+    '2026-12-03-hold6', so a string compare made a hold6 laptop skip a newer file.
+    """
+    remote_number = parse_bridge_number(remote)
+    return remote_number is not None and remote_number > local_number
+
+
 def maybe_self_update():
     path = os.path.abspath(sys.argv[0])
     try:
         with urllib.request.urlopen(UPDATE_URL, timeout=8) as resp:
             remote = resp.read()
         local = open(path, "rb").read()
-        match = re.search(rb'BRIDGE_BUILD = "([^"]+)"', remote or b"")
-        remote_build = match.group(1).decode("ascii", "ignore") if match else ""
-        # Never let an older desk copy overwrite a newer local file (e.g. a fix
-        # downloaded from GitHub before the desk is redeployed).
-        if remote_build and remote_build <= BRIDGE_BUILD:
+        # A missing or lower number is an older desk copy. Do not install it.
+        if not remote_is_newer(remote):
             return
         if remote and remote != local and b"def rewrite_for_phone" in remote:
             open(path, "wb").write(remote)
@@ -666,7 +685,7 @@ def main():
     if not lan.startswith("192.168.1."):
         raise SystemExit(f"This computer's route to the phone is {lan}, not the 192.168.1.x Wi-Fi")
     print(f"laptop address {lan}", flush=True)
-    print(f"bridge build {BRIDGE_BUILD}", flush=True)
+    print(f"bridge build {BRIDGE_BUILD} number {BRIDGE_NUMBER}", flush=True)
     if args.phone_only:
         ok = phone_reset(password, lan, args.restart_shizuku, args.sip_stack, args.diag)
         raise SystemExit(0 if ok else 1)

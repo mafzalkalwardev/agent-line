@@ -66,10 +66,10 @@
       "id": "laptop-link-py",
       "filename": "sip-bridge.py",
       "contentType": "text/x-python",
-      "version": "2026-12-03-capture2",
+      "version": "2026-12-08-build7",
       "sourcePath": "asterisk/sip-bridge/laptop-client.py",
-      "sha256": "07fdcbbb68402fb8989499a2ebeaa99f227b31b9296fa2c0dfacc68bde791e30",
-      "sizeBytes": 28388
+      "sha256": "c6116de996dabcc1ae4a866c5929796d93f8adfeeefb5035f03760722fbc6521",
+      "sizeBytes": 29139
     },
     {
       "id": "laptop-link-bat",

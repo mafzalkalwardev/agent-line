@@ -65,7 +65,7 @@ adb shell am broadcast -n io.github.sparkcyf.voicesipagent/io.github.sparkcyf.vo
 
 ## Definition of done
 
-- [ ] Laptop bridge hold5+ connected
+- [ ] Laptop bridge build number 7 or higher connected
 - [ ] Handset provisioned (8 kHz path if needed) and registered
 - [ ] One answered test call ≥60s, RTP >250, browser Hang up, zero channels
 - [ ] #7 commented and closed only with evidence

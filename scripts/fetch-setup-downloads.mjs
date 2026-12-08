@@ -72,6 +72,8 @@ async function main() {
   await writeFile(`${manifestPath}.fetched`, `${new Date().toISOString()}\n${JSON.stringify(summary, null, 2)}\n`);
   console.log(`Setup downloads written to ${outDir}`);
   for (const row of summary) console.log(`  ${row.id} ${row.sha256}`);
+  const { publishPhoneBridge } = await import("./publish-phone-bridge.mjs");
+  await publishPhoneBridge({ root });
 }
 
 main().catch((error) => {
